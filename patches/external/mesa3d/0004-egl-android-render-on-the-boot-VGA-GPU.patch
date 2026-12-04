@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 4 Dec 2026 15:00:00 -0400
+Subject: [PATCH] egl/android: render on the boot VGA GPU
+
+Without drm.gpu.vendor_name, droid_open_device() took the first device of
+the EGL device list that worked, and the list follows the order of
+/dev/dri. On a laptop with i915 driving the panel and nouveau driving the
+HDMI port, nouveau came first: SurfaceFlinger rendered on the NVIDIA GPU
+and the panel on i915 could not scan out its frames.
+
+The boot VGA device (PCI boot_vga, a laptop's integrated GPU) is now tried
+first. gralloc (minigbm's gbm_mesa) allocates on the same GPU, and
+drm_hwcomposer copies frames for a display of the other GPU. A device with
+drm.gpu.vendor_name set, or a machine without a boot VGA device, keeps the
+previous order.
+
+---
+ src/egl/drivers/dri2/platform_android.c |   57 +++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+--- a/src/egl/drivers/dri2/platform_android.c
++++ b/src/egl/drivers/dri2/platform_android.c
+@@ -1094,6 +1094,60 @@
+    return EGL_TRUE;
+ }
+ 
++/* The firmware showed its screen on this GPU (PCI boot_vga): on a laptop, the
++ * integrated GPU that drives the panel.
++ */
++static bool
++droid_is_boot_vga(drmDevicePtr device)
++{
++   if (device->bustype != DRM_BUS_PCI)
++      return false;
++
++   char path[96];
++   snprintf(path, sizeof(path), "/sys/bus/pci/devices/%04x:%02x:%02x.%u/boot_vga",
++            device->businfo.pci->domain, device->businfo.pci->bus,
++            device->businfo.pci->dev, device->businfo.pci->func);
++   FILE *file = fopen(path, "re");
++   if (!file)
++      return false;
++   int value = fgetc(file);
++   fclose(file);
++   return value == '1';
++}
++
++/* With two GPUs, render on the boot VGA one, as gralloc (minigbm's gbm_mesa)
++ * allocates there and the composer copies frames for a display of the other
++ * GPU. The order of the device list is the order of /dev/dri, which put
++ * nouveau before i915 on a laptop and every buffer in NVIDIA's layout.
++ */
++static EGLBoolean
++droid_open_boot_vga_device(_EGLDisplay *disp, bool swrast, unsigned node_type)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++
++   for (_EGLDevice *dev = _eglGlobal.DeviceList; dev; dev = _eglDeviceNext(dev)) {
++      if (!_eglDeviceSupports(dev, _EGL_DEVICE_DRM))
++         continue;
++
++      drmDevicePtr device = _eglDeviceDrm(dev);
++      if (!(device->available_nodes & (1 << node_type)) ||
++          !droid_is_boot_vga(device))
++         continue;
++
++      dri2_dpy->fd_render_gpu = loader_open_device(device->nodes[node_type]);
++      if (dri2_dpy->fd_render_gpu < 0)
++         return EGL_FALSE;
++      if (droid_probe_device(disp, swrast))
++         return EGL_TRUE;
++
++      close(dri2_dpy->fd_render_gpu);
++      dri2_dpy->fd_render_gpu = -1;
++      return EGL_FALSE;
++   }
++
++   return EGL_FALSE;
++}
++
+ static EGLBoolean
+ droid_open_device(_EGLDisplay *disp, bool swrast)
+ {
+@@ -1114,6 +1168,9 @@
+    if (property_get("drm.gpu.vendor_name", vendor_buf, NULL) > 0)
+       vendor_name = vendor_buf;
+ 
++   if (!vendor_name && droid_open_boot_vga_device(disp, swrast, node_type))
++      return EGL_TRUE;
++
+    while (dev_list) {
+       if (!_eglDeviceSupports(dev_list, _EGL_DEVICE_DRM))
+          goto next;
+-- 
+2.47.0
