@@ -484,6 +484,16 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   `Vendor_04f3_Product_009a.idc` (Elan I2C touchpad of the Acer Chromebook Spin 11 R751T, #86) lowers
   libgestures' tap pressure threshold, because the pad reports pressure 5 to 18 on a light tap. Only the
   tested device has one.
+- **Tablet mode** (#119): on a PC with a touchscreen, a switch in Settings > System and a quick settings tile
+  turn it on and off. A 2-in-1's tablet mode switch (`SW_TABLET_MODE`) turns it on when the screen folds back
+  and off when it unfolds, also when that happened while the PC was off. While it is on, the built-in keyboard,
+  touchpad and pointing stick are disabled and hidden from apps (games such as Call of Duty Mobile then show
+  their touch controls) and the on-screen keyboard shows; USB and Bluetooth keyboards and mice keep working.
+  Built-in means what Android calls internal: not on USB or Bluetooth, or an IDC file with `device.internal = 1`
+  (the way to mark a laptop keyboard that sits on an internal USB bus). The device that reports the fold or the
+  lid is never disabled, and without a touchscreen nothing is. The state is `Settings.Global pc_tablet_mode` and
+  survives restarts; `PcTabletModeController` in `frameworks/base` does the work and `dumpsys input` lists the
+  devices it disabled.
 - **Bluetooth**: the stack starts the profiles a PC needs (A2DP source, AVRCP, HFP, HID host, GATT, OPP, PAN);
   LE Audio is off. Controllers without Low Energy work, and the default HAL no longer spins on short rfkill
   reads.
