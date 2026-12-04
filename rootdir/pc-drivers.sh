@@ -20,6 +20,16 @@ grep -E '^alias (fs-|net-pf-|rtnl-link-|crypto-|nft-|nf-|ipt_|ip6t_|xt_|tcp-|bt-
 [ -d /sys/module/iwlwifi ] && /system/bin/modprobe -a -d $modules iwlmvm iwldvm iwlmld
 [ -d /sys/module/brcmfmac ] && /system/bin/modprobe -a -d $modules brcmfmac-wcc brcmfmac-cyw brcmfmac-bca
 
+# The BCM43602 (MacBook Pro 2013-2015) says its 2015 firmware does the WPA handshake itself, then never
+# reports the link as authorized: wpa_supplicant gave up after 10 s with a wrong-password error (#100).
+# brcmfmac takes feature_disable only when it loads, so it loads again without the firmware supplicant
+# (0x82000, as Linux distributions do for this card). Other Broadcom cards keep it.
+if grep -qs '^0x43ba$' /sys/bus/pci/drivers/brcmfmac/*/device; then
+    /system/bin/modprobe -r -d $modules brcmfmac-wcc brcmfmac-cyw brcmfmac-bca brcmfmac
+    /system/bin/modprobe -d $modules brcmfmac feature_disable=0x82000
+    /system/bin/modprobe -a -d $modules brcmfmac-wcc brcmfmac-cyw brcmfmac-bca
+fi
+
 # A laptop's second GPU from NVIDIA, a 3D controller only (PCI class 0x0302: no outputs), draws nothing
 # here, and with nouveau bound it took card0 on the starts where it probed after the integrated GPU:
 # SurfaceFlinger and the composer then crashed over and over (the screen flashing, #27). Without a
