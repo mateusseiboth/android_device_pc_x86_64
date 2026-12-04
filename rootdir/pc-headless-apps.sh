@@ -1,9 +1,8 @@
 #!/system/bin/sh
-# The Play Store out of the headless system user (user 0), on installs made before it was left out
-# (preinstalled-packages-pc.xml does it for new installs and new users; init.pc.rc, at boot). User 0 has
-# no screen, so its Play Store is never in the foreground, and the Play Store updates itself (a new
-# language, #123) only from the foreground: the update failed and started again forever.
+# The Play Store back in the headless system user (user 0) on installs where 20261204-1506 took it out
+# (#123): the Play Store of the person's user starts its installs through a service of user 0's Play
+# Store (MultiUserCoordinatorService), and without it every install stayed pending (#138).
 
 [ "$(getprop ro.fw.mu.headless_system_user)" = true ] || exit 0
-pm list packages --user 0 com.android.vending | grep -qx 'package:com.android.vending' || exit 0
-pm uninstall --user 0 com.android.vending > /dev/kmsg 2>&1
+pm list packages --user 0 com.android.vending | grep -qx 'package:com.android.vending' && exit 0
+pm install-existing --user 0 com.android.vending > /dev/kmsg 2>&1

@@ -555,10 +555,10 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   (its 10-bit streams are not decoded), and the software codecs stay. Tried on a Ryzen 5600G only. `setprop
   persist.vendor.pc.hwvideo 0` turns the video engine off (only the software codecs stay), at once and after restarts. An encoder's input surface (screen recording) comes
   from the framework (`debug.stagefright.c2inputsurface=-1`): there is no OMX to ask for it. A multi-touch screen is declared on every PC (with `faketouch`), so the Play Store lists the apps and games that require one; the key mapper plays their touches from the keyboard and mouse.
-- **Play Store and the headless system user**: user 0 has no screen, and a Play Store there never comes to the
-  foreground, which its self-update (a new language) requires (#123). `preinstalled-packages-pc.xml` installs
-  `com.android.vending` (Google's or microG's FakeStore) only for full users and profiles, and
-  `pc-headless-apps.sh` (init.pc.rc, at boot) takes it out of user 0 on installs made before.
+- **Play Store and the headless system user**: the Play Store stays installed in user 0. The Play Store of the
+  person's user starts its installs through a service of user 0's Play Store (`MultiUserCoordinatorService`);
+  20261204-1506 took it out of user 0 (#123) and every install stayed pending (#138). `pc-headless-apps.sh`
+  (init.pc.rc, at boot) puts it back on installs where it is missing.
 - **Mobile data and GPS** (`modem/`): the LTE/GNSS modem built into many business laptops (Dell DW5829e and
   DW5820e, Lenovo, HP and Foxconn T77W968 and the other Qualcomm X20/X55 modules, Sierra EM7xxx, Quectel EM12).
   One root daemon, `pc-modemd`, owns the modem, because two processes on `/dev/cdc-wdmN` would fight over MBIM
