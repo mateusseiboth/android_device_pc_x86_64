@@ -1,0 +1,32 @@
+From: LineageOS for PCs (issue #136)
+Subject: [PATCH] HID: i2c-hid: reset the Wacom 5218 touch screen on resume
+
+On the Lenovo IdeaPad Flex 5 14ARE05 (AMD) the touch screen is a Wacom
+056A:5218 on I2C (WACF2200). After every resume from S3 it answers the first
+feature reports with all ones:
+
+  i2c_hid_acpi i2c-WACF2200:00: device returned incorrect report (255 vs 11 expected)
+  wacom 0018:056A:5218: wacom_get_report: ran out of retries (last error = -22)
+
+hid-wacom then cannot switch the screen to its touch mode and touch stays dead
+until the next resume or restart. I2C_HID_QUIRK_RESET_ON_RESUME resets the
+device on resume, as for other I2C touch screens that wake up in a bad state.
+
+---
+diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
+index 0e725a0..288a23b 100644
+--- a/drivers/hid/i2c-hid/i2c-hid-core.c
++++ b/drivers/hid/i2c-hid/i2c-hid-core.c
+@@ -132,6 +132,12 @@ static const struct i2c_hid_quirks {
+ 		 I2C_HID_QUIRK_RESET_ON_RESUME },
+ 	{ I2C_VENDOR_ID_SYNAPTICS, I2C_PRODUCT_ID_SYNAPTICS_SYNA2393,
+ 		 I2C_HID_QUIRK_RESET_ON_RESUME },
++	/*
++	 * The Wacom touch screen of the Lenovo IdeaPad Flex 5 14ARE05 answers 0xff to the first
++	 * reports after a resume from S3, so hid-wacom cannot set its mode and touch stays dead.
++	 */
++	{ USB_VENDOR_ID_WACOM, 0x5218,
++		 I2C_HID_QUIRK_RESET_ON_RESUME },
+ 	{ USB_VENDOR_ID_ITE, I2C_DEVICE_ID_ITE_LENOVO_LEGION_Y720,
+ 		I2C_HID_QUIRK_BAD_INPUT_SIZE },
+ 	{ I2C_VENDOR_ID_CIRQUE, I2C_PRODUCT_ID_CIRQUE_1063,

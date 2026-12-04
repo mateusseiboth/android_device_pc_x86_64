@@ -594,6 +594,8 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   closed laptop wakes only from the power button or lid. A closed lid keeps a docked laptop awake. A wake alarm
   (the lock screen's lock after timeout, a sync) wakes the PC without turning the screen on: the power button's
   `KEY_WAKEUP` after a resume goes out only when something else than the clock woke it (`kernel/patches/0016-*`).
+  The Wacom touch screen of the Lenovo IdeaPad Flex 5 14ARE05 (056A:5218) is reset on resume, since it answered
+  all ones after S3 and touch stayed dead until the next resume (`kernel/patches/0017-*`, #136).
 
 ### Tested devices
 
