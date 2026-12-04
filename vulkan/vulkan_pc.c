@@ -9,6 +9,8 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <hardware/hardware.h>
@@ -68,8 +70,31 @@ static uint16_t read_pci_device_id(int fd)
 	return (uint16_t)chipset_id;
 }
 
+/* The firmware showed its screen on this GPU (PCI boot_vga): on a laptop, the integrated one. */
+static int is_boot_vga(int fd)
+{
+	struct stat st;
+	if (fstat(fd, &st))
+		return 0;
+	char path[96];
+	snprintf(path, sizeof path, "/sys/dev/char/%u:%u/device/boot_vga", major(st.st_rdev),
+		 minor(st.st_rdev));
+	FILE *file = fopen(path, "re");
+	if (!file)
+		return 0;
+	int value = fgetc(file);
+	fclose(file);
+	return value == '1';
+}
+
+/*
+ * With a boot VGA GPU, Vulkan runs on it or nowhere: Mesa's OpenGL ES and gralloc render on that GPU,
+ * and Vulkan on another one could not use their buffers (a laptop with Intel and NVIDIA or AMD).
+ * Without one, the first render node with a driver.
+ */
 static const char *find_driver(void)
 {
+	const char *first = NULL;
 	for (int minor = 128; minor < 136; minor++) {
 		char node[32];
 		snprintf(node, sizeof node, "/dev/dri/renderD%d", minor);
@@ -79,11 +104,14 @@ static const char *find_driver(void)
 		drmVersionPtr version = drmGetVersion(fd);
 		const char *lib = version ? vulkan_driver_for(version->name, read_pci_device_id(fd)) : NULL;
 		drmFreeVersion(version);
+		int boot_vga = is_boot_vga(fd);
 		close(fd);
-		if (lib)
+		if (boot_vga)
 			return lib;
+		if (lib && !first)
+			first = lib;
 	}
-	return NULL;
+	return first;
 }
 
 __attribute__((constructor)) static void load_driver(void)

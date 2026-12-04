@@ -568,6 +568,9 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
     100 seconds. `pc-modemd --report` prints the log kept since the daemon started, without the test.
     The kernel side (`cdc_mbim`, `qmi_wwan`, `option`, `qcserial`, `wwan`, `cdc-wdm`) is already built as modules.
 - **Displays**: `drm_hwcomposer` opens every DRM card; the internal screen paces SurfaceFlinger on two screens.
+- **Two GPUs** (a laptop with the panel on Intel and the HDMI port on NVIDIA or AMD): OpenGL ES, Vulkan and
+  gralloc render on the boot VGA GPU (the integrated one); a monitor on the other GPU shows a CPU copy of each
+  frame, made by `drm_hwcomposer` (`ClientTargetCopier`).
 - **Wake-ups**: `rootdir/pc-wakeup.sh` stops touchpads and wired network cards from waking a sleeping PC; a
   closed laptop wakes only from the power button or lid. A closed lid keeps a docked laptop awake.
 
