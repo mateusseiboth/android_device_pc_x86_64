@@ -499,6 +499,8 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   their touch controls) and the on-screen keyboard shows; USB and Bluetooth keyboards and mice keep working.
   Built-in means what Android calls internal: not on USB or Bluetooth, or an IDC file with `device.internal = 1`
   (the way to mark a laptop keyboard that sits on an internal USB bus). The device that reports the fold or the
+  Apps also get the touchscreens without keyboard, d-pad and gamepad sources (a HID keyboard collection merged
+  into the touchscreen would make games see an external controller).
   lid is never disabled, and without a touchscreen nothing is. The state is `Settings.Global pc_tablet_mode` and
   survives restarts; `PcTabletModeController` in `frameworks/base` does the work and `dumpsys input` lists the
   devices it disabled.
