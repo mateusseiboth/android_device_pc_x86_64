@@ -737,6 +737,11 @@ Notes:
 - **Surface Go 4**: touch works, the pen was not reported. The taskbar is missing with the default boot entry and
   shows with the adb debug entry (#21, open). The cameras need a libcamera HAL. The front sensor's "stream stop time
   out" (OV5693 behind an IPU6, also in the Surface Pro 7+ and Pro 8) has a fix in `kernel/patches/0008`, not tested yet.
+- **Surface Pro 9**: its IPU6 loaded, but the camera sensors (front OV5693 as `OVTI5693`, rear OV13858 as
+  `OVTID858`) were not in ipu-bridge's list, so no sensor was connected. `kernel/patches/0020` to `0022` add the
+  ids, the GPIO type 0x08 power rail of its INT3472 and the OV13858's own power-up, after the linux-surface
+  Surface Pro 9 camera change (#130, not tested yet). This only makes the sensors appear as V4L2 subdevices; the
+  cameras still need a libcamera HAL (#19).
 - **Surface Laptop Go 2**: multi-touch, the hotkeys, the lid, sound and the camera work, and the battery lasts well.
   Videos play well in the YouTube app, the browser and from files. In Call of Duty Mobile the touch screen counts as an external
   controller (touch works, its on-screen controls hide), and the game stutters for about a minute when the CPU

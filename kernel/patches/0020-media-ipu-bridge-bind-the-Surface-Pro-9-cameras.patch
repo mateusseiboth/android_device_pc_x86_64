@@ -1,0 +1,67 @@
+From: Mateus Seiboth
+Subject: [PATCH] media: ipu-bridge: bind the Surface Pro 9 cameras
+
+The Surface Pro 9 announces its front camera as OVTI5693 (an OV5693) and its
+rear camera as OVTID858 (an OV13858). Neither is in ipu-bridge's list of
+sensors, so the bridge skips them without a message: no software nodes, no
+endpoints, and the sensor drivers never bind to their I2C devices.
+
+Add both ids to the list, let ov5693 match OVTI5693, give the OV5693 the
+non-continuous clock lane fix that 0008 gives INT33BE (the same sensor behind
+the same IPU6), and mount the front camera upside down: the SSDB reports no
+rotation on this model.
+
+The ids and the rotation come from the linux-surface project (cameras set,
+"Add camera support for Surface Pro 9", pull request 1867 and pull request
+160). The OV13858 has two link frequencies, 540 and 270 MHz, which the list
+now says (the original entry said four of them and gave one).
+Reported in issue #130 of android_device_pc_x86_64.
+
+--- a/drivers/media/i2c/ov5693.c
++++ b/drivers/media/i2c/ov5693.c
+@@ -1412,6 +1412,7 @@ static const struct dev_pm_ops ov5693_pm_ops = {
+ 
+ static const struct acpi_device_id ov5693_acpi_match[] = {
+ 	{"INT33BE"},
++	{"OVTI5693"},
+ 	{},
+ };
+ MODULE_DEVICE_TABLE(acpi, ov5693_acpi_match);
+--- a/drivers/media/pci/intel/ipu-bridge.c
++++ b/drivers/media/pci/intel/ipu-bridge.c
+@@ -94,8 +94,12 @@ static const struct ipu_sensor_config ipu_supported_sensors[] = {
+ 	IPU_SENSOR_CONFIG("OVTI2680", 1, 331200000),
+ 	/* Omnivision OV5675 */
+ 	IPU_SENSOR_CONFIG("OVTI5675", 1, 450000000),
++	/* Omnivision OV5693 (Surface Pro 9) */
++	IPU_SENSOR_CONFIG("OVTI5693", 1, 419200000),
+ 	/* Omnivision OV8856 */
+ 	IPU_SENSOR_CONFIG("OVTI8856", 3, 180000000, 360000000, 720000000),
++	/* Omnivision OV13858 (Surface Pro 9) */
++	IPU_SENSOR_CONFIG("OVTID858", 2, 540000000, 270000000),
+ 	/* Sony IMX471 */
+ 	IPU_SENSOR_CONFIG("SONY471A", 1, 200000000),
+ 	/* Toshiba T4KA3 */
+@@ -107,6 +111,13 @@ static const struct ipu_sensor_config ipu_supported_sensors[] = {
+  * without reporting a rotation of 180° in neither the SSDB nor the _PLD.
+  */
+ static const struct dmi_system_id upside_down_sensor_dmi_ids[] = {
++	{
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Microsoft Corporation"),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Surface Pro 9"),
++		},
++		.driver_data = "OVTI5693",
++	},
+ 	{
+ 		.matches = {
+ 			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
+@@ -416,7 +427,7 @@ EXPORT_SYMBOL_NS_GPL(ipu_bridge_parse_ssdb, "INTEL_IPU_BRIDGE");
+ static bool ipu_bridge_clock_noncontinuous(struct ipu_bridge *bridge,
+ 					   const struct ipu_sensor_config *cfg)
+ {
+-	if (strcmp(cfg->hid, "INT33BE"))
++	if (strcmp(cfg->hid, "INT33BE") && strcmp(cfg->hid, "OVTI5693"))
+ 		return false;
+ 
+ 	return dev_is_pci(bridge->dev) &&

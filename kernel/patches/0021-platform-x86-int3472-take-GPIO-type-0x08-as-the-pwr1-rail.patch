@@ -1,0 +1,58 @@
+From: Mateus Seiboth
+Subject: [PATCH] platform/x86: int3472: take GPIO type 0x08 as the pwr1 rail
+
+The Surface Pro 9 has a GPIO of type 0x08 on its INT3472 devices, which the
+driver does not know ("GPIO type 0x08 unknown; the sensor may not work"). It
+is an extra power rail of the sensor module: the linux-surface project
+(cameras set, pull request 1867) registers it as a GPIO regulator the sensor
+can request as "pwr1", which is what this does. Machines without that type
+are not affected.
+Reported in issue #130 of android_device_pc_x86_64.
+
+--- a/drivers/platform/x86/intel/int3472/discrete.c
++++ b/drivers/platform/x86/intel/int3472/discrete.c
+@@ -231,6 +231,10 @@ static void int3472_get_con_id_and_polarity(struct int3472_discrete_device *int3
+ 		*con_id = "dovdd";
+ 		*gpio_flags = GPIO_ACTIVE_HIGH;
+ 		break;
++	case INT3472_GPIO_TYPE_POWER_RAIL:
++		*con_id = "pwr1";
++		*gpio_flags = GPIO_ACTIVE_HIGH;
++		break;
+ 	case INT3472_GPIO_TYPE_HANDSHAKE:
+ 		*con_id = "dvdd";
+ 		*gpio_flags = GPIO_ACTIVE_HIGH;
+@@ -257,6 +261,7 @@ static void int3472_get_con_id_and_polarity(struct int3472_discrete_device *int3
+  * 0x00 Reset
+  * 0x01 Power down
+  * 0x02 Strobe
++ * 0x08 Extra power rail (Surface Pro 9), supplied to the sensor as "pwr1"
+  * 0x0b Power enable
+  * 0x0c Clock enable
+  * 0x0d Privacy LED
+@@ -344,6 +349,7 @@ static int skl_int3472_handle_gpio_resources(struct acpi_resource *ares,
+ 	case INT3472_GPIO_TYPE_STROBE:
+ 	case INT3472_GPIO_TYPE_POWER_ENABLE:
+ 	case INT3472_GPIO_TYPE_DOVDD:
++	case INT3472_GPIO_TYPE_POWER_RAIL:
+ 	case INT3472_GPIO_TYPE_HANDSHAKE:
+ 		gpio = skl_int3472_gpiod_get_from_temp_lookup(int3472, agpio, con_id, gpio_flags);
+ 		if (IS_ERR(gpio)) {
+@@ -370,6 +376,7 @@ static int skl_int3472_handle_gpio_resources(struct acpi_resource *ares,
+ 			second_sensor = int3472->quirks.avdd_second_sensor;
+ 			fallthrough;
+ 		case INT3472_GPIO_TYPE_DOVDD:
++		case INT3472_GPIO_TYPE_POWER_RAIL:
+ 		case INT3472_GPIO_TYPE_HANDSHAKE:
+ 			ret = skl_int3472_register_regulator(int3472, gpio, enable_time_us,
+ 							     con_id, second_sensor);
+--- a/include/linux/platform_data/x86/int3472.h
++++ b/include/linux/platform_data/x86/int3472.h
+@@ -25,6 +25,7 @@
+ #define INT3472_GPIO_TYPE_RESET					0x00
+ #define INT3472_GPIO_TYPE_POWERDOWN				0x01
+ #define INT3472_GPIO_TYPE_STROBE				0x02
++#define INT3472_GPIO_TYPE_POWER_RAIL				0x08
+ #define INT3472_GPIO_TYPE_POWER_ENABLE				0x0b
+ #define INT3472_GPIO_TYPE_CLK_ENABLE				0x0c
+ #define INT3472_GPIO_TYPE_PRIVACY_LED				0x0d
