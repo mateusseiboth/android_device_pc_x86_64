@@ -1,0 +1,41 @@
+From: LineageOS for PCs (issue #140)
+Subject: [PATCH] Input: bcm5974: report the position resolution
+
+Apple trackpads (MacBook Pro 11,1 05ac:0259 and every other bcm5974 model)
+reported ABS_MT_POSITION_X/Y with resolution 0. Android's libgestures then
+assumes 32 units/mm, so the pad looks three times larger than it is: two
+fingers 20 mm apart read as 60 mm apart, and touch widths come out too big.
+Pointer, tap to click and the 3 finger swipes worked, but two finger scroll
+and two finger tap (right click) never fired.
+
+Set 94 x 92 units/mm, the values libinput's hwdb uses for these pads.
+
+---
+--- a/drivers/input/mouse/bcm5974.c
++++ b/drivers/input/mouse/bcm5974.c
+@@ -314,6 +314,16 @@
+ #define SN_COORD	250		/* coordinate signal-to-noise ratio */
+ #define SN_ORIENT	10		/* orientation signal-to-noise ratio */
+ 
++/*
++ * Position resolution in units per mm. The firmware does not tell it, so user
++ * space (libgestures, libinput) read 0 and guessed: Android's libgestures takes
++ * 32 units/mm, which makes the pad look three times larger than it is, fingers
++ * look too far apart for a two finger scroll or tap, and every touch too wide.
++ * The pitch is the same on all Apple pads (90 to 97 units/mm in libinput's hwdb).
++ */
++#define RES_X		94
++#define RES_Y		92
++
+ /* device constants */
+ static const struct bcm5974_config bcm5974_config_table[] = {
+ 	{
+@@ -535,6 +545,8 @@
+ 	/* finger position */
+ 	set_abs(input_dev, ABS_MT_POSITION_X, &cfg->x);
+ 	set_abs(input_dev, ABS_MT_POSITION_Y, &cfg->y);
++	input_abs_set_res(input_dev, ABS_MT_POSITION_X, RES_X);
++	input_abs_set_res(input_dev, ABS_MT_POSITION_Y, RES_Y);
+ 
+ 	__set_bit(EV_KEY, input_dev->evbit);
+ 	__set_bit(BTN_LEFT, input_dev->keybit);

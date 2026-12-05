@@ -492,6 +492,9 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   `Vendor_04f3_Product_009a.idc` (Elan I2C touchpad of the Acer Chromebook Spin 11 R751T, #86) lowers
   libgestures' tap pressure threshold, because the pad reports pressure 5 to 18 on a light tap. Only the
   tested device has one.
+  Apple trackpads (`bcm5974`, #140) reported no position resolution, so libgestures assumed 32 units/mm and
+  saw the pad three times too large: two finger scroll and two finger tap never fired.
+  `kernel/patches/0018` sets 94 x 92 units/mm (libinput's values for these pads).
 - **Tablet mode** (#119): on a PC with a touchscreen, a switch in Settings > System and a quick settings tile
   turn it on and off. A 2-in-1's tablet mode switch (`SW_TABLET_MODE`) turns it on when the screen folds back
   and off when it unfolds, also when that happened while the PC was off. While it is on, the built-in keyboard,
