@@ -438,8 +438,11 @@ the DSP microphones' `Dmic0 Capture Switch`, which starts off on SOF cards (the 
 
 A desktop has no internal microphone, and a USB webcam's is the only one (#141). The Sonix onn. 4K Webcam (3938:1390)
 registered no capture PCM, so `0019` gives it a quirk (a 5 ms delay between class requests, no sample-rate read, mixer
-errors ignored). Without a DMIC, `pc-audio.sh` also offers the first USB card that has a capture PCM as
-`vendor.audio.mic.alsa`; it is read at boot, so a webcam plugged in later is left to Android's USB audio path.
+errors ignored, and the new `SKIP_VALIDATION` flag, which accepts its descriptors as the `skip_validation` module parameter
+would, for this device only). The onboard codec of a desktop still shows capture PCMs for its empty jacks, so `pc-audio.sh`
+looks at the codec's pins: with no pin that is a soldered-in Mic (`[Fixed]` or `[Both]` in `Pin Default`) and no DMIC, it
+offers the first USB card that has a capture PCM as `vendor.audio.mic.alsa`. A laptop with an internal microphone keeps it.
+The property is read at boot, so a webcam plugged in later is left to Android's USB audio path.
 
 ### Touch screen and pen (iptsd)
 

@@ -5,15 +5,69 @@ The onn. 4K Webcam (Sonix, 3938:1390) logs "cannot get freq at ep 0x84" while
 snd-usb-audio probes it and ends with controlC1 only: no capture PCM, so the
 microphone never records. The reporter got the PCM by reloading the module with
 quirk_flags=0x39381390:0x400 (CTL_MSG_DELAY_5M), ignore_ctl_error=1 and
-skip_validation=1.
+skip_validation=1. The quirk flags alone were not enough: the descriptor validation
+rejects the device's UAC1 descriptors, so skip_validation is needed too.
 
-Make the first two a quirk of the device, so no module reload is needed:
+Make all three a quirk of the device, so no module reload is needed:
 CTL_MSG_DELAY_5M waits 5 ms after each class request, IGNORE_CTL_ERROR keeps a
 failing mixer control from aborting the card, and GET_SAMPLE_RATE (as for the
 other Sonix cameras, 0c45:6340) skips the GET_CUR the firmware does not answer.
-skip_validation is a module-wide switch with no per-device flag, and stays off.
+The new SKIP_VALIDATION flag does what the skip_validation module parameter
+does, for this device only: snd_usb_validate_audio_desc() takes the chip and
+accepts a descriptor that fails validation when the chip has the flag.
 
 ---
+--- a/sound/usb/helper.h
++++ b/sound/usb/helper.h
+@@ -40,7 +40,7 @@
+ }
+ 
+ /* in validate.c */
+-bool snd_usb_validate_audio_desc(void *p, int protocol);
++bool snd_usb_validate_audio_desc(struct snd_usb_audio *chip, void *p, int protocol);
+ bool snd_usb_validate_midi_desc(void *p);
+ 
+ #endif /* __USBAUDIO_HELPER_H */
+--- a/sound/usb/mixer.c
++++ b/sound/usb/mixer.c
+@@ -954,7 +954,7 @@
+ 		p1 = find_audio_control_unit(state, id);
+ 		if (!p1)
+ 			break;
+-		if (!snd_usb_validate_audio_desc(p1, protocol))
++		if (!snd_usb_validate_audio_desc(state->chip, p1, protocol))
+ 			break; /* bad descriptor */
+ 
+ 		hdr = p1;
+@@ -3095,7 +3095,7 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	if (!snd_usb_validate_audio_desc(p1, protocol)) {
++	if (!snd_usb_validate_audio_desc(state->chip, p1, protocol)) {
+ 		usb_audio_dbg(state->chip, "invalid unit %d\n", unitid);
+ 		return 0; /* skip invalid unit */
+ 	}
+@@ -3470,7 +3470,7 @@
+ 	while ((p = snd_usb_find_csint_desc(mixer->hostif->extra,
+ 					    mixer->hostif->extralen,
+ 					    p, UAC_OUTPUT_TERMINAL)) != NULL) {
+-		if (!snd_usb_validate_audio_desc(p, mixer->protocol))
++		if (!snd_usb_validate_audio_desc(mixer->chip, p, mixer->protocol))
+ 			continue; /* skip invalid descriptor */
+ 
+ 		if (mixer->protocol == UAC_VERSION_1) {
+--- a/sound/usb/power.c
++++ b/sound/usb/power.c
+@@ -31,7 +31,7 @@
+ 		struct uac3_power_domain_descriptor *pd_desc = p;
+ 		int i;
+ 
+-		if (!snd_usb_validate_audio_desc(p, UAC_VERSION_3))
++		if (!snd_usb_validate_audio_desc(NULL, p, UAC_VERSION_3))
+ 			continue;
+ 		for (i = 0; i < pd_desc->bNrEntities; i++) {
+ 			if (pd_desc->baEntityID[i] == id) {
 --- a/sound/usb/quirks.c
 +++ b/sound/usb/quirks.c
 @@ -2543,6 +2543,13 @@
@@ -26,9 +80,148 @@ skip_validation is a module-wide switch with no per-device flag, and stays off.
 +	 */
 +	DEVICE_FLG(0x3938, 0x1390, /* Sonix onn. 4K Webcam */
 +		   QUIRK_FLAG_GET_SAMPLE_RATE | QUIRK_FLAG_CTL_MSG_DELAY_5M |
-+		   QUIRK_FLAG_IGNORE_CTL_ERROR),
++		   QUIRK_FLAG_IGNORE_CTL_ERROR | QUIRK_FLAG_SKIP_VALIDATION),
  	DEVICE_FLG(0x3c20, 0x3d21, /* AB13X USB Audio */
  		   QUIRK_FLAG_FORCE_IFACE_RESET | QUIRK_FLAG_IFACE_DELAY),
  	DEVICE_FLG(0x413c, 0xa506, /* Dell AE515 sound bar */
+@@ -2666,6 +2673,7 @@
+ 	QUIRK_STRING_ENTRY(MIXER_CAPTURE_LINEAR_VOL),
+ 	QUIRK_STRING_ENTRY(IFB_SILENCE_ON_EMPTY),
+ 	QUIRK_STRING_ENTRY(MIXER_GET_CUR_BROKEN),
++	QUIRK_STRING_ENTRY(SKIP_VALIDATION),
+ 	NULL
+ };
+ 
+--- a/sound/usb/stream.c
++++ b/sound/usb/stream.c
+@@ -647,7 +647,8 @@
+  * terminal id
+  */
+ static void *
+-snd_usb_find_input_terminal_descriptor(struct usb_host_interface *ctrl_iface,
++snd_usb_find_input_terminal_descriptor(struct snd_usb_audio *chip,
++				       struct usb_host_interface *ctrl_iface,
+ 				       int terminal_id, int protocol)
+ {
+ 	struct uac2_input_terminal_descriptor *term = NULL;
+@@ -655,7 +656,7 @@
+ 	while ((term = snd_usb_find_csint_desc(ctrl_iface->extra,
+ 					       ctrl_iface->extralen,
+ 					       term, UAC_INPUT_TERMINAL))) {
+-		if (!snd_usb_validate_audio_desc(term, protocol))
++		if (!snd_usb_validate_audio_desc(chip, term, protocol))
+ 			continue;
+ 		if (term->bTerminalID == terminal_id)
+ 			return term;
+@@ -665,7 +666,8 @@
+ }
+ 
+ static void *
+-snd_usb_find_output_terminal_descriptor(struct usb_host_interface *ctrl_iface,
++snd_usb_find_output_terminal_descriptor(struct snd_usb_audio *chip,
++					struct usb_host_interface *ctrl_iface,
+ 					int terminal_id, int protocol)
+ {
+ 	/* OK to use with both UAC2 and UAC3 */
+@@ -674,7 +676,7 @@
+ 	while ((term = snd_usb_find_csint_desc(ctrl_iface->extra,
+ 					       ctrl_iface->extralen,
+ 					       term, UAC_OUTPUT_TERMINAL))) {
+-		if (!snd_usb_validate_audio_desc(term, protocol))
++		if (!snd_usb_validate_audio_desc(chip, term, protocol))
+ 			continue;
+ 		if (term->bTerminalID == terminal_id)
+ 			return term;
+@@ -750,7 +752,7 @@
+ 
+ 		format = le16_to_cpu(as->wFormatTag); /* remember the format value */
+ 
+-		iterm = snd_usb_find_input_terminal_descriptor(ctrl_intf,
++		iterm = snd_usb_find_input_terminal_descriptor(chip, ctrl_intf,
+ 							       as->bTerminalLink,
+ 							       protocol);
+ 		if (iterm) {
+@@ -786,7 +788,7 @@
+ 		 * lookup the terminal associated to this interface
+ 		 * to extract the clock
+ 		 */
+-		input_term = snd_usb_find_input_terminal_descriptor(ctrl_intf,
++		input_term = snd_usb_find_input_terminal_descriptor(chip, ctrl_intf,
+ 								    as->bTerminalLink,
+ 								    protocol);
+ 		if (input_term) {
+@@ -796,7 +798,7 @@
+ 			goto found_clock;
+ 		}
+ 
+-		output_term = snd_usb_find_output_terminal_descriptor(ctrl_intf,
++		output_term = snd_usb_find_output_terminal_descriptor(chip, ctrl_intf,
+ 								      as->bTerminalLink,
+ 								      protocol);
+ 		if (output_term) {
+@@ -1035,7 +1037,7 @@
+ 	 * lookup the terminal associated to this interface
+ 	 * to extract the clock
+ 	 */
+-	input_term = snd_usb_find_input_terminal_descriptor(ctrl_intf,
++	input_term = snd_usb_find_input_terminal_descriptor(chip, ctrl_intf,
+ 							    as->bTerminalLink,
+ 							    UAC_VERSION_3);
+ 	if (input_term) {
+@@ -1043,7 +1045,7 @@
+ 		goto found_clock;
+ 	}
+ 
+-	output_term = snd_usb_find_output_terminal_descriptor(ctrl_intf,
++	output_term = snd_usb_find_output_terminal_descriptor(chip, ctrl_intf,
+ 							      as->bTerminalLink,
+ 							      UAC_VERSION_3);
+ 	if (output_term) {
+--- a/sound/usb/usbaudio.h
++++ b/sound/usb/usbaudio.h
+@@ -243,6 +243,9 @@
+  *  from snd_usb_handle_sync_urb. Instead fall through and enqueue a
+  *  packet_info containing only size-0 packets, so the OUT ring keeps
+  *  moving (emits silence). Needed by Behringer Flow 8 (1397:050c).
++ * QUIRK_FLAG_SKIP_VALIDATION
++ *  Accept the class-specific descriptors of this device even when they fail the
++ *  size validation, as the skip_validation module parameter does for every device
+  * QUIRK_FLAG_MIXER_GET_CUR_BROKEN
+  *  Some mixers are sticky, which means that setting their current volume is a
+  *  no-op, and reading the current volume returns a constant value. The sticky
+@@ -288,6 +291,7 @@
+ 	QUIRK_TYPE_MIXER_CAPTURE_LINEAR_VOL	= 28,
+ 	QUIRK_TYPE_IFB_SILENCE_ON_EMPTY		= 29,
+ 	QUIRK_TYPE_MIXER_GET_CUR_BROKEN		= 30,
++	QUIRK_TYPE_SKIP_VALIDATION		= 31,
+ /* Please also edit snd_usb_audio_quirk_flag_names */
+ };
+ 
+@@ -324,5 +328,6 @@
+ #define QUIRK_FLAG_MIXER_CAPTURE_LINEAR_VOL	QUIRK_FLAG(MIXER_CAPTURE_LINEAR_VOL)
+ #define QUIRK_FLAG_IFB_SILENCE_ON_EMPTY		QUIRK_FLAG(IFB_SILENCE_ON_EMPTY)
+ #define QUIRK_FLAG_MIXER_GET_CUR_BROKEN		QUIRK_FLAG(MIXER_GET_CUR_BROKEN)
++#define QUIRK_FLAG_SKIP_VALIDATION		QUIRK_FLAG(SKIP_VALIDATION)
+ 
+ #endif /* __USBAUDIO_H */
+--- a/sound/usb/validate.c
++++ b/sound/usb/validate.c
+@@ -337,13 +337,14 @@
+ 	return true; /* not matching, skip validation */
+ }
+ 
+-bool snd_usb_validate_audio_desc(void *p, int protocol)
++bool snd_usb_validate_audio_desc(struct snd_usb_audio *chip, void *p, int protocol)
+ {
+ 	unsigned char *c = p;
+ 	bool valid;
+ 
+ 	valid = validate_desc(p, protocol, audio_validators);
+-	if (!valid && snd_usb_skip_validation) {
++	if (!valid && (snd_usb_skip_validation ||
++		       (chip && (chip->quirk_flags & QUIRK_FLAG_SKIP_VALIDATION)))) {
+ 		print_hex_dump(KERN_ERR, "USB-audio: buggy audio desc: ",
+ 			       DUMP_PREFIX_NONE, 16, 1, c, c[0], true);
+ 		valid = true;
 -- 
 2.56.1

@@ -123,10 +123,22 @@ find_mic() {
     done
 }
 
+# Whether card 0's codec has a microphone soldered in: a pin whose default configuration is Fixed (or Both)
+# and is a Mic ("Pin Default 0x90a60130: [Fixed] Mic at Int N/A"). A desktop's microphone pins are jacks
+# ("[Jack] Mic at Ext Rear"), which have capture PCMs even with nothing plugged in. A card 0 without a
+# codec file (not HD Audio) is taken to have one, so nothing changes there.
+has_builtin_mic() {
+    codecs=$(ls /proc/asound/card0/codec#* 2>/dev/null) || return 0
+    [ -n "$codecs" ] || return 0
+    echo "$codecs" | while read -r codec; do cat "$codec"; done |
+        grep -qE 'Pin Default 0x[0-9a-f]+: \[(Fixed|Both)\] Mic'
+}
+
 # A PC without an internal microphone (a desktop) records from a USB one (a webcam, a headset): when
 # Android's USB audio path does not take it, the HAL still has to open its capture PCM, and not card 0's
-# (the jack's, with nothing plugged in). The first USB card with a capture PCM, read at boot.
+# (a jack with nothing plugged in). The first USB card with a capture PCM, read at boot.
 find_usb_mic() {
+    has_builtin_mic && return
     for card in /proc/asound/card[0-9]*; do
         [ -f "$card/usbid" ] || continue
         ls -d "$card"/pcm*c 2>/dev/null | head -n 1 | sed 's|$|/info|' | grep . && return
