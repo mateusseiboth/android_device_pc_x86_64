@@ -125,6 +125,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.host.xml \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml
 
+# The feature Google's desktop apps require, as a Googlebook declares it (Chrome for desktop has
+# uses-feature com.google.desktop.gms): the Play Store, or the Aurora Store on microG, then offers and
+# updates the desktop Chrome instead of the phone one.
+PRODUCT_COPY_FILES += \
+    device/pc/pc_x86_64/rootdir/pc-desktop-gms.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/pc-desktop-gms.xml
+
 # Boot log: the live log as a terminal instead of the boot animation (bootlog/, pc-bootlog.rc).
 PRODUCT_PACKAGES += pc-bootlog pc-prepare
 

@@ -1037,9 +1037,10 @@ device/pc/pc_x86_64/addons/make_addon.py none -o no-google.zip                  
 device/pc/pc_x86_64/addons/make_addon.py google --from DIR -o google-apps.zip   # Google's apps
 ```
 
-The Google apps edition also declares `com.google.desktop.gms` (`addons/pc-desktop-gms.xml`), the feature a
-Googlebook declares and Google's desktop apps require: with it the Play Store offers and updates the desktop Chrome
-instead of the phone one.
+Every edition declares `com.google.desktop.gms` (`rootdir/pc-desktop-gms.xml`), the feature a Googlebook declares
+and Google's desktop apps require: with it the Play Store (or the Aurora Store on microG) offers and updates the
+desktop Chrome instead of the phone one. The Google apps edition browses with that Chrome, taken from the Googlebook
+image like the other Google apps, and leaves our Chromium out.
 
 `DIR` holds `product/` and `system_ext/` of an Android 17 x86_64 Google image you own. Google's apps
 may not be redistributed: keep that zip to yourself.

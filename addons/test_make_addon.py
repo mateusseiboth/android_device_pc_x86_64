@@ -6,7 +6,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from make_addon import (GOOGLE_FILES, MICROG_PATHS, addon_manifest, build_image, google_entries,
+from make_addon import (GOOGLE_FILES, GAPPS_HIDDEN, MICROG_PATHS, addon_manifest, build_image, google_entries,
                         none_entries)
 
 TOOLS = all(shutil.which(tool) for tool in ("mke2fs", "debugfs"))
@@ -31,7 +31,7 @@ class EntriesTest(unittest.TestCase):
             (reference / source).parent.mkdir(parents=True, exist_ok=True)
             (reference / source).write_bytes(b"x")
         files, hidden = google_entries(reference)
-        self.assertEqual(hidden, MICROG_PATHS)
+        self.assertEqual(hidden, GAPPS_HIDDEN)
         destinations = [dest for _, dest in files]
         self.assertIn("system/product/apex/com.google.android.gmssystem.apex", destinations)
         self.assertIn("system/product/priv-app/Phonesky/Phonesky.apk", destinations)

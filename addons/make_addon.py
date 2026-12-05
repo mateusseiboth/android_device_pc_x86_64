@@ -44,7 +44,16 @@ MICROG_PATHS = [
 
 # (path in the Google image, path in the add-on). GmsCore ships in the gmssystem APEX on Android 17;
 # it downloads its dynamic modules itself.
+# The Google apps edition browses with Google's Chrome for desktop, as a Googlebook does: our Chromium
+# goes away so Chrome is the only browser and the default one.
+CHROMIUM_PATHS = [
+    "system/product/app/PcChromium",
+]
+
 GOOGLE_FILES = [
+    ("product/app/Chrome/Chrome.apk", "system/product/app/Chrome/Chrome.apk"),
+    ("product/app/TrichromeLibrary/TrichromeLibrary.apk",
+     "system/product/app/TrichromeLibrary/TrichromeLibrary.apk"),
     ("product/apex/com.google.android.gmssystem.prodvic.apex",
      "system/product/apex/com.google.android.gmssystem.apex"),
     ("system_ext/priv-app/GoogleServicesFramework/GoogleServicesFramework.apk",
@@ -67,19 +76,15 @@ GOOGLE_FILES = [
      "system/product/etc/default-permissions/default-permissions-google.xml"),
 ]
 
+# What the Google apps edition hides from the system: microG and our Chromium.
+GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS
+
 TITLES = {"google": "Google apps", "none": "No Google services"}
 
 
 def none_entries():
     """(files to add, paths to hide) of the add-on without Google services."""
     return [], list(MICROG_PATHS)
-
-
-# Files of this repo that go with Google's apps (not Google's own files).
-PC_GOOGLE_FILES = [
-    (Path(__file__).resolve().parent / "pc-desktop-gms.xml",
-     "system/product/etc/permissions/pc-desktop-gms.xml"),
-]
 
 
 def google_entries(reference):
@@ -90,8 +95,7 @@ def google_entries(reference):
         if not path.is_file():
             raise FileNotFoundError(path)
         files.append((path, dest))
-    files += PC_GOOGLE_FILES
-    return files, list(MICROG_PATHS)
+    return files, list(GAPPS_HIDDEN)
 
 
 def addon_manifest(name):
