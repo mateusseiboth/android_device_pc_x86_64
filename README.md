@@ -537,7 +537,8 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   only for use with a Broadcom Product", under that agreement and with a copy of it, and makes the distributor
   defend and indemnify Broadcom against third-party claims. The module is proprietary (`MIXED/Proprietary`
   taints the kernel); the wrapper around it only carries open patches.
-- **Audio**: `pc-audio.sh` makes the first analog card card 0 and raises its levels; HD Audio capture uses a
+- **Audio**: `pc-audio.sh` makes the first analog card card 0 and raises its levels (by suffix, when a codec's
+  controls carry none of the usual names, and it logs the codec's subsystem id, #139); HD Audio capture uses a
   48 kHz stereo profile with the capture unmuted; SOF cards (Surface Pro 7) get their DMIC microphones, and Intel
   AVS cards (Chromebooks) their speaker card and DMIC (#59). Recordings no longer stutter: the audio HAL stopped
   pacing capture like the emulator and reads the sound card one period at a time (`patches/hardware/interfaces/0005`

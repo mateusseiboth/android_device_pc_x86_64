@@ -11,20 +11,54 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <tinyalsa/asoundlib.h>
 
 static const char *const OUTPUTS[] = { "Master", "Speaker", "Headphone", "PCM", "Front", "Line Out", "Bass Speaker" };
 static const char *const CAPTURES[] = { "", "Mic ", "Internal Mic ", "Headset Mic " };
 
-static void set_all(struct mixer *mixer, const char *name, int top)
+static int touched;
+
+static void set_ctl(struct mixer_ctl *ctl, const char *name, int top)
 {
-	struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, name);
-	if (!ctl)
-		return;
 	int value = top ? mixer_ctl_get_range_max(ctl) : 1;
 	for (unsigned i = 0; i < mixer_ctl_get_num_values(ctl); i++)
 		mixer_ctl_set_value(ctl, i, value);
 	printf("%s = %d\n", name, value);
+	touched++;
+}
+
+static void set_all(struct mixer *mixer, const char *name, int top)
+{
+	struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, name);
+	if (ctl)
+		set_ctl(ctl, name, top);
+}
+
+static int ends_with(const char *name, const char *suffix)
+{
+	size_t n = strlen(name), s = strlen(suffix);
+	return n >= s && !strcmp(name + n - s, suffix);
+}
+
+/*
+ * A codec whose controls carry none of the usual names (a Dell with an amplifier of its own, #139) would
+ * stay muted: every playback and capture switch goes on and every level to its top by suffix instead.
+ * The beep generator stays as it is.
+ */
+static void set_by_suffix(struct mixer *mixer)
+{
+	for (unsigned i = 0; i < mixer_get_num_ctls(mixer); i++) {
+		struct mixer_ctl *ctl = mixer_get_ctl(mixer, i);
+		const char *name = mixer_ctl_get_name(ctl);
+		enum mixer_ctl_type type = mixer_ctl_get_type(ctl);
+		if (!name || strstr(name, "Beep"))
+			continue;
+		if (type == MIXER_CTL_TYPE_BOOL && (ends_with(name, "Playback Switch") || ends_with(name, "Capture Switch")))
+			set_ctl(ctl, name, 0);
+		else if (type == MIXER_CTL_TYPE_INT && (ends_with(name, "Playback Volume") || ends_with(name, "Capture Volume")))
+			set_ctl(ctl, name, 1);
+	}
 }
 
 int main(int argc, char **argv)
@@ -46,6 +80,9 @@ int main(int argc, char **argv)
 		set_all(mixer, name, 1);
 	}
 	set_all(mixer, "Dmic0 Capture Switch", 0);
+	if (!touched)
+		set_by_suffix(mixer);
+	printf("%u controls\n", mixer_get_num_ctls(mixer));
 	mixer_close(mixer);
 	return 0;
 }

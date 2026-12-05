@@ -135,6 +135,15 @@ publish_mic() {
     log "built-in microphone on $mic"
 }
 
+# Who the codec is, for the logs of a PC whose speakers stay silent (#139): a laptop whose amplifier needs
+# a quirk of the kernel is told apart by its subsystem id.
+log_codec() {
+    for codec in /proc/asound/card0/codec#*; do
+        [ -f "$codec" ] || continue
+        log "$(grep -E '^(Codec|Vendor Id|Subsystem Id):' "$codec" | tr '\n' ' ')"
+    done
+}
+
 widen_vm_buffer
 wait_for_cards
 probe_again
@@ -148,5 +157,6 @@ if [ "$card" != 0 ]; then
     [ "$(getprop init.svc.vendor.audio-hal-aidl)" = running ] && setprop ctl.restart vendor.audio-hal-aidl
 fi
 publish_mic
-log "card 0 is $(cat /proc/asound/card0/id): $(/vendor/bin/pc-mixer 0 | tr '\n' ' ')"
+log_codec
+log "card 0 is $(cat /proc/asound/card0/id): $(/vendor/bin/pc-mixer 0 2>&1 | tr '\n' ' ')"
 exit 0
