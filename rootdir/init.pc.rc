@@ -23,6 +23,8 @@ on post-fs
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-slow-modules.sh
     # The analog sound card as card 0 and its levels up, once the codecs answer (pc-audio.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-audio.sh
+    # Webcam orientation of the laptops with a portrait-native panel (pc-camera.sh), before the camera HAL.
+    exec - root root -- /system/bin/sh /vendor/bin/pc-camera.sh
 
 on fs
     # pc-init (the initrd) mounted the system and /data before Android started; there is nothing left

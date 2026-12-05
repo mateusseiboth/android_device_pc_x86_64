@@ -90,6 +90,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-drivers.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-drivers.sh \
     device/pc/pc_x86_64/rootdir/pc-slow-modules.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-slow-modules.sh \
     device/pc/pc_x86_64/rootdir/pc-tablet.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-tablet.sh \
+    device/pc/pc_x86_64/rootdir/pc-camera.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-camera.sh \
     device/pc/pc_x86_64/rootdir/pc-wakeup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wakeup.sh \
     device/pc/pc_x86_64/rootdir/pc-audio.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio.sh \
     device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-headless-apps.sh \
@@ -255,6 +256,10 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/Vendor_04f3_Product_009a.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_04f3_Product_009a.idc
 
+# Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/).
+PRODUCT_COPY_FILES += \
+    device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001.idc
+
 # Touch screens and pens of Surface devices with Intel IPTS: iptsd (external/iptsd, our fork of
 # linux-surface's) turns the raw data of the kernel's IPTS and ITHC drivers into touches through uinput.
 # pc-iptsd.sh finds the touch screen's hidraw node at boot (touch/); other PCs skip it.
@@ -270,6 +275,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += android.hardware.camera.provider-V1-external-service
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/camera/external_camera_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/external_camera_config.xml \
+    device/pc/pc_x86_64/camera/external_camera_config_portrait_panel.xml:$(TARGET_COPY_OUT_VENDOR)/etc/external_camera_config_portrait_panel.xml \
     device/pc/pc_x86_64/camera/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml \
     frameworks/native/data/etc/android.hardware.camera.external.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.external.xml
 
