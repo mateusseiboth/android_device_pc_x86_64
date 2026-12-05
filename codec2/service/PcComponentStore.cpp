@@ -12,11 +12,13 @@
 
 #include <algorithm>
 
+#include <android/binder_ibinder.h>
 #include <C2Config.h>
 #include <cutils/properties.h>
 #include <util/C2InterfaceUtils.h>
 
 #include "PcComponentFactory.h"
+#include "PcPackageBlocklist.h"
 #include "PcProber.h"
 #include "PcRenderNodes.h"
 
@@ -30,11 +32,16 @@ namespace {
 constexpr C2Component::rank_t kRankFirst = 128;
 constexpr C2Component::rank_t kRankLast = 1024;
 constexpr char kAv1Decoder[] = "c2.pc.av1.decoder";
+constexpr char kDecoderSuffix[] = ".decoder";
 
 // persist.vendor.pc.hwvideo=0, for a PC whose driver turns out not to work: no codec is listed at all.
 // A lower rank was not enough, Chromium picks a hardware decoder whatever its rank (#15). The service
 // restarts when it changes (its .rc), since it first starts before the persistent properties load.
 constexpr char kSwitch[] = "persist.vendor.pc.hwvideo";
+
+bool isDecoder(const std::string &component) {
+    return component.ends_with(kDecoderSuffix);
+}
 
 C2Component::rank_t findRank(const std::string &component) {
     return component == kAv1Decoder ? kRankLast : kRankFirst;
@@ -126,6 +133,13 @@ c2_status_t PcComponentStore::createComponent(C2String name,
     component->reset();
     const PcComponentFactory *factory = findComponentFactory(name);
     if (factory == nullptr) return C2_NOT_FOUND;
+    // Some apps cannot show the frames of the GPU (#125): refused here, their MediaCodec takes the
+    // next decoder of the list. The caller is the app, as this runs on the binder thread of its call.
+    if (isDecoder(name) && PcPackageBlocklist::get().isBlocked(AIBinder_getCallingUid())) {
+        ALOGI("%s kept from uid %d (pc_hwvideo_blocklist.txt)", name.c_str(),
+              static_cast<int>(AIBinder_getCallingUid()));
+        return C2_NOT_FOUND;
+    }
     const std::optional<PcRenderNode> &node = renderNodeFor(*factory);
     if (!node) return C2_NOT_FOUND;
     *component = factory->createComponent(mReflectorHelper, *node);

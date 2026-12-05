@@ -1,0 +1,10 @@
+# Apps that never get the hardware video decoders (c2.pc.*.decoder): they cannot show the frames the
+# GPU decodes (#125, Intel), and their MediaCodec goes on to the software decoder. One package name a
+# line; the service reads this once, when it starts.
+com.facebook.katana
+com.facebook.lite
+com.facebook.orca
+com.facebook.mlite
+com.instagram.android
+com.instagram.lite
+com.instagram.barcelona

@@ -4,7 +4,7 @@
 service vendor.media.c2-pc /vendor/bin/hw/android.hardware.media.c2-service.pc
     class hal
     user mediacodec
-    group camera mediadrm drmrpc graphics
+    group camera mediadrm drmrpc graphics package_info
     ioprio rt 4
     task_profiles ProcessCapacityHigh
     restart_period 10

@@ -29,3 +29,9 @@ get_prop(hal_codec2_pc, graphics_config_prop)
 vendor_internal_prop(vendor_pc_hwvideo_prop)
 set_prop(hal_codec2_pc, vendor_pc_hwvideo_prop)
 crash_dump_fallback(hal_codec2_pc)
+
+# The package list (/data/system/packages.list) names the app behind a caller's uid, for the apps kept
+# from the hardware decoders (PcPackageBlocklist). It is the system's file, hence the exemption.
+typeattribute hal_codec2_pc data_between_core_and_vendor_violators;
+allow hal_codec2_pc system_data_file:dir search;
+allow hal_codec2_pc packages_list_file:file r_file_perms;

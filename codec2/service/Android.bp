@@ -26,6 +26,7 @@ cc_binary {
         "PcInputFrames.cpp",
         "PcInputScanner.cpp",
         "PcOutputBlocks.cpp",
+        "PcPackageBlocklist.cpp",
         "PcProber.cpp",
         "PcRenderNodes.cpp",
         "main.cpp",
@@ -44,6 +45,7 @@ cc_binary {
         "libavservices_minijail",
         "libbinder_ndk",
         "libcodec2_soft_common",
+        "libbase",
         "libcutils",
         "libpc_vadec",
         "libpc_vaenc",
@@ -59,6 +61,7 @@ cc_binary {
 
     required: [
         "android.hardware.media.c2-pc-seccomp_policy",
+        "pc_hwvideo_blocklist.txt",
         "pc_media_codecs_c2.xml",
     ],
 
@@ -91,4 +94,11 @@ prebuilt_etc {
     filename: "media_codecs_c2.xml",
     vendor: true,
     src: "media_codecs_c2.xml",
+}
+
+// /vendor/etc/pc_hwvideo_blocklist.txt: the packages that get the software decoders (#125). One a line.
+prebuilt_etc {
+    name: "pc_hwvideo_blocklist.txt",
+    vendor: true,
+    src: "pc_hwvideo_blocklist.txt",
 }
