@@ -22,4 +22,13 @@ for dev in /sys/bus/pci/devices/*; do
     case $(cat "$dev/class" 2>/dev/null) in 0x0200*) ;; *) continue ;; esac
     [ -w "$dev/power/wakeup" ] && echo disabled > "$dev/power/wakeup"
 done
+# Firmware that sets the "low power S0" flag (most Intel laptops since Tiger Lake) makes Linux sleep with s2idle,
+# which keeps the CPU, the memory and every device powered and only reaches a low state when every driver cooperates:
+# a ThinkBook 21DM (i5-1235U) offered S3 ("supports S0 S3 S4 S5") but suspended with s2idle and lost 4% of the
+# battery per hour with the lid closed (#121). S3 needs no driver to cooperate, so it is used whenever the firmware
+# lists it. androidboot.pc.mem_sleep=s2idle (GRUB) keeps the kernel's choice for a machine whose S3 fails.
+mem_sleep=/sys/power/mem_sleep
+case $(cat "$mem_sleep" 2>/dev/null) in
+    *deep*) [ "$(getprop ro.boot.pc.mem_sleep)" = s2idle ] || echo deep > "$mem_sleep" ;;
+esac
 exit 0
