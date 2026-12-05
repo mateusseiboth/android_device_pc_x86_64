@@ -488,6 +488,13 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   `/sys/.../device/type` is not `SD` (an eMMC is `MMC`), when it is an `mmcblk*boot0`, `boot1` or `rpmb`, or
   when it is the disk behind `/mnt/src`, `/metadata` or `/data` (the running install, also a USB stick).
   Real SD readers keep working on every PC.
+- **Built-in keyboard**: `keyboard/Vendor_0001_Product_0001.idc` (the i8042 AT keyboard of laptops) sets
+  `keyboard.orientationAware = 0`: InputReader turns the arrow keys of a built-in keyboard with the display rotation,
+  which sent them the wrong way on a portrait-native panel such as the Chuwi MiniBook X (#142).
+- **Webcam orientation**: the external camera HAL reports sensor orientation 0. On a portrait-native panel
+  (Chuwi MiniBook X, #142) the image came out turned 90°, so `rootdir/pc-camera.sh` (init.pc.rc, post-fs, DMI match)
+  binds `camera/external_camera_config_portrait_panel.xml` (`Orientation degree="90"`) over
+  `/vendor/etc/external_camera_config.xml` before the camera HAL starts. Add another model to `is_portrait_panel`.
 - **Touchpad calibration**: `touch/idc/` holds IDC files that `device.mk` installs in `/vendor/usr/idc/`.
   `Vendor_04f3_Product_009a.idc` (Elan I2C touchpad of the Acer Chromebook Spin 11 R751T, #86) lowers
   libgestures' tap pressure threshold, because the pad reports pressure 5 to 18 on a light tap. Only the
@@ -695,9 +702,10 @@ Notes:
   Keyboard, 20261130-1450) is there and the setting makes it show. The touch screen (Goodix GXTP7386) and its stylus
   are listed, not reported in use. A Bluetooth keyboard pairs on 20261130-1450
   ([#40](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/40)).
-- **Chuwi MiniBook X**: the touchpad works (a firmware key turns it off and on). Volume Up, Brightness Down and the
-  arrow keys are mapped wrong or not at all. The camera image is rotated 90°
-  counterclockwise. The installer set a rEFInd resolution the firmware refused, so the first boot needed a manual change
+- **Chuwi MiniBook X**: the touchpad works (a firmware key turns it off and on). The arrow keys followed the screen
+  rotation and the camera image was turned 90° counterclockwise: both fixed (see Built-in keyboard and Webcam
+  orientation above), waiting for the reporter's test. Volume Up and Brightness Down still need a `getevent -lt`
+  capture. The installer set a rEFInd resolution the firmware refused, so the first boot needed a manual change
   ([#142](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/142)).
 - **Laptops with a Celeron N4020 and an N95**: high CPU use while idle, logs asked for; the network manager
   crashed at start on 20261203-0803 (fixed in 20261203-1052). Some Key Mapper text was black in dark mode.
