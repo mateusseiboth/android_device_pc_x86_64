@@ -123,8 +123,19 @@ find_mic() {
     done
 }
 
+# A PC without an internal microphone (a desktop) records from a USB one (a webcam, a headset): when
+# Android's USB audio path does not take it, the HAL still has to open its capture PCM, and not card 0's
+# (the jack's, with nothing plugged in). The first USB card with a capture PCM, read at boot.
+find_usb_mic() {
+    for card in /proc/asound/card[0-9]*; do
+        [ -f "$card/usbid" ] || continue
+        ls -d "$card"/pcm*c 2>/dev/null | head -n 1 | sed 's|$|/info|' | grep . && return
+    done
+}
+
 publish_mic() {
     pcm=$(find_mic)
+    [ -n "$pcm" ] || pcm=$(find_usb_mic)
     [ -n "$pcm" ] || return 0
     card=${pcm#/proc/asound/card}
     card=${card%%/*}
@@ -132,7 +143,7 @@ publish_mic() {
     device=${device##*/pcm}
     mic="CARD_${card}_DEV_$device"
     setprop vendor.audio.mic.alsa "$mic"
-    log "built-in microphone on $mic"
+    log "microphone on $mic"
 }
 
 # Who the codec is, for the logs of a PC whose speakers stay silent (#139): a laptop whose amplifier needs
@@ -148,7 +159,7 @@ widen_vm_buffer
 wait_for_cards
 probe_again
 card=$(find_analog)
-[ -n "$card" ] || { log "no analog sound card"; exit 0; }
+[ -n "$card" ] || { log "no analog sound card"; publish_mic; exit 0; }
 if [ "$card" != 0 ]; then
     log "card $card ($(cat /proc/asound/card$card/id)) becomes card 0"
     move_to_card0 "$card"

@@ -436,6 +436,11 @@ for it by DMI and sets two DMICs. `rootdir/pc-audio.sh` then finds the card's `D
 for the built-in microphone (any SOF card gets it), instead of the headset's on device 0. `pc-mixer` turns on
 the DSP microphones' `Dmic0 Capture Switch`, which starts off on SOF cards (the level stays as the topology sets it).
 
+A desktop has no internal microphone, and a USB webcam's is the only one (#141). The Sonix onn. 4K Webcam (3938:1390)
+registered no capture PCM, so `0019` gives it a quirk (a 5 ms delay between class requests, no sample-rate read, mixer
+errors ignored). Without a DMIC, `pc-audio.sh` also offers the first USB card that has a capture PCM as
+`vendor.audio.mic.alsa`; it is read at boot, so a webcam plugged in later is left to Android's USB audio path.
+
 ### Touch screen and pen (iptsd)
 
 On the Surface Pro 4 to 7 and Surface Book 1 to 3 (IPTS) and later models with ITHC, the kernel only

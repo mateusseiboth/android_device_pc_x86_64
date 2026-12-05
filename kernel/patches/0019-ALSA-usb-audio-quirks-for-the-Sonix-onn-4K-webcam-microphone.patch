@@ -1,0 +1,34 @@
+From: LineageOS for PCs (issue #141)
+Subject: [PATCH] ALSA: usb-audio: quirks for the Sonix onn. 4K webcam microphone
+
+The onn. 4K Webcam (Sonix, 3938:1390) logs "cannot get freq at ep 0x84" while
+snd-usb-audio probes it and ends with controlC1 only: no capture PCM, so the
+microphone never records. The reporter got the PCM by reloading the module with
+quirk_flags=0x39381390:0x400 (CTL_MSG_DELAY_5M), ignore_ctl_error=1 and
+skip_validation=1.
+
+Make the first two a quirk of the device, so no module reload is needed:
+CTL_MSG_DELAY_5M waits 5 ms after each class request, IGNORE_CTL_ERROR keeps a
+failing mixer control from aborting the card, and GET_SAMPLE_RATE (as for the
+other Sonix cameras, 0c45:6340) skips the GET_CUR the firmware does not answer.
+skip_validation is a module-wide switch with no per-device flag, and stays off.
+
+---
+--- a/sound/usb/quirks.c
++++ b/sound/usb/quirks.c
+@@ -2543,6 +2543,13 @@
+ 		   QUIRK_FLAG_GET_SAMPLE_RATE | QUIRK_FLAG_MIC_RES_16),
+ 	DEVICE_FLG(0x36f9, 0xc009, /* XIBERIA K03S */
+ 		   QUIRK_FLAG_FORCE_IFACE_RESET | QUIRK_FLAG_IFACE_DELAY),
++	/*
++	 * Sonix UAC1 webcam microphone (onn. 4K Webcam): it answers the class requests of the
++	 * probe too fast or not at all ("cannot get freq at ep 0x84"), and no capture PCM shows up.
++	 */
++	DEVICE_FLG(0x3938, 0x1390, /* Sonix onn. 4K Webcam */
++		   QUIRK_FLAG_GET_SAMPLE_RATE | QUIRK_FLAG_CTL_MSG_DELAY_5M |
++		   QUIRK_FLAG_IGNORE_CTL_ERROR),
+ 	DEVICE_FLG(0x3c20, 0x3d21, /* AB13X USB Audio */
+ 		   QUIRK_FLAG_FORCE_IFACE_RESET | QUIRK_FLAG_IFACE_DELAY),
+ 	DEVICE_FLG(0x413c, 0xa506, /* Dell AE515 sound bar */
+-- 
+2.56.1
