@@ -1,0 +1,248 @@
+From: claviger-pc <29666658+claviger-pc@users.noreply.github.com>
+Subject: [PATCH] iio: mxc4005: report tablet mode on Chuwi MiniBook X N150
+
+The ACMK ACPI node describes two accelerometers, but the I2C core only
+enumerates the first resource. Request the second resource for hinge
+detection on the verified DNN20A firmware family. Keep the lid sensor
+available through IIO and keep the base sensor private to hinge detection
+so Android cannot select it for screen rotation.
+
+Adapt the hinge geometry and thresholds from sleeply4cat/chuwi-acmk
+(1bc05f444aa1, GPL-2.0). Report SW_TABLET_MODE directly so Android's
+existing controller can manage the built-in keyboard and touchpad.
+
+Link: https://github.com/sleeply4cat/chuwi-acmk
+
+diff --git a/drivers/iio/accel/mxc4005.c b/drivers/iio/accel/mxc4005.c
+--- a/drivers/iio/accel/mxc4005.c
++++ b/drivers/iio/accel/mxc4005.c
+@@ -5,12 +5,16 @@
+  * Copyright (c) 2014, Intel Corporation.
+  */
+ 
++#include <linux/acpi.h>
+ #include <linux/delay.h>
++#include <linux/dmi.h>
++#include <linux/input.h>
+ #include <linux/module.h>
+ #include <linux/i2c.h>
+ #include <linux/iio/iio.h>
+ #include <linux/regmap.h>
+ #include <linux/types.h>
++#include <linux/workqueue.h>
+ #include <linux/iio/sysfs.h>
+ #include <linux/iio/trigger.h>
+ #include <linux/iio/buffer.h>
+@@ -424,6 +428,198 @@
+ 	return 0;
+ }
+ 
++#if IS_ENABLED(CONFIG_ACPI) && IS_REACHABLE(CONFIG_INPUT)
++#define ACMK_POLL_MS		500
++#define ACMK_PROBE_ATTEMPTS	60
++#define ACMK_MIN_PROJECTION	250
++
++static const struct dmi_system_id mxc4005_acmk_dmi[] = {
++	{
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR,
++					"CHUWI Innovation And Technology(ShenZhen)co.,Ltd"),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "MiniBook X"),
++			DMI_MATCH(DMI_BIOS_VERSION, "DNN20A"),
++		},
++	},
++	{}
++};
++
++struct mxc4005_acmk {
++	struct delayed_work work;
++	struct mxc4005_data *lid;
++	struct mxc4005_data base;
++	struct i2c_client *base_client;
++	struct input_dev *input;
++	unsigned int probe_attempts;
++	int pending;
++};
++
++static int mxc4005_acmk_read_xz(struct mxc4005_data *data, int *x, int *z)
++{
++	__be16 raw[3];
++	int ret;
++
++	ret = regmap_bulk_read(data->regmap, MXC4005_REG_XOUT_UPPER, raw, sizeof(raw));
++	if (ret)
++		return ret;
++
++	*x = sign_extend32(be16_to_cpu(raw[AXIS_X]) >> 4, 11);
++	*z = sign_extend32(be16_to_cpu(raw[AXIS_Z]) >> 4, 11);
++	return 0;
++}
++
++/*
++ * Based on sleeply4cat/chuwi-acmk's hinge geometry and thresholds.
++ * The sign of the determinant gives the side of 180 degrees. Near closed,
++ * compare det/dot with tan(15 degrees) without calculating the angle.
++ * Leave dead bands at 175..185 and 12..18 degrees for hysteresis.
++ */
++static int mxc4005_acmk_mode(int dx, int dz, int bx, int bz)
++{
++	s64 det = (s64)(bz * dx - bx * dz) * 1000;
++	int dot = bx * dx + bz * dz;
++
++	if (dx * dx + dz * dz < ACMK_MIN_PROJECTION * ACMK_MIN_PROJECTION ||
++	    bx * bx + bz * bz < ACMK_MIN_PROJECTION * ACMK_MIN_PROJECTION)
++		return -EAGAIN;
++
++	if (dot < 0 && abs(det) < (s64)-dot * 87)
++		return -EAGAIN;
++	if (dot > 0 && det >= 0) {
++		if (det < (s64)dot * 213)
++			return 1;
++		if (det < (s64)dot * 325)
++			return -EAGAIN;
++	}
++	return det < 0;
++}
++
++static int mxc4005_acmk_register(struct mxc4005_acmk *acmk)
++{
++	struct i2c_board_info board = { I2C_BOARD_INFO("dummy", 0) };
++	struct device *dev = acmk->lid->dev;
++	struct i2c_client *client;
++	struct input_dev *input;
++	int ret;
++
++	/* ACMK describes both sensors. The I2C core already registered index 0. */
++	client = i2c_acpi_new_device(dev, 1, &board);
++	if (IS_ERR(client))
++		return PTR_ERR(client);
++
++	acmk->base.dev = &client->dev;
++	acmk->base.regmap = regmap_init_i2c(client, &mxc4005_regmap_config);
++	if (IS_ERR(acmk->base.regmap)) {
++		ret = PTR_ERR(acmk->base.regmap);
++		goto unregister_client;
++	}
++
++	ret = mxc4005_chip_init(&acmk->base);
++	if (ret)
++		goto release_regmap;
++
++	input = input_allocate_device();
++	if (!input) {
++		ret = -ENOMEM;
++		goto release_regmap;
++	}
++
++	input->name = "Chuwi MiniBook X Tablet Mode Switch";
++	input->id.bustype = BUS_I2C;
++	input->dev.parent = dev;
++	input_set_capability(input, EV_SW, SW_TABLET_MODE);
++	ret = input_register_device(input);
++	if (ret) {
++		input_free_device(input);
++		goto release_regmap;
++	}
++
++	acmk->input = input;
++	acmk->base_client = client;
++	return 0;
++
++release_regmap:
++	regmap_exit(acmk->base.regmap);
++unregister_client:
++	i2c_unregister_device(client);
++	return ret;
++}
++
++static void mxc4005_acmk_poll(struct work_struct *work)
++{
++	struct mxc4005_acmk *acmk =
++		container_of(to_delayed_work(work), struct mxc4005_acmk, work);
++	int dx, dz, bx, bz;
++	int mode = -EAGAIN;
++	int ret;
++
++	if (!acmk->input) {
++		ret = mxc4005_acmk_register(acmk);
++		if (ret == -EPROBE_DEFER && ++acmk->probe_attempts < ACMK_PROBE_ATTEMPTS)
++			goto requeue;
++		if (ret) {
++			dev_warn(acmk->lid->dev, "tablet switch unavailable: %d\n", ret);
++			return;
++		}
++	}
++
++	if (!mxc4005_acmk_read_xz(acmk->lid, &dx, &dz) &&
++	    !mxc4005_acmk_read_xz(&acmk->base, &bx, &bz))
++		mode = mxc4005_acmk_mode(dx, dz, bx, bz);
++
++	/* Send the switch only after two consecutive unambiguous samples. */
++	if (mode >= 0 && mode == acmk->pending) {
++		input_report_switch(acmk->input, SW_TABLET_MODE, mode);
++		input_sync(acmk->input);
++	}
++	acmk->pending = mode;
++
++requeue:
++	queue_delayed_work(system_freezable_wq, &acmk->work, msecs_to_jiffies(ACMK_POLL_MS));
++}
++
++static void mxc4005_acmk_cleanup(void *context)
++{
++	struct mxc4005_acmk *acmk = context;
++
++	cancel_delayed_work_sync(&acmk->work);
++	if (acmk->input) {
++		input_report_switch(acmk->input, SW_TABLET_MODE, 0);
++		input_sync(acmk->input);
++		input_unregister_device(acmk->input);
++		regmap_exit(acmk->base.regmap);
++		i2c_unregister_device(acmk->base_client);
++	}
++}
++
++static void mxc4005_acmk_start(struct mxc4005_data *data)
++{
++	struct device *dev = data->dev;
++	struct acpi_device *adev = ACPI_COMPANION(dev);
++	struct mxc4005_acmk *acmk;
++
++	if (!adev || !dmi_check_system(mxc4005_acmk_dmi) ||
++	    !acpi_dev_hid_match(adev, "MDA6655"))
++		return;
++
++	acmk = devm_kzalloc(dev, sizeof(*acmk), GFP_KERNEL);
++	if (!acmk)
++		return;
++
++	acmk->lid = data;
++	acmk->pending = -EAGAIN;
++	INIT_DELAYED_WORK(&acmk->work, mxc4005_acmk_poll);
++	if (devm_add_action_or_reset(dev, mxc4005_acmk_cleanup, acmk))
++		return;
++
++	/* Android already handles the keyboard and touchpad from this switch. */
++	queue_delayed_work(system_freezable_wq, &acmk->work, 0);
++}
++#else
++static void mxc4005_acmk_start(struct mxc4005_data *data) {}
++#endif
++
+ static int mxc4005_probe(struct i2c_client *client)
+ {
+ 	struct mxc4005_data *data;
+@@ -508,7 +704,12 @@
+ 		indio_dev->trig = iio_trigger_get(data->dready_trig);
+ 	}
+ 
+-	return devm_iio_device_register(&client->dev, indio_dev);
++	ret = devm_iio_device_register(&client->dev, indio_dev);
++	if (ret)
++		return ret;
++
++	mxc4005_acmk_start(data);
++	return 0;
+ }
+ 
+ static int mxc4005_suspend(struct device *dev)
