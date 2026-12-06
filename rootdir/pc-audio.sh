@@ -68,6 +68,25 @@ wait_for_cards() {
     done
 }
 
+# A SoundWire laptop (SOF) gets its card last: the machine driver (snd-soc-sof-sdw) is loaded after the
+# SoundWire codecs', seconds after the controller, and no card exists before that (#162: it showed up one
+# second after this script had given up). A DSP controller that is bound with no card yet is waited for
+# (40 s at most).
+has_dsp_without_card() {
+    for device in /sys/bus/pci/drivers/sof-audio-pci-*/0000:*; do
+        [ -e "$device" ] || continue
+        ls -d "$device"/sound/card* "$device"/*/sound/card* >/dev/null 2>&1 || return 0
+    done
+    return 1
+}
+
+wait_for_dsp_card() {
+    for _ in $(seq 80); do
+        has_dsp_without_card || return
+        sleep 0.5
+    done
+}
+
 wait_for_card0() {
     for _ in $(seq 40); do
         # An AVS card has its PCMs but no codec file.
@@ -123,6 +142,22 @@ find_mic() {
     done
 }
 
+# On a SoundWire card (SOF) the headset jack ("Jack Out") and the speakers ("Speaker") are two playback PCMs,
+# and the audio HAL opens device 0, the jack's. Hand the HAL the speakers' PCM (vendor.audio.speaker.alsa,
+# read each time a stream opens). A card whose speakers are on device 0 (HD Audio) keeps the default.
+find_speaker() {
+    grep -l '^id: Speaker$' /proc/asound/card0/pcm*p/info 2>/dev/null | head -n 1 | grep .
+}
+
+publish_speaker() {
+    pcm=$(find_speaker) || return 0
+    device=${pcm%p/info}
+    device=${device##*/pcm}
+    [ "$device" = 0 ] && return 0
+    setprop vendor.audio.speaker.alsa "CARD_0_DEV_$device"
+    log "speakers on CARD_0_DEV_$device"
+}
+
 # Whether card 0's codec has a microphone soldered in: a pin whose default configuration is Fixed (or Both)
 # and is a Mic ("Pin Default 0x90a60130: [Fixed] Mic at Int N/A"). A desktop's microphone pins are jacks
 # ("[Jack] Mic at Ext Rear"), which have capture PCMs even with nothing plugged in. A card 0 without a
@@ -168,6 +203,7 @@ log_codec() {
 }
 
 widen_vm_buffer
+wait_for_dsp_card
 wait_for_cards
 probe_again
 card=$(find_analog)
@@ -180,6 +216,7 @@ if [ "$card" != 0 ]; then
     [ "$(getprop init.svc.vendor.audio-hal-aidl)" = running ] && setprop ctl.restart vendor.audio-hal-aidl
 fi
 publish_mic
+publish_speaker
 log_codec
 log "card 0 is $(cat /proc/asound/card0/id): $(/vendor/bin/pc-mixer 0 2>&1 | tr '\n' ' ')"
 exit 0

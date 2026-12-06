@@ -436,6 +436,16 @@ for it by DMI and sets two DMICs. `rootdir/pc-audio.sh` then finds the card's `D
 for the built-in microphone (any SOF card gets it), instead of the headset's on device 0. `pc-mixer` turns on
 the DSP microphones' `Dmic0 Capture Switch`, which starts off on SOF cards (the level stays as the topology sets it).
 
+SoundWire laptops (SOF with Realtek RT711, RT1316 and RT714, such as the Dell Latitude 7320 Detachable, #162) get
+their sound card last: the machine driver loads seconds after the controller, once the codecs are in, and the card
+used to appear after `pc-audio.sh` had given up, so no level was ever set. The script now waits (40 s at most)
+for a bound SOF controller that has no card yet. The card has the headset jack ("Jack Out") on PCM 0 and the
+speakers ("Speaker") on another PCM, while the audio HAL opens device 0: `pc-audio.sh` sets
+`vendor.audio.speaker.alsa` (`CARD_0_DEV_2`) and the audio HAL patch `0008` opens that PCM for the speaker output.
+`pc-mixer` also turns on the card's `Speaker Switch`, `Headphone Switch`, the amplifier's `DAC Switch` and the
+headset microphone's capture switches, which start off (on Linux the sof-soundwire UCM profile does it).
+Android has no wired headphone output on this card, so the jack plays nothing while the speaker output is routed.
+
 A desktop has no internal microphone, and a USB webcam's is the only one (#141). The Sonix onn. 4K Webcam (3938:1390)
 registered no capture PCM, so `0019` gives it a quirk (a 5 ms delay between class requests, no sample-rate read, mixer
 errors ignored, and the new `SKIP_VALIDATION` flag, which accepts its descriptors as the `skip_validation` module parameter

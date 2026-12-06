@@ -28,6 +28,8 @@ vendor.iptsd.touchpad u:object_r:vendor_iptsd_prop:s0 exact string
 
 # Set by pc-audio.sh (rootdir/): the capture PCM of the built-in microphone, read by the audio HAL.
 vendor.audio.mic.alsa u:object_r:vendor_pc_audio_prop:s0 exact string
+# The speakers' playback PCM on a SoundWire card (SOF), read by the audio HAL.
+vendor.audio.speaker.alsa u:object_r:vendor_pc_audio_prop:s0 exact string
 
 # Set by hand (sensors/): the accelerometer's mount matrix ("x1, y1, z1; x2, y2, z2; x3, y3, z3"),
 # read by the sensors HAL before the one in sysfs.

@@ -8,6 +8,11 @@
  * A card with a DSP (SOF) has one more switch, on the path of its DMIC microphones, and the topology
  * leaves it off (on Linux the sound card's UCM boot sequence turns it on). Only the switch goes on: the
  * topology sets that path's level itself.
+ *
+ * A SoundWire card (SOF with Realtek RT711 and RT1316, #162) starts with its amplifier's DAC switch off and
+ * the headset microphone's capture switches off, and its Speaker and Headphone pins are switches of the
+ * card (on Linux the sof-soundwire UCM profile turns them on). Those switches go on; the codecs' levels stay
+ * as they come up.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +66,24 @@ static void set_by_suffix(struct mixer *mixer)
 	}
 }
 
+static const char *const SOUNDWIRE_SWITCHES[] = {
+	"Speaker Switch", "Headphone Switch", "Headset Mic Switch",
+	" DAC Switch", " DAC L Switch", " DAC R Switch", " FU0F Capture Switch", " FU1E Capture Switch",
+};
+
+static void set_soundwire(struct mixer *mixer)
+{
+	for (unsigned i = 0; i < mixer_get_num_ctls(mixer); i++) {
+		struct mixer_ctl *ctl = mixer_get_ctl(mixer, i);
+		const char *name = mixer_ctl_get_name(ctl);
+		if (!name || mixer_ctl_get_type(ctl) != MIXER_CTL_TYPE_BOOL)
+			continue;
+		for (size_t j = 0; j < sizeof SOUNDWIRE_SWITCHES / sizeof *SOUNDWIRE_SWITCHES; j++)
+			if (ends_with(name, SOUNDWIRE_SWITCHES[j]))
+				set_ctl(ctl, name, 0);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	char name[64];
@@ -80,6 +103,7 @@ int main(int argc, char **argv)
 		set_all(mixer, name, 1);
 	}
 	set_all(mixer, "Dmic0 Capture Switch", 0);
+	set_soundwire(mixer);
 	if (!touched)
 		set_by_suffix(mixer);
 	printf("%u controls\n", mixer_get_num_ctls(mixer));
