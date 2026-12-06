@@ -26,6 +26,9 @@
 
 #include <unistd.h>
 
+#include <chrono>
+#include <thread>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -316,6 +319,48 @@ class IioLight : public OnChangeSensor {
     float mLast = 0;
 };
 
+// Where a HID sensor hub (the ISH of Intel laptops, a Surface's hub) lists its sensors, before their IIO
+// drivers have made the IIO devices.
+constexpr const char* kPlatformDevices = "/sys/bus/platform/devices";
+
+bool isHidSensorHubUp() {
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(kPlatformDevices, error)) {
+        if (entry.path().filename().string().rfind("HID-SENSOR-", 0) == 0) return true;
+    }
+    return false;
+}
+
+size_t countIioDevices() {
+    size_t count = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(kIioDevices, error)) {
+        if (entry.path().filename().string().rfind("iio:device", 0) == 0) count++;
+    }
+    return count;
+}
+
+// The HAL starts long before vendor modules such as hid-sensor-accel-3d load and bind (the #174 laptop
+// had its IIO devices 0.6 s after the HAL listed none). When a HID sensor hub is there, wait for the
+// IIO devices to show up and stop changing. PCs without a hub do not wait.
+void waitForIioDevices() {
+    constexpr auto kStep = std::chrono::milliseconds(250);
+    constexpr auto kTimeout = std::chrono::seconds(10);
+    constexpr int kStableSteps = 6;
+    if (!isHidSensorHubUp()) return;
+    auto deadline = std::chrono::steady_clock::now() + kTimeout;
+    size_t last = 0;
+    int stable = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        size_t count = countIioDevices();
+        stable = (count > 0 && count == last) ? stable + 1 : 0;
+        if (stable >= kStableSteps) return;
+        last = count;
+        std::this_thread::sleep_for(kStep);
+    }
+    ALOGW("IIO devices still changing after %lld s", static_cast<long long>(kTimeout.count()));
+}
+
 using NextHandle = std::function<int32_t()>;
 using Factory = std::function<std::shared_ptr<Sensor>(const std::string& dir, const std::string& name,
                                                       const NextHandle&, ISensorsEventCallback*)>;
@@ -391,6 +436,7 @@ const std::array<std::pair<const char*, Factory>, 5> kFactories = {{
 std::vector<std::shared_ptr<Sensor>> makeIioSensors(const std::function<int32_t()>& nextHandle,
                                                     ISensorsEventCallback* callback) {
     std::vector<std::shared_ptr<Sensor>> sensors;
+    waitForIioDevices();
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(kIioDevices, error)) {
         std::string dir = entry.path().string();

@@ -21,6 +21,7 @@
 #include <fmq/AidlMessageQueue.h>
 #include <hardware_legacy/power.h>
 #include <map>
+#include <mutex>
 #include "IioSensors.h"
 #include "Sensor.h"
 
@@ -48,10 +49,16 @@ class Sensors : public BnSensors, public ISensorsEventCallback {
           mReadWakeLockQueueRun(false),
           mAutoReleaseWakeLockTime(0),
           mHasWakeLock(false) {
-        // The PC's own sensors, from the kernel's IIO devices (IioSensors.cpp); none on most PCs.
-        for (auto& sensor : makeIioSensors([this] { return mNextHandle++; }, this)) {
-            mSensors[sensor->getSensorInfo().sensorHandle] = sensor;
-        }
+    }
+
+    // The PC's own sensors, from the kernel's IIO devices (IioSensors.cpp); none on most PCs. Read when
+    // SensorService first asks, not at start: the kernel modules that make the devices load after the HAL.
+    void findIioSensors() {
+        std::call_once(mIioOnce, [this] {
+            for (auto& sensor : makeIioSensors([this] { return mNextHandle++; }, this)) {
+                mSensors[sensor->getSensorInfo().sensorHandle] = sensor;
+            }
+        });
     }
 
     virtual ~Sensors() {
@@ -201,6 +208,7 @@ class Sensors : public BnSensors, public ISensorsEventCallback {
     std::shared_ptr<::aidl::android::hardware::sensors::ISensorsCallback> mCallback;
     // A map of the available sensors.
     std::map<int32_t, std::shared_ptr<Sensor>> mSensors;
+    std::once_flag mIioOnce;
     // The next available sensor handle.
     int32_t mNextHandle;
     // Lock to protect writes to the FMQs.
