@@ -218,5 +218,33 @@ fi
 publish_mic
 publish_speaker
 log_codec
-log "card 0 is $(cat /proc/asound/card0/id): $(/vendor/bin/pc-mixer 0 2>&1 | tr '\n' ' ')"
+apply_levels() {
+    log "card 0 is $(cat /proc/asound/card0/id): $(/vendor/bin/pc-mixer 0 2>&1 | tr '\n' ' ')"
+}
+
+# The driver each HD Audio codec is bound to. A codec file shows up as soon as the codec answers, while its
+# own driver (snd_hda_codec_realtek and the like, a module) can bind later and replace the generic one: the
+# controls are made again and every switch starts muted, which left the speakers off after the boot's
+# levels had been set (#161: a Dell Latitude where pc-mixer by hand fixed it).
+codec_drivers() {
+    for codec in /sys/bus/hdaudio/devices/*; do
+        [ -e "$codec" ] && echo "${codec##*/}=$(readlink "$codec/driver")"
+    done
+}
+
+# Sets the levels again whenever a codec's driver changes, for the first minute.
+keep_levels() {
+    bound=$(codec_drivers)
+    for _ in $(seq 60); do
+        sleep 1
+        now=$(codec_drivers)
+        [ "$now" = "$bound" ] && continue
+        bound=$now
+        wait_for_cards
+        apply_levels
+    done
+}
+
+apply_levels
+keep_levels
 exit 0
