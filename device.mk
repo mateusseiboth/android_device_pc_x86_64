@@ -223,12 +223,16 @@ PRODUCT_PACKAGES += \
 PRODUCT_VENDOR_PROPERTIES += \
     wifi.interface=wlan0 \
     wifi.direct.interface=p2p-dev-wlan0
+# Qualcomm Rome controllers (QCA6174/QCA9377) answer the Android vendor capabilities query as if they did
+# APCF scan filtering; the stack then sends 0xfd57, gets an answer with another opcode and aborts, so
+# Bluetooth crashed in a loop (#146). A PC has no use for the phone-only vendor commands: the stack skips them.
 # Bluetooth starts only the profiles a device turns on: with none set it ran GATT and hearing aids
 # only, so headphones paired but never played (no A2DP or HFP) and keyboards and mice never connected
 # (no HID host). A PC's profiles; LE Audio stays off, as no controller here does it reliably. Class of
 # device: a laptop computer with networking, capturing, object transfer and audio.
 PRODUCT_VENDOR_PROPERTIES += \
     bluetooth.device.class_of_device=58,1,12 \
+    bluetooth.core.le.vendor_capabilities.enabled=false \
     bluetooth.profile.a2dp.source.enabled=true \
     bluetooth.profile.avrcp.target.enabled=true \
     bluetooth.profile.hfp.ag.enabled=true \
