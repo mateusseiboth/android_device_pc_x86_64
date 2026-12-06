@@ -502,6 +502,10 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   0223 to 0264 of Apple) sets `device.additionalSysfsLedsNode` to that LED, and `rootdir/ueventd.rc`
   makes its `brightness` writable by `system`. The keys then go through Android's own keyboard backlight
   controller (needs the Apple fn keys in media mode, the hid-apple default).
+  The IDC file is chosen by vendor and product, so the MacBook's touchpad (`bcm5974`) read it too and became a
+  second owner of the LED: the keyboard backlight controller kept one state per device, and the touchpad's
+  never saw F5/F6, so it rewrote its own level on every key press and the light only flashed.
+  `patches/frameworks/native/0002` attaches the extra lights of an IDC file to devices with keys only.
 - **Touchpad calibration**: `touch/idc/` holds IDC files that `device.mk` installs in `/vendor/usr/idc/`.
   `Vendor_04f3_Product_009a.idc` (Elan I2C touchpad of the Acer Chromebook Spin 11 R751T, #86) lowers
   libgestures' tap pressure threshold, because the pad reports pressure 5 to 18 on a light tap. Only the
