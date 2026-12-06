@@ -8,11 +8,11 @@ log() { echo "pc-camera: $*" > /dev/kmsg; }
 
 is_portrait_panel() {
     case "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" in
-        CHUWI*|Chuwi*) ;;
+        *[Cc][Hh][Uu][Ww][Ii]*) ;;
         *) return 1 ;;
     esac
     case "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" in
-        "MiniBook X") return 0 ;;
+        *"MiniBook X"*) return 0 ;;
     esac
     return 1
 }
