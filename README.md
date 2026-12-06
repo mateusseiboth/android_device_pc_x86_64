@@ -944,6 +944,18 @@ and, last, the clock and date. That is a small SystemUI window at the bottom rig
 `taskbar_frame_height`, over the taskbar. The shade (notifications and quick settings) opens anchored at
 the bottom right, and the calendar and media popups open above the bar. Off, nothing changes.
 
+In the Single bar the notifications bell and the status icons are one button (as in Windows 11): a click
+opens the quick settings with the notifications stacked above them in the same column at the bottom right, and a
+click outside or on the button closes both. The bell's unread dot shows on that button. The two bars layout keeps
+the bell and the status icons apart.
+
+Two more options sit next to it in Settings > System:
+
+- **Classic layout** (`pc_classic_bar`, 0 when unset, only with the Single bar): the apps button and the app icons
+  start at the left edge, like Windows 10, and Back, Home and Overview go to the right end, after the status
+  contents. The status window leaves `PcBarSettings.CLASSIC_NAV_RESERVE_DP` free at the right edge for them.
+- **Media player on the bar** (`pc_media_chip`, 1 when unset): off hides the media chip and its popup.
+
 SystemUI and the taskbar read the setting when they start. On a change SystemUI ends its process (the
 system starts it again) and the taskbar is recreated, so the switch is live after a moment.
 
