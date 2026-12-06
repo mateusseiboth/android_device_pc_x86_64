@@ -68,9 +68,16 @@ static uint16_t read_pci_device_id(int fd)
 	return (uint16_t)chipset_id;
 }
 
+/*
+ * Walks the render nodes from the last one down: gralloc (minigbm's gbm_mesa driver) allocates every
+ * buffer on the last render node, and the Vulkan GPU has to be the one that owns those buffers. With
+ * two GPUs (a MacBook Pro with an Intel iGPU on renderD129 and an AMD card on renderD130) the first
+ * node made Chrome draw on the Intel GPU into buffers the AMD GPU allocated, and the window came out
+ * as garbage (#168).
+ */
 static const char *find_driver(void)
 {
-	for (int minor = 128; minor < 136; minor++) {
+	for (int minor = 135; minor >= 128; minor--) {
 		char node[32];
 		snprintf(node, sizeof node, "/dev/dri/renderD%d", minor);
 		int fd = open(node, O_RDWR | O_CLOEXEC);
