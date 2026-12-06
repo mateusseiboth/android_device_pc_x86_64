@@ -258,7 +258,8 @@ PRODUCT_COPY_FILES += \
 # Keyboard backlight of MacBooks with applesmc (touch/idc/apple-kbd-backlight.idc): the internal USB keyboards
 # of the 2007-2015 models are the product ids 0223-0264 of Apple (ANSI, ISO and JIS of each generation).
 APPLE_KBD_PRODUCTS := 0223 0224 0225 0230 0231 0232 0236 0237 0238 023f 0240 0241 0242 0243 0244 \
-    0245 0246 0247 0249 024a 024b 024c 024d 024e 0252 0253 0254 0258 0259 025a 0262 0263 0264
+    0245 0246 0247 0249 024a 024b 024c 024d 024e 0252 0253 0254 0258 0259 025a 0262 0263 0264 \
+    0272 0273 0274 0290 0291 0292
 PRODUCT_COPY_FILES += $(foreach id,$(APPLE_KBD_PRODUCTS),\
     device/pc/pc_x86_64/touch/idc/apple-kbd-backlight.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_05ac_Product_$(id).idc)
 
