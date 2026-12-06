@@ -496,6 +496,12 @@ build (options in `/vendor/etc/iptsd/iptsd.conf`). iptsd logs to logcat as `ipts
   `/sys/.../device/type` is not `SD` (an eMMC is `MMC`), when it is an `mmcblk*boot0`, `boot1` or `rpmb`, or
   when it is the disk behind `/mnt/src`, `/metadata` or `/data` (the running install, also a USB stick).
   Real SD readers keep working on every PC.
+- **MacBook keyboard backlight** (#158): applesmc registers the LED `smc::kbd_backlight`, but under the SMC
+  platform device, so Android's input reader never attached it to the keyboard and F5/F6 did nothing.
+  `touch/idc/apple-kbd-backlight.idc` (installed by `device.mk` for the internal keyboard product ids
+  0223 to 0264 of Apple) sets `device.additionalSysfsLedsNode` to that LED, and `rootdir/ueventd.rc`
+  makes its `brightness` writable by `system`. The keys then go through Android's own keyboard backlight
+  controller (needs the Apple fn keys in media mode, the hid-apple default).
 - **Touchpad calibration**: `touch/idc/` holds IDC files that `device.mk` installs in `/vendor/usr/idc/`.
   `Vendor_04f3_Product_009a.idc` (Elan I2C touchpad of the Acer Chromebook Spin 11 R751T, #86) lowers
   libgestures' tap pressure threshold, because the pad reports pressure 5 to 18 on a light tap. Only the

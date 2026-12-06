@@ -11,6 +11,9 @@ modalias_handling enabled
 # Brightness: the composer (drm_hwcomposer, user system) writes the panel's backlight itself.
 /sys/class/backlight/*    brightness    0664   system     system
 
+# Keyboard backlight of MacBooks (applesmc): system_server writes it when the keyboard backlight keys are pressed (#158).
+/sys/class/leds/smc::kbd_backlight    brightness    0664   system     system
+
 # WWAN modems' control channel (MBIM/QMI, /dev/cdc-wdmN), which pc-modemd (root) opens for mobile data and GPS.
 # Its class is usbmisc, and ueventd makes no node for a usb* class it is not told about (#94).
 subsystem usbmisc
