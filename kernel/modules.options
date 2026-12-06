@@ -1,0 +1,5 @@
+# The Sonix onn. 4K webcam (3938:1390) microphone needs both switches to get a capture PCM (#141): the
+# module-wide form of what its quirk in kernel/patches/0019 sets for that device, kept here as a second
+# way in. Only USB audio descriptors that are malformed are accepted, and a failing mixer control no
+# longer aborts the card.
+options snd_usb_audio skip_validation=1 ignore_ctl_error=1

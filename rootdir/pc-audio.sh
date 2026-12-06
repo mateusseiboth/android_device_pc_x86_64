@@ -180,6 +180,25 @@ find_usb_mic() {
     done
 }
 
+# A USB audio card whose probe ended with a control and no capture PCM (the webcam's descriptors failed
+# at the first probe) is bound to its driver again, once: the second probe is what recording worked with
+# by hand (#141). A card with a capture PCM, or one already tried, is left alone.
+reprobe_usb_audio() {
+    for card in /proc/asound/card[0-9]*; do
+        [ -f "$card/usbid" ] || continue
+        ls -d "$card"/pcm*c >/dev/null 2>&1 && continue
+        case "$reprobed" in *" ${card##*/} "*) continue ;; esac
+        reprobed="$reprobed ${card##*/} "
+        interface=$(readlink -f "/sys/class/sound/card${card#/proc/asound/card}/device")
+        driver=$(readlink -f "$interface/driver")
+        [ -d "$driver" ] || continue
+        log "no capture PCM on ${card##*/} ($(cat "$card/usbid")): probing it again"
+        echo "${interface##*/}" > "$driver/unbind"
+        echo "${interface##*/}" > "$driver/bind"
+        sleep 1
+    done
+}
+
 publish_mic() {
     pcm=$(find_mic)
     [ -n "$pcm" ] || pcm=$(find_usb_mic)
@@ -191,6 +210,20 @@ publish_mic() {
     mic="CARD_${card}_DEV_$device"
     setprop vendor.audio.mic.alsa "$mic"
     log "microphone on $mic"
+}
+
+# A USB microphone is not there yet at the first look (a webcam probes seconds after this script starts,
+# or a second time, see reprobe_usb_audio): look again for two minutes, until a microphone is published.
+# Once published, a PC with its own microphone or a DMIC stays as it is.
+follow_usb_mic() {
+    reprobed=
+    for _ in $(seq 60); do
+        [ -n "$(getprop vendor.audio.mic.alsa)" ] && return 0
+        has_builtin_mic && return 0
+        reprobe_usb_audio
+        publish_mic
+        sleep 2
+    done
 }
 
 # Who the codec is, for the logs of a PC whose speakers stay silent (#139): a laptop whose amplifier needs
@@ -207,7 +240,7 @@ wait_for_dsp_card
 wait_for_cards
 probe_again
 card=$(find_analog)
-[ -n "$card" ] || { log "no analog sound card"; publish_mic; exit 0; }
+[ -n "$card" ] || { log "no analog sound card"; publish_mic; follow_usb_mic; exit 0; }
 if [ "$card" != 0 ]; then
     log "card $card ($(cat /proc/asound/card$card/id)) becomes card 0"
     move_to_card0 "$card"
@@ -216,6 +249,7 @@ if [ "$card" != 0 ]; then
     [ "$(getprop init.svc.vendor.audio-hal-aidl)" = running ] && setprop ctl.restart vendor.audio-hal-aidl
 fi
 publish_mic
+follow_usb_mic &
 publish_speaker
 log_codec
 apply_levels() {
@@ -247,4 +281,5 @@ keep_levels() {
 
 apply_levels
 keep_levels
+wait
 exit 0

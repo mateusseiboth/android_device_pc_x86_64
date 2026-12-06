@@ -8,13 +8,15 @@ quirk_flags=0x39381390:0x400 (CTL_MSG_DELAY_5M), ignore_ctl_error=1 and
 skip_validation=1. The quirk flags alone were not enough: the descriptor validation
 rejects the device's UAC1 descriptors, so skip_validation is needed too.
 
-Make all three a quirk of the device, so no module reload is needed:
-CTL_MSG_DELAY_5M waits 5 ms after each class request, IGNORE_CTL_ERROR keeps a
-failing mixer control from aborting the card, and GET_SAMPLE_RATE (as for the
-other Sonix cameras, 0c45:6340) skips the GET_CUR the firmware does not answer.
-The new SKIP_VALIDATION flag does what the skip_validation module parameter
-does, for this device only: snd_usb_validate_audio_desc() takes the chip and
-accepts a descriptor that fails validation when the chip has the flag.
+Only the two settings the reporter's working reload used (ignore_ctl_error=1 and
+skip_validation=1) become a quirk of the device, so no module reload is needed:
+IGNORE_CTL_ERROR keeps a failing mixer control from aborting the card, and the new
+SKIP_VALIDATION flag does what the skip_validation module parameter does, for this
+device only: snd_usb_validate_audio_desc() takes the chip and accepts a descriptor that
+fails validation when the chip has the flag. The reload's quirk_flags=0x39381390:0x400
+was not a valid value (the option is VID:PID:flags, each part at most 16 bits), so the
+kernel ignored it: the CTL_MSG_DELAY_5M and GET_SAMPLE_RATE flags of the first version
+of this patch were never tested on the device and are gone.
 
 ---
 --- a/sound/usb/helper.h
@@ -70,21 +72,20 @@ accepts a descriptor that fails validation when the chip has the flag.
  			if (pd_desc->baEntityID[i] == id) {
 --- a/sound/usb/quirks.c
 +++ b/sound/usb/quirks.c
-@@ -2543,6 +2543,13 @@
+@@ -2543,6 +2543,12 @@
  		   QUIRK_FLAG_GET_SAMPLE_RATE | QUIRK_FLAG_MIC_RES_16),
  	DEVICE_FLG(0x36f9, 0xc009, /* XIBERIA K03S */
  		   QUIRK_FLAG_FORCE_IFACE_RESET | QUIRK_FLAG_IFACE_DELAY),
 +	/*
-+	 * Sonix UAC1 webcam microphone (onn. 4K Webcam): it answers the class requests of the
-+	 * probe too fast or not at all ("cannot get freq at ep 0x84"), and no capture PCM shows up.
++	 * Sonix UAC1 webcam microphone (onn. 4K Webcam): its class-specific descriptors fail the
++	 * size validation and its mixer controls fail, and no capture PCM shows up.
 +	 */
 +	DEVICE_FLG(0x3938, 0x1390, /* Sonix onn. 4K Webcam */
-+		   QUIRK_FLAG_GET_SAMPLE_RATE | QUIRK_FLAG_CTL_MSG_DELAY_5M |
 +		   QUIRK_FLAG_IGNORE_CTL_ERROR | QUIRK_FLAG_SKIP_VALIDATION),
  	DEVICE_FLG(0x3c20, 0x3d21, /* AB13X USB Audio */
  		   QUIRK_FLAG_FORCE_IFACE_RESET | QUIRK_FLAG_IFACE_DELAY),
  	DEVICE_FLG(0x413c, 0xa506, /* Dell AE515 sound bar */
-@@ -2666,6 +2673,7 @@
+@@ -2666,6 +2672,7 @@
  	QUIRK_STRING_ENTRY(MIXER_CAPTURE_LINEAR_VOL),
  	QUIRK_STRING_ENTRY(IFB_SILENCE_ON_EMPTY),
  	QUIRK_STRING_ENTRY(MIXER_GET_CUR_BROKEN),

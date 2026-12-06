@@ -74,6 +74,8 @@ PC_KERNEL_MODULES_DIR := $(firstword $(wildcard $(PC_KERNEL_OUT)/modules-install
 BOARD_VENDOR_KERNEL_MODULES := $(if $(PC_KERNEL_MODULES_DIR),$(shell find $(PC_KERNEL_MODULES_DIR) -name '*.ko'))
 # Modules whose probe takes seconds stay out of ueventd (rootdir/pc-slow-modules.sh loads them).
 BOARD_VENDOR_KERNEL_MODULES_BLOCKLIST_FILE := device/pc/pc_x86_64/kernel/modules.blocklist
+# Options ueventd gives a module when it loads it (snd_usb_audio: the Sonix webcam microphone, #141).
+BOARD_VENDOR_KERNEL_MODULES_OPTIONS_FILE := device/pc/pc_x86_64/kernel/modules.options
 # modules_install already stripped and then signed them; stripping again would drop the signature that
 # Secure Boot requires.
 BOARD_DO_NOT_STRIP_VENDOR_MODULES := true
