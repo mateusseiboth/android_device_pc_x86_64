@@ -33,6 +33,13 @@ struct PcRenderNode {
 // Nothing for a missing node, a driver without VA-API and one that does not do the work.
 using PcNodeProbe = std::function<std::optional<PcNodeCaps>(const char *node)>;
 
+// The kernel driver of a render node ("i915", "xe", "amdgpu"), or an empty string when sysfs does not say.
+std::string readDriverName(const char *node);
+
+// Intel's `xe` driver (Lunar Lake and later) has no way yet to give the video engine a buffer it can
+// write: the decoders stay off it unless persist.vendor.pc.hwvideo.xe is 1 (#160).
+bool isHwDecodeHeldBack(const char *node);
+
 /*
  * The first of /dev/dri/renderD128..135 the probe accepts, or nothing. TODO: with two GPUs the
  * component and gralloc may pick different ones, and the buffers then cannot be imported.

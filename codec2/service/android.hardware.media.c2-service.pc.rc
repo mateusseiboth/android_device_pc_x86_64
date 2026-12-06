@@ -19,3 +19,7 @@ on property:init.svc.vendor.graphics.allocator=restarting
 # and whenever the switch changes.
 on property:persist.vendor.pc.hwvideo=*
     restart vendor.media.c2-pc
+
+# The same for the switch that lets the decoders use Intel's xe driver (#160).
+on property:persist.vendor.pc.hwvideo.xe=*
+    restart vendor.media.c2-pc

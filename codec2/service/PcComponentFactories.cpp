@@ -31,6 +31,8 @@ public:
     const char *getLabel() const override { return mTraits.label; }
 
     std::optional<PcNodeCaps> probe(const char *node) const override {
+        // The GPU's decoder writes frames the screen reads as green static (#160).
+        if (isHwDecodeHeldBack(node)) return std::nullopt;
         pc_vadec_caps caps = {};
         // False for a missing node, a driver without VA-API and one that does not decode the codec.
         if (!pc_vadec_query_caps(node, mTraits.codec, &caps)) return std::nullopt;
