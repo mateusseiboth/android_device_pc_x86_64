@@ -208,6 +208,11 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += ro.pm.ignore_32bit_abi_preference=true
 # with screens out of phase only the pacesetter's frames reach the screen on time.
 PRODUCT_SYSTEM_EXT_PROPERTIES += ro.surface_flinger.pacesetter_prefers_internal=true
 
+# No touch boost. SurfaceFlinger's touch timer (200 ms by default) forces the highest refresh rate on every
+# touch event; a 24 fps video that had put the panel at 47.97 Hz switched back to 59.96 Hz on each touch and
+# the screen blacked out for a moment during the mode change (#174). A mouse sends no touch hint.
+PRODUCT_SYSTEM_EXT_PROPERTIES += ro.surface_flinger.set_touch_timer_ms=0
+
 $(call inherit-product, frameworks/av/services/audiopolicy/audio_policy_config_vendor_1.mk)
 $(call inherit-product, hardware/interfaces/audio/aidl/default/audio_effects.mk)
 PRODUCT_COPY_FILES += \
