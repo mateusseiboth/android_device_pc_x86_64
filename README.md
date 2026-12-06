@@ -47,6 +47,12 @@ Classic only, instead of crashing the Bluetooth process in a loop, Mesa svga's R
 buffers for VMware, a fix to the default Bluetooth HAL, which spun on short rfkill reads at full CPU
 and flooded logcat (Realtek RTL8852BU), the audio HAL opening the built-in microphone's PCM on SOF cards
 (Surface Pro 7), and inputflinger counting a Surface Type Cover as an alphabetic keyboard.
+The Bluetooth stack also serves every HID service of a Low Energy keyboard or touchpad (before, only the first
+was read, so the Brydge 12.3 Pro+ touchpad was ignored and its keyboard stopped after the first touch): the
+report maps are joined into one descriptor with unique Report IDs, as found in
+[#166](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/166) (the reporter's analysis and the
+brydge-fix project by TrafalgarDWolfwood, which has no license, so only its findings were used, no code). It ships
+in the Bluetooth module, so it needs a full update, not a test patch.
 
 Forks: [minigbm](https://github.com/mateusseiboth/android_external_minigbm) keeps GloDroid's sources
 (from android-generic) with Android 17's build files plus AIDL/stable-C `gbm_mesa` variants;

@@ -1,0 +1,536 @@
+From 0c50ccafeec329dc8958ee2b23f1b1e0797ab8f1 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sun, 6 Dec 2026 09:35:28 -0400
+Subject: [PATCH] HOGP: serve every HID service of a device
+
+Android only read the report map and enabled notifications for the
+first HID service (b/286413526). Devices with more than one, such as the
+Brydge 12.3 Pro+ (keyboard and precision touchpad), lost the second
+service's reports.
+
+Parse all primary HID services (up to 4), enable notifications for the
+input reports of each, and join the report maps into the one descriptor
+given to the kernel. Report IDs used by two services are renumbered, a
+service without Report IDs gets one, and the report entries follow, so
+notifications and Get/Set Report keep matching. A service whose map
+cannot be used is left out. Devices on the "choose third service"
+interop list keep the old single-service behavior.
+
+Device behavior reported and analysed by the author of brydge-fix
+(TrafalgarDWolfwood/brydge-fix, no license, no code used) in
+mateusseiboth/android_device_pc_x86_64#166.
+
+Change-Id: I09170df3342848d6c8fb507f91af6dd3ef67595b
+---
+ system/bta/hh/bta_hh_int.h |  14 +-
+ system/bta/hh/bta_hh_le.cc | 353 ++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 358 insertions(+), 9 deletions(-)
+
+diff --git a/system/bta/hh/bta_hh_int.h b/system/bta/hh/bta_hh_int.h
+index ca5d43a..a4acace 100644
+--- a/system/bta/hh/bta_hh_int.h
++++ b/system/bta/hh/bta_hh_int.h
+@@ -161,7 +161,7 @@ typedef struct {
+ } tBTA_HH_LE_RPT;
+ 
+ #ifndef BTA_HH_LE_RPT_MAX
+-#define BTA_HH_LE_RPT_MAX 20
++#define BTA_HH_LE_RPT_MAX 40
+ #endif
+ 
+ enum tBTA_HH_SERVICE_STATE {
+@@ -172,9 +172,21 @@ enum tBTA_HH_SERVICE_STATE {
+ 
+ enum tBTA_HH_AVAILABLE { BTA_HH_UNKNOWN = 0, BTA_HH_AVAILABLE, BTA_HH_UNAVAILABLE };
+ 
++/* Report map of a HID service other than the first one (HID over GATT allows several). */
++#define BTA_HH_LE_MAX_EXTRA_SRVC 3
++typedef struct {
++  uint16_t srvc_handle;
++  uint16_t len;
++  uint8_t* map;
++} tBTA_HH_LE_EXTRA_MAP;
++
+ typedef struct {
+   tBTA_HH_SERVICE_STATE state;
+   uint8_t srvc_inst_id;
++  uint16_t primary_handle; /* full handle of the first HID service */
++  tBTA_HH_LE_EXTRA_MAP extra_map[BTA_HH_LE_MAX_EXTRA_SRVC];
++  uint8_t num_extra;
++  bool maps_merged;
+   tBTA_HH_LE_RPT report[BTA_HH_LE_RPT_MAX];
+ 
+   uint16_t proto_mode_handle;
+diff --git a/system/bta/hh/bta_hh_le.cc b/system/bta/hh/bta_hh_le.cc
+index ff65797..8ac631e 100644
+--- a/system/bta/hh/bta_hh_le.cc
++++ b/system/bta/hh/bta_hh_le.cc
+@@ -31,6 +31,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <cstring>
++#include <bitset>
+ #include <list>
+ #include <utility>
+ #include <vector>
+@@ -623,6 +624,260 @@ static void bta_hh_le_deregister_input_notif(tBTA_HH_DEV_CB* p_dev_cb) {
+   }
+ }
+ 
++/*******************************************************************************
++ *
++ * HID services after the first one
++ *
++ * A device may expose several HID services (a keyboard and a precision touchpad, for example),
++ * each with its own report map. The kernel gets one HID device per connection, so the maps are
++ * joined into one descriptor. Every report keeps one unique Report ID in the joined descriptor:
++ * an ID used by two services is renumbered and a service without Report IDs gets one. The report
++ * entries are renumbered the same way, so notifications and Get/Set Report keep matching.
++ *
++ ******************************************************************************/
++namespace {
++
++constexpr uint16_t kMaxMergedMapLen = 4096;  // HID_MAX_DESCRIPTOR_SIZE in the kernel
++constexpr uint8_t kHidItemReportId = 0x84;   // global item, 1 data byte follows
++constexpr uint8_t kHidItemInput = 0x80;
++constexpr uint8_t kHidItemOutput = 0x90;
++constexpr uint8_t kHidItemFeature = 0xB0;
++constexpr uint8_t kHidItemLong = 0xFE;
++constexpr uint8_t kMapCount = BTA_HH_LE_MAX_EXTRA_SRVC + 1;
++
++struct MapInfo {
++  const uint8_t* data = nullptr;
++  uint16_t len = 0;
++  std::bitset<256> ids;
++  size_t first_report_item = SIZE_MAX;  // offset of the first Input/Output/Feature item
++  uint8_t remap[256] = {};              // old Report ID to joined Report ID
++  uint8_t implicit_id = 0;              // ID given to a map that has none
++  bool has_ids() const { return ids.any(); }
++};
++
++// Size in bytes of the HID item at p, or 0 if it does not fit.
++size_t hid_item_size(const uint8_t* p, size_t left) {
++  if (left == 0) {
++    return 0;
++  }
++  size_t size;
++  if (p[0] == kHidItemLong) {
++    size = left < 3 ? 0 : 3 + (size_t)p[1];
++  } else {
++    size = 1 + ((p[0] & 0x03) == 3 ? 4 : (p[0] & 0x03));
++  }
++  return size <= left ? size : 0;
++}
++
++bool is_report_id_item(const uint8_t* p) { return p[0] == (kHidItemReportId | 0x01); }
++
++bool is_report_main_item(const uint8_t* p) {
++  uint8_t tag = p[0] & 0xFC;
++  return p[0] != kHidItemLong &&
++         (tag == kHidItemInput || tag == kHidItemOutput || tag == kHidItemFeature);
++}
++
++bool scan_report_map(MapInfo* info) {
++  for (size_t off = 0; off < info->len;) {
++    size_t size = hid_item_size(info->data + off, info->len - off);
++    if (size == 0) {
++      return false;
++    }
++    if (is_report_id_item(info->data + off)) {
++      info->ids.set(info->data[off + 1]);
++    } else if (is_report_main_item(info->data + off) && info->first_report_item == SIZE_MAX) {
++      info->first_report_item = off;
++    }
++    off += size;
++  }
++  return info->first_report_item != SIZE_MAX;
++}
++
++int find_free_id(const std::bitset<256>& used) {
++  for (int id = 1; id < 256; id++) {
++    if (!used.test(id)) {
++      return id;
++    }
++  }
++  return 0;
++}
++
++// Decides the joined Report ID of every map. The first map keeps its IDs.
++bool assign_report_ids(MapInfo* maps, size_t count) {
++  std::bitset<256> used;
++  used.set(0);
++  for (size_t m = 0; m < count; m++) {
++    if (!maps[m].has_ids()) {
++      continue;
++    }
++    std::bitset<256> collisions;
++    for (int id = 1; id < 256; id++) {
++      if (!maps[m].ids.test(id)) {
++        continue;
++      }
++      maps[m].remap[id] = id;
++      if (used.test(id)) {
++        collisions.set(id);
++      }
++    }
++    used |= maps[m].ids & ~collisions;
++    for (int id = 1; id < 256; id++) {
++      if (!collisions.test(id)) {
++        continue;
++      }
++      int free_id = find_free_id(used);
++      if (free_id == 0) {
++        return false;
++      }
++      used.set(free_id);
++      maps[m].remap[id] = free_id;
++    }
++  }
++  for (size_t m = 0; m < count; m++) {
++    if (maps[m].has_ids()) {
++      continue;
++    }
++    int free_id = find_free_id(used);
++    if (free_id == 0) {
++      return false;
++    }
++    used.set(free_id);
++    maps[m].implicit_id = free_id;
++  }
++  return true;
++}
++
++// Appends the map to out with its Report IDs renumbered.
++void append_renumbered_map(const MapInfo& info, std::vector<uint8_t>* out) {
++  for (size_t off = 0; off < info.len;) {
++    const uint8_t* item = info.data + off;
++    size_t size = hid_item_size(item, info.len - off);
++    if (off == info.first_report_item && info.implicit_id != 0) {
++      out->push_back(kHidItemReportId | 0x01);
++      out->push_back(info.implicit_id);
++    }
++    out->insert(out->end(), item, item + size);
++    if (is_report_id_item(item)) {
++      out->at(out->size() - 1) = info.remap[item[1]];
++    }
++    off += size;
++  }
++}
++
++}  // namespace
++
++// The joined descriptor could not be built: only the first service is described to the kernel.
++static void bta_hh_le_ignore_extra_services(tBTA_HH_DEV_CB* p_cb) {
++  tBTA_HH_LE_RPT* p_rpt = p_cb->hid_srvc.report;
++  for (int i = 0; i < BTA_HH_LE_RPT_MAX; i++, p_rpt++) {
++    if (!p_rpt->in_use || p_rpt->uuid != GATT_UUID_HID_REPORT) {
++      continue;
++    }
++    const gatt::Service* service = BTA_GATTC_GetOwningService(p_cb->conn_id, p_rpt->char_inst_id);
++    if (service != nullptr && service->handle != p_cb->hid_srvc.primary_handle) {
++      p_rpt->rpt_type = BTA_HH_RPTT_RESRV;
++    }
++  }
++  bta_hh_le_free_extra_maps(&p_cb->hid_srvc);
++}
++
++static void bta_hh_le_renumber_report_entries(tBTA_HH_DEV_CB* p_cb, const MapInfo* maps,
++                                              const uint16_t* srvc_handles, size_t count) {
++  tBTA_HH_LE_RPT* p_rpt = p_cb->hid_srvc.report;
++  for (int i = 0; i < BTA_HH_LE_RPT_MAX; i++, p_rpt++) {
++    if (!p_rpt->in_use || p_rpt->uuid != GATT_UUID_HID_REPORT) {
++      continue;
++    }
++    const gatt::Service* service = BTA_GATTC_GetOwningService(p_cb->conn_id, p_rpt->char_inst_id);
++    if (service == nullptr) {
++      continue;
++    }
++    for (size_t m = 0; m < count; m++) {
++      if (srvc_handles[m] != service->handle) {
++        continue;
++      }
++      if (maps[m].data == nullptr) {
++        // No usable map for this service: its reports cannot be described to the kernel.
++        p_rpt->rpt_type = BTA_HH_RPTT_RESRV;
++      } else if (maps[m].has_ids()) {
++        p_rpt->rpt_id = maps[m].remap[p_rpt->rpt_id] != 0 ? maps[m].remap[p_rpt->rpt_id]
++                                                           : p_rpt->rpt_id;
++      } else {
++        p_rpt->rpt_id = maps[m].implicit_id;
++      }
++    }
++  }
++}
++
++/*******************************************************************************
++ *
++ * Function         bta_hh_le_merge_report_maps
++ *
++ * Description      Join the report maps of all HID services of the device into the one
++ *                  descriptor given to the kernel. Run once per discovery, after every report
++ *                  map and Report Reference has been read.
++ *
++ ******************************************************************************/
++static void bta_hh_le_merge_report_maps(tBTA_HH_DEV_CB* p_cb) {
++  tBTA_HH_LE_HID_SRVC* p_srvc = &p_cb->hid_srvc;
++  if (p_srvc->maps_merged || p_srvc->num_extra == 0) {
++    return;
++  }
++  p_srvc->maps_merged = true;
++
++  size_t count = 1 + p_srvc->num_extra;
++  MapInfo maps[kMapCount];
++  uint16_t srvc_handles[kMapCount];
++  srvc_handles[0] = p_srvc->primary_handle;
++  maps[0].data = p_srvc->rpt_map;
++  maps[0].len = p_srvc->rpt_map == nullptr ? 0 : p_srvc->descriptor.dl_len;
++  for (uint8_t i = 0; i < p_srvc->num_extra; i++) {
++    srvc_handles[i + 1] = p_srvc->extra_map[i].srvc_handle;
++    maps[i + 1].data = p_srvc->extra_map[i].map;
++    maps[i + 1].len = p_srvc->extra_map[i].len;
++  }
++
++  for (size_t m = 0; m < count; m++) {
++    if (maps[m].data != nullptr && !scan_report_map(&maps[m])) {
++      log::warn("HID service 0x{:04x} has an unusable report map, ignoring it", srvc_handles[m]);
++      maps[m].data = nullptr;
++    }
++  }
++  if (!assign_report_ids(maps, count)) {
++    log::error("No free Report ID, keeping only the first HID service");
++    bta_hh_le_ignore_extra_services(p_cb);
++    return;
++  }
++
++  std::vector<uint8_t> merged;
++  for (size_t m = 0; m < count; m++) {
++    if (maps[m].data != nullptr) {
++      append_renumbered_map(maps[m], &merged);
++    }
++  }
++  if (merged.size() > kMaxMergedMapLen) {
++    log::error("Joined report map too large:{}, keeping only the first HID service", merged.size());
++    bta_hh_le_ignore_extra_services(p_cb);
++    return;
++  }
++
++  for (size_t m = 0; m < count; m++) {
++    log::info("HID service 0x{:04x}: report map {} bytes, {}", srvc_handles[m], maps[m].len,
++              maps[m].data == nullptr ? "ignored"
++              : maps[m].has_ids()     ? "own Report IDs"
++                                      : "Report ID added");
++  }
++  bta_hh_le_renumber_report_entries(p_cb, maps, srvc_handles, count);
++
++  uint8_t* joined = (uint8_t*)osi_malloc(merged.size());
++  memcpy(joined, merged.data(), merged.size());
++  osi_free_and_reset((void**)&p_srvc->rpt_map);
++  p_srvc->rpt_map = joined;
++  p_srvc->descriptor.dl_len = merged.size();
++  p_srvc->descriptor.dsc_list = joined;
++  bta_hh_le_free_extra_maps(p_srvc);
++}
++
+ /*******************************************************************************
+  *
+  * Function         bta_hh_le_open_cmpl
+@@ -632,6 +887,7 @@ static void bta_hh_le_deregister_input_notif(tBTA_HH_DEV_CB* p_dev_cb) {
+  ******************************************************************************/
+ static void bta_hh_le_open_cmpl(tBTA_HH_DEV_CB* p_cb) {
+   if (p_cb->disc_active == BTA_HH_LE_DISC_NONE) {
++    bta_hh_le_merge_report_maps(p_cb);
+     bta_hh_le_hid_report_dbg(p_cb);
+     bta_hh_le_register_input_notif(p_cb, p_cb->mode, true);
+     bta_hh_sm_execute(p_cb, BTA_HH_OPEN_CMPL_EVT, NULL);
+@@ -1089,6 +1345,14 @@ void bta_hh_le_notify_enc_cmpl(tBTA_HH_DEV_CB* p_cb, const tBTA_HH_DATA* p_buf)
+  * Parameters:
+  *
+  ******************************************************************************/
++static void bta_hh_le_free_extra_maps(tBTA_HH_LE_HID_SRVC* p_srvc) {
++  for (uint8_t i = 0; i < BTA_HH_LE_MAX_EXTRA_SRVC; i++) {
++    osi_free_and_reset((void**)&p_srvc->extra_map[i].map);
++    p_srvc->extra_map[i].len = 0;
++  }
++  p_srvc->num_extra = 0;
++}
++
+ static void bta_hh_clear_service_cache(tBTA_HH_DEV_CB* p_cb) {
+   tBTA_HH_LE_HID_SRVC* p_hid_srvc = &p_cb->hid_srvc;
+ 
+@@ -1096,6 +1360,7 @@ static void bta_hh_clear_service_cache(tBTA_HH_DEV_CB* p_cb) {
+   p_cb->dscp_info.descriptor.dsc_list = NULL;
+ 
+   osi_free_and_reset((void**)&p_hid_srvc->rpt_map);
++  bta_hh_le_free_extra_maps(p_hid_srvc);
+   memset(p_hid_srvc, 0, sizeof(tBTA_HH_LE_HID_SRVC));
+ }
+ 
+@@ -1326,7 +1591,30 @@ void bta_hh_le_save_report_map(tBTA_HH_DEV_CB* p_dev_cb, uint16_t len, uint8_t*
+   }
+ }
+ 
+-static void read_hid_report_map_cb(tCONN_ID /*conn_id*/, tGATT_STATUS status, uint16_t /*handle*/,
++// Report map of a HID service after the first one: kept aside until bta_hh_le_merge_report_maps
++// joins it with the first map.
++static void bta_hh_le_save_extra_report_map(tBTA_HH_DEV_CB* p_dev_cb, uint16_t srvc_handle,
++                                            uint16_t len, const uint8_t* desc) {
++  tBTA_HH_LE_HID_SRVC* p_srvc = &p_dev_cb->hid_srvc;
++  for (uint8_t i = 0; i < p_srvc->num_extra; i++) {
++    tBTA_HH_LE_EXTRA_MAP* slot = &p_srvc->extra_map[i];
++    if (slot->srvc_handle != srvc_handle) {
++      continue;
++    }
++    osi_free_and_reset((void**)&slot->map);
++    slot->len = 0;
++    if (len == 0) {
++      return;
++    }
++    slot->map = (uint8_t*)osi_malloc(len);
++    memcpy(slot->map, desc, len);
++    slot->len = len;
++    return;
++  }
++  log::warn("Report map of unknown HID service handle:0x{:04x}", srvc_handle);
++}
++
++static void read_hid_report_map_cb(tCONN_ID conn_id, tGATT_STATUS status, uint16_t handle,
+                                    uint16_t len, uint8_t* value, void* data) {
+   if (status != GATT_SUCCESS) {
+     log::error("error reading characteristic:{}", status);
+@@ -1334,6 +1622,14 @@ static void read_hid_report_map_cb(tCONN_ID /*conn_id*/, tGATT_STATUS status, ui
+   }
+ 
+   tBTA_HH_DEV_CB* p_dev_cb = (tBTA_HH_DEV_CB*)data;
++  const gatt::Service* service = BTA_GATTC_GetOwningService(conn_id, handle);
++  if (service != nullptr && service->handle != p_dev_cb->hid_srvc.primary_handle) {
++    if (len >= GATT_MAX_ATTR_LEN) {
++      log::warn("Report map of service 0x{:04x} may be truncated, len:{}", service->handle, len);
++    }
++    bta_hh_le_save_extra_report_map(p_dev_cb, service->handle, len, value);
++    return;
++  }
+   bta_hh_le_save_report_map(p_dev_cb, len, value);
+ }
+ 
+@@ -1470,10 +1766,13 @@ static void read_pref_conn_params_cb(tCONN_ID /*conn_id*/, tGATT_STATUS status,
+  * Parameters:
+  *
+  ******************************************************************************/
+-static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::Service* service) {
++static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::Service* service,
++                                         bool is_primary) {
+   tBTA_HH_LE_RPT* p_rpt;
+ 
+-  bta_hh_le_srvc_init(p_dev_cb, service->handle);
++  if (is_primary) {
++    bta_hh_le_srvc_init(p_dev_cb, service->handle);
++  }
+ 
+   for (const gatt::Characteristic& charac : service->characteristics) {
+     if (!charac.uuid.Is16Bit()) {
+@@ -1483,6 +1782,12 @@ static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::S
+     uint16_t uuid16 = charac.uuid.As16Bit();
+     log::info("{} {}", bta_hh_uuid_to_str(uuid16), charac.uuid.ToString());
+ 
++    // Further HID services only contribute their report map and input/output/feature reports.
++    // Control point, protocol mode, HID information and boot reports stay with the first one.
++    if (!is_primary && uuid16 != GATT_UUID_HID_REPORT_MAP && uuid16 != GATT_UUID_HID_REPORT) {
++      continue;
++    }
++
+     switch (uuid16) {
+       case GATT_UUID_HID_CONTROL_POINT:
+         p_dev_cb->hid_srvc.control_point_handle = charac.value_handle;
+@@ -1497,13 +1802,16 @@ static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::S
+         BtaGattQueue::ReadCharacteristic(p_dev_cb->conn_id, charac.value_handle,
+                                          read_hid_report_map_cb, p_dev_cb);
+         /* descriptor is optional */
+-        bta_hh_le_read_char_descriptor(p_dev_cb, charac.value_handle, GATT_UUID_EXT_RPT_REF_DESCR,
+-                                       read_ext_rpt_ref_desc_cb, p_dev_cb);
++        if (is_primary) {
++          bta_hh_le_read_char_descriptor(p_dev_cb, charac.value_handle,
++                                         GATT_UUID_EXT_RPT_REF_DESCR, read_ext_rpt_ref_desc_cb,
++                                         p_dev_cb);
++        }
+         break;
+ 
+       case GATT_UUID_HID_REPORT:
+-        p_rpt = bta_hh_le_find_alloc_report_entry(p_dev_cb, p_dev_cb->hid_srvc.srvc_inst_id,
+-                                                  GATT_UUID_HID_REPORT, charac.value_handle);
++        p_rpt = bta_hh_le_find_alloc_report_entry(p_dev_cb, service->handle, GATT_UUID_HID_REPORT,
++                                                  charac.value_handle);
+         if (p_rpt == NULL) {
+           log::error("Add report entry failed !!!");
+           break;
+@@ -1533,6 +1841,10 @@ static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::S
+     }
+   }
+ 
++  if (!is_primary) {
++    return;
++  }
++
+   /* Make sure PROTO_MODE is processed as last */
+   for (const gatt::Characteristic& charac : service->characteristics) {
+     if (charac.uuid == Uuid::From16Bit(GATT_UUID_HID_PROTO_MODE)) {
+@@ -1546,6 +1858,7 @@ static void bta_hh_le_parse_hogp_service(tBTA_HH_DEV_CB* p_dev_cb, const gatt::S
+ void bta_hh_le_srvc_init(tBTA_HH_DEV_CB* p_dev_cb, uint16_t handle) {
+   p_dev_cb->hid_srvc.state = BTA_HH_SERVICE_DISCOVERED;
+   p_dev_cb->hid_srvc.srvc_inst_id = handle;
++  p_dev_cb->hid_srvc.primary_handle = handle;
+   p_dev_cb->hid_srvc.proto_mode_handle = 0;
+   p_dev_cb->hid_srvc.control_point_handle = 0;
+ }
+@@ -1580,9 +1893,19 @@ static void bta_hh_le_srvc_search_cmpl(tBTA_GATTC_SEARCH_CMPL* p_data) {
+   const gatt::Service* scp_service = nullptr;
+   const gatt::Service* headtracker_service = nullptr;
+ 
++  // Every HID service after the first one is parsed too, so its reports reach the kernel.
++  std::vector<const gatt::Service*> extra_hogp_services;
++  bool is_single_service_device = false;
++
++  bta_hh_le_free_extra_maps(&p_dev_cb->hid_srvc);
++  p_dev_cb->hid_srvc.maps_merged = false;
++
+   int num_hid_service = 0;
+   for (const gatt::Service& service : *services) {
+     if (service.uuid == Uuid::From16Bit(UUID_SERVCLASS_LE_HID) && service.is_primary &&
++        hogp_service != nullptr) {
++      extra_hogp_services.push_back(&service);
++    } else if (service.uuid == Uuid::From16Bit(UUID_SERVCLASS_LE_HID) && service.is_primary &&
+         hogp_service == nullptr) {
+       // TODO(b/286413526): The current implementation connects to the first HID
+       // service, in the case of multiple HID services being present. As a
+@@ -1592,6 +1915,8 @@ static void bta_hh_le_srvc_search_cmpl(tBTA_GATTC_SEARCH_CMPL* p_data) {
+       if (interop_match_vendor_product_ids(INTEROP_MULTIPLE_HOGP_SERVICE_CHOOSE_THIRD,
+                                            p_dev_cb->dscp_info.vendor_id,
+                                            p_dev_cb->dscp_info.product_id)) {
++        // Devices on this list pick one specific service; keep that behavior.
++        is_single_service_device = true;
+         num_hid_service++;
+         if (num_hid_service < HID_PREFERRED_SERVICE_INDEX_3) {
+           continue;
+@@ -1611,7 +1936,19 @@ static void bta_hh_le_srvc_search_cmpl(tBTA_GATTC_SEARCH_CMPL* p_data) {
+ 
+   if (hogp_service != nullptr) {
+     log::verbose("have HOGP service inst_id={}", p_dev_cb->hid_srvc.srvc_inst_id);
+-    bta_hh_le_parse_hogp_service(p_dev_cb, hogp_service);
++    bta_hh_le_parse_hogp_service(p_dev_cb, hogp_service, true);
++    if (is_single_service_device) {
++      extra_hogp_services.clear();
++    }
++    for (const gatt::Service* extra : extra_hogp_services) {
++      if (p_dev_cb->hid_srvc.num_extra >= BTA_HH_LE_MAX_EXTRA_SRVC) {
++        log::warn("Ignoring HID service 0x{:04x}, too many HID services", extra->handle);
++        continue;
++      }
++      log::info("have extra HOGP service handle=0x{:04x}", extra->handle);
++      p_dev_cb->hid_srvc.extra_map[p_dev_cb->hid_srvc.num_extra++].srvc_handle = extra->handle;
++      bta_hh_le_parse_hogp_service(p_dev_cb, extra, false);
++    }
+   } else if (headtracker_service != nullptr) {
+     log::verbose("have Android Headtracker service inst_id={}", p_dev_cb->hid_srvc.srvc_inst_id);
+     bta_hh_headtracker_parse_service(p_dev_cb, headtracker_service);
+-- 
+2.56.0
+
