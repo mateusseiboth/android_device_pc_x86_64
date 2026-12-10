@@ -1420,6 +1420,9 @@ Two more options sit next to it in Settings > System:
   end, with a line between them; with two bars it holds the apps, then the buttons. The launcher centers the group around the status
   width SystemUI reports (`pc_status_width_px`) and says where the status area ends (`Settings.System`
   `pc_dock_status_end_px`); the status window moves there.
+- **Clock before the network icon** (`pc_clock_before_status`, 0 when unset, Single bar and Classic layout): the
+  clock moves to the left of the status icons, so the status area reads clipboard, clock, network, notifications bell.
+  SystemUI follows it live (`PcBarSettings.clockBeforeStatus`). Settings > System > Taskbar > Status area.
 - **Media player on the bar** (`pc_media_chip`, 1 when unset): off hides the media chip and its popup.
 - **Auto hide the bars** (`pc_bar_autohide`, 0 when unset, two bars and Single bar): the taskbar, and the top bar
   of the two bars layout, hide, and apps (maximized and fullscreen windows too) use the whole screen. Each bar
