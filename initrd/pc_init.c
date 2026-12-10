@@ -429,13 +429,22 @@ static const struct step FIRST_STAGE[] = {
  * mode). The kernel writes them out within a second, so a hard reset of a frozen PC keeps nearly all
  * of them; on live nothing else is written to a disk. A stick that is the ISO itself (iso9660) has no
  * room for them: the remount fails and they stay in RAM. */
+#define LOG_STICK_MOUNT "/mnt/logs"
+#define LOGS_FOLDER_STEPS(root)                                                              \
+	MKDIR(root "/" LIVE_LOGS),                                                           \
+	MKDIR(ANDROID_ROOT "/metadata/pc-logs"),                                             \
+	BIND(root "/" LIVE_LOGS, ANDROID_ROOT "/metadata/pc-logs"),                          \
+	WRITE("/proc/sys/vm/dirty_writeback_centisecs", "100"),                              \
+	WRITE("/proc/sys/vm/dirty_expire_centisecs", "100")
+
 static const struct step LIVE_LOGS_STEPS[] = {
 	REMOUNT_RW(SRC_MOUNT),
-	MKDIR(SRC_MOUNT "/" LIVE_LOGS),
-	MKDIR(ANDROID_ROOT "/metadata/pc-logs"),
-	BIND(SRC_MOUNT "/" LIVE_LOGS, ANDROID_ROOT "/metadata/pc-logs"),
-	WRITE("/proc/sys/vm/dirty_writeback_centisecs", "100"),
-	WRITE("/proc/sys/vm/dirty_expire_centisecs", "100"),
+	LOGS_FOLDER_STEPS(SRC_MOUNT),
+};
+
+/* The same folder on a second stick, for a live ISO that cannot hold its own logs (iso9660). */
+static const struct step LOG_STICK_STEPS[] = {
+	LOGS_FOLDER_STEPS(LOG_STICK_MOUNT),
 };
 
 static int print_live_logs(void)
@@ -1561,15 +1570,134 @@ static void show_first_start_text(int quiet)
 	close(fd);
 }
 
+#define LOG_STICK_TRIES 5
+#define LOG_STICK_README "Logs of the last boots of LineageOS for PCs. Send this folder to the developer.\n"
+
+/* The disk a block device belongs to: its own name, or the parent of a partition. */
+static int disk_of(const char *name, char *disk, size_t len)
+{
+	char link[PATH_MAX], real[PATH_MAX], part[PATH_MAX + 16];
+	snprintf(link, sizeof link, "/sys/class/block/%s", name);
+	if (!realpath(link, real))
+		return -1;
+	snprintf(part, sizeof part, "%s/partition", real);
+	char *slash = strrchr(real, '/');
+	if (access(part, F_OK) == 0 && slash) {
+		*slash = 0;
+		slash = strrchr(real, '/');
+	}
+	snprintf(disk, len, "%s", slash ? slash + 1 : name);
+	return 0;
+}
+
+static int is_removable_disk(const char *disk)
+{
+	char path[PATH_MAX], value[8] = "", real[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s/removable", disk);
+	read_file(path, value, sizeof value);
+	snprintf(path, sizeof path, "/sys/class/block/%s", disk);
+	return value[0] == '1' || (realpath(path, real) && strstr(real, "/usb"));
+}
+
+/* The disk holding the live ISO: the device mounted on SRC_MOUNT. */
+static int find_source_disk(char *disk, size_t len)
+{
+	char mounts[8192];
+	mounts[0] = 0;
+	read_file("/proc/mounts", mounts, sizeof mounts);
+	char *line = strstr(mounts, " " SRC_MOUNT " ");
+	while (line && line > mounts && line[-1] != '\n')
+		line--;
+	if (!line || strncmp(line, "/dev/", 5))
+		return -1;
+	char name[64];
+	return sscanf(line + 5, "%63s", name) == 1 ? disk_of(name, disk, len) : -1;
+}
+
+static int mount_log_stick(const char *dev)
+{
+	static const char *const FAT[] = { "vfat", "exfat" };
+	for (size_t i = 0; i < sizeof FAT / sizeof *FAT; i++)
+		if (!mount(dev, LOG_STICK_MOUNT, FAT[i], MS_NOATIME, NULL))
+			return 0;
+	return -1;
+}
+
+static int is_log_stick_candidate(const char *name, const char *source_disk)
+{
+	char disk[64];
+	return is_candidate(name) && !disk_of(name, disk, sizeof disk) && strcmp(disk, source_disk) &&
+	       is_removable_disk(disk);
+}
+
+static void write_log_stick_readme(void)
+{
+	int fd = open(LOG_STICK_MOUNT "/" LIVE_LOGS "/README.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return;
+	if (write(fd, LOG_STICK_README, strlen(LOG_STICK_README)) < 0)
+		say("cannot write the logs README: %s", strerror(errno));
+	close(fd);
+}
+
+/* Mounts the first FAT32 or exFAT partition of a removable disk other than the ISO's. */
+static int mount_second_stick(const char *source_disk)
+{
+	DIR *dir = opendir("/sys/class/block");
+	if (!dir)
+		return -1;
+	int mounted = -1;
+	char dev[PATH_MAX];
+	for (struct dirent *e; mounted && (e = readdir(dir));) {
+		if (e->d_name[0] == '.' || !is_log_stick_candidate(e->d_name, source_disk))
+			continue;
+		snprintf(dev, sizeof dev, "/dev/%s", e->d_name);
+		mounted = mount_log_stick(dev);
+		if (!mounted)
+			say("boot logs go to %s", dev);
+	}
+	closedir(dir);
+	return mounted;
+}
+
+static int run_steps(const struct step *steps, size_t count)
+{
+	for (size_t i = 0; i < count; i++)
+		if (steps[i].run(&steps[i])) {
+			say("boot logs: %s: %s", steps[i].target, strerror(errno));
+			return -1;
+		}
+	return 0;
+}
+
+/* The ISO is read-only: its logs go to a FAT32 or exFAT stick plugged in next to it. A stick plugged
+ * in a moment after power-on still shows up while the scan waits for USB. */
+static void keep_logs_on_second_stick(void)
+{
+	char source_disk[64] = "";
+	find_source_disk(source_disk, sizeof source_disk);
+	mkdir(LOG_STICK_MOUNT, 0755);
+	for (int tries = 0; mount_second_stick(source_disk); tries++) {
+		if (tries >= LOG_STICK_TRIES) {
+			say("no second stick for the boot logs");
+			return;
+		}
+		sleep(1);
+	}
+	if (run_steps(LOG_STICK_STEPS, sizeof LOG_STICK_STEPS / sizeof *LOG_STICK_STEPS))
+		return;
+	write_log_stick_readme();
+	say("boot logs in %s on the second stick", LIVE_LOGS);
+}
+
 static void keep_live_logs(const struct plan *p)
 {
 	if (!p->logs[0])
 		return;
-	for (size_t i = 0; i < sizeof LIVE_LOGS_STEPS / sizeof *LIVE_LOGS_STEPS; i++)
-		if (LIVE_LOGS_STEPS[i].run(&LIVE_LOGS_STEPS[i])) {
-			say("boot logs stay in RAM: %s: %s", LIVE_LOGS_STEPS[i].target, strerror(errno));
-			return;
-		}
+	if (run_steps(LIVE_LOGS_STEPS, sizeof LIVE_LOGS_STEPS / sizeof *LIVE_LOGS_STEPS)) {
+		keep_logs_on_second_stick();
+		return;
+	}
 	say("boot logs in %s on the stick", LIVE_LOGS);
 }
 

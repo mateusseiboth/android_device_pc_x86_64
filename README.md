@@ -532,6 +532,21 @@ the "pc" screen (`kernel/patches/0007`: the reason in plain words, the function 
 computer, the last kernel messages in colors and a capybara in ASCII when there is room) and is kept: `efi_pstore` is on, and the next boot copies `/sys/fs/pstore` to the
 crashed boot's `pstore/` and deletes it. On the live ISO the logs go to a folder on the stick's partition.
 
+A live ISO written as is (a raw copy, from a phone for example) is read-only, so it cannot hold its own
+logs. When `pc-init` cannot remount the stick read-write, it looks for **another removable disk** (USB stick or
+SD card, any disk other than the one holding the ISO) with a FAT32 or exFAT partition, waits up to 5 seconds for
+USB to show up, mounts the first one it finds and keeps the same `lineage-pc-logs` folder there: `boot-1` to
+`boot-3` with `kernel.txt`, the logcat files and `boot_id`, flushed every second, so a boot loop or a hard
+power-off keeps them. It also writes a `README.txt` in the folder. With no such disk the logs stay in RAM.
+The kernel has VFAT and exFAT built in (`kernel/pc.config`).
+
+To get the logs of a live system that does not boot:
+
+1. Format a second USB stick as FAT32 or exFAT, on a phone, a computer or any device.
+2. Plug in both sticks and boot the live system.
+3. Let it run for a minute, then power off.
+4. Plug the second stick into a phone or a computer and send the `lineage-pc-logs` folder.
+
 ## Debugging a real PC
 
 Most PCs have no serial port, so the GRUB entry **LineageOS (debug: adb over network)** turns adb on over
