@@ -944,6 +944,14 @@ for, so the script connects the cover again once at boot and again after every r
     same rule; with no such panel it is the last render node, as before. A hybrid laptop with Intel on the panel and an
     AMD card beside it used to draw on the AMD GPU into buffers the Intel display engine could not read (white screen
     with horizontal bands, #192). `logcat | grep minigbm` shows `Found GPU ... (panel node ...)`.
+  - *A monitor on the other GPU* (the HDMI port of an NVIDIA card on nouveau, the panel on Intel): the panel's GPU
+    draws everything and `drm_hwcomposer` shows that display through a copy of each frame. Its client target is
+    allocated linear (minigbm, only while connected screens hang on two GPUs), the display's GPU copies it into a
+    scanout buffer of its own (EGL on its render node, `libEGL_mesa.so`; the CPU if EGL fails) on a separate thread,
+    and the plane flips to the copy. The copy runs about one frame behind and never holds the panel's vsync back; the
+    monitor keeps its own refresh rate. Laptops with one GPU, and PCs with no panel, are unchanged.
+    `logcat -s drmhwc` shows `Display N is on another GPU than the renderer`, `Client target copy path ...: EGL` and,
+    every two seconds, the copy rate and time.
   - If the Radeon stays on as the display GPU, idle heat comes from its clocks: amdgpu's SI power management
     (`cat /sys/class/drm/card*/device/pp_dpm_sclk pp_dpm_mclk power_dpm_force_performance_level`) most likely keeps the memory
     clock high on a panel as large as 2880x1800 (switching it needs enough blanking time; not measured here, the
