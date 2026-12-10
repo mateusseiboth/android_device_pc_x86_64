@@ -1,2 +1,5 @@
 # Boot log (bootlog/): runs as the boot animation.
 /(system_ext|system/system_ext)/bin/pc-bootlog    u:object_r:bootanim_exec:s0
+
+# First-run setup: settings carried over from the live session (pc_setup.te).
+/data/misc/pc-setup(/.*)?    u:object_r:pc_setup_data_file:s0

@@ -117,7 +117,7 @@ two that live outside the Android tree).
 | [Launcher3](https://github.com/mateusseiboth/android_packages_apps_Launcher3) | The desktop (icons, files and apps dropped on it, Linux apps), app list and task bar. |
 | [vendor/pc/ui](https://github.com/mateusseiboth/android_vendor_pc_ui) | The desktop's overlays and feature flags. |
 | [Settings](https://github.com/mateusseiboth/android_packages_apps_Settings) | Settings for a computer: monitors, battery only when there is one, remote desktop, Power (profile, turbo, idle states, power limits, fan curve, power button), Single bar, Root access, ad blocking and the network manager's pages, and Adaptive brightness only on a PC with a light sensor. |
-| [SetupWizard](https://github.com/mateusseiboth/android_packages_apps_SetupWizard) | The first-boot setup. |
+| [SetupWizard](https://github.com/mateusseiboth/android_packages_apps_SetupWizard) | The first-boot setup (PC setup pages, see "First-run setup"); not shown on the live ISO. |
 | [frameworks/native](https://github.com/mateusseiboth/android_frameworks_native) | SurfaceFlinger with two screens: the built-in one paces the frames. |
 | [Connectivity](https://github.com/mateusseiboth/android_packages_modules_Connectivity) | Local network access for the Linux containers. |
 | [drm_hwcomposer](https://github.com/mateusseiboth/android_external_drm_hwcomposer) | Screen output on any GPU (opens every DRM card, smooth on two monitors, modesets only when needed). |
@@ -322,7 +322,7 @@ also starts Windows the clock is then off by the time zone after switching syste
 Date & time > Hardware clock in local time** (off by default) makes Android keep the RTC in local time too, like
 `timedatectl set-local-rtc 1` on Linux. It is the property `persist.sys.pc.rtc_local` (`1`/`0`); until the switch
 is touched, `androidboot.pc.rtc_local=1` on the kernel command line (the startup menu's kernel options) turns it
-on, so it can be set before the first start.
+on, so it can be set before the first start. The first-run setup's "Time zone and clock" page has the same switch.
 
 Both directions live in system_server (`SystemClockTime`, `services/core/jni/com_android_server_SystemClockTime.cpp`
 in frameworks/base pc), which already owns `/dev/rtc0`, the right to set the clock and the time zone:
@@ -453,6 +453,49 @@ and those past the fifth are behind an arrow. `pc-tray` in each container's sess
 binds in the person's user (PcWayland's README, "System tray").
 Old X11 apps that only know the XEmbed tray show there too, through `pc-tray-x11`; their menu is the app's own X11
 window, so it does not open next to the icon.
+
+## First-run setup
+
+The first start of an installed system runs a setup in the style of GNOME's initial setup, for a PC screen
+(keyboard and mouse first, touch too), light or dark with the system. It is `pc.PcSetupActivity` in
+[SetupWizard](https://github.com/mateusseiboth/android_packages_apps_SetupWizard), a Compose window with a hero
+panel, step marks and Back, Skip and Next (Alt+Left and Alt+Right work anywhere). Pages in order:
+
+1. **Welcome**: the language (searchable).
+2. **Keyboard**: the layout of the physical keyboard (Japanese OADG109A included) with a field to try it.
+3. **Network**: Wi-Fi networks and the password; a cable counts as connected; Skip when offline; saved networks join
+   with no password.
+4. **Time zone and clock**: time zone search, the 24-hour switch and **Hardware clock in local time** for a dual boot
+   with Windows (the property `persist.sys.pc.rtc_local` of "Dual boot with Windows: the hardware clock", the same
+   switch as in Settings).
+5. **Your name**: the user's name, the one the login screen shows. With Google apps it also shows the Google
+   account, with the button that opens the add-account flow of Google Play services.
+6. **Taskbar**: single bar, two bars or classic with live previews; writes `pc_single_bar` and `pc_classic_bar` as
+   Settings > System > Taskbar does, when the page is left.
+7. **Appearance**: light, dark or automatic (UiModeManager) and an accent color (the preset Wallpaper & style stores
+   in `theme_customization_overlay_packages`), applied at once.
+8. **Privacy**: location (with Google Location Accuracy on the Google apps edition, microG's online location service
+   on microG) and diagnostics, the same consents the classic pages wrote.
+9. **Accessibility**: Ctrl+Alt+Z runs the accessibility shortcut (`KeyGestureController`), once a feature is set for it.
+10. **Ready**: summary and Start.
+
+The LineageOS pages that still make sense on a PC stay between the pieces (restore from a backup, device specific
+pages, biometrics and screen lock); SIM, recovery update, navigation, theme and the old Location and Features pages
+are not in the PC script (`raw/pc_wizard_script.xml`).
+
+- **Google apps edition**: Google's own setup runs first (welcome, network, account), unchanged. Its script
+  (`raw/wizard_script.xml`) then hands over to the PC setup (`pc_phase=gms`: keyboard to Ready, without the pages
+  Google already showed), whose Ready page sets `device_provisioned` and `user_setup_complete` (what the old Finish
+  page did) and goes on to Google's exit step.
+- **Live session** (`pc.live=1` on the kernel command line): the setup never shows. At every start SetupWizard sets the
+  provisioning flags, turns off its own and Google's setup screens and goes to the launcher; language is the build's
+  default and the time zone stays as it is. A Google account can be added later in Settings.
+- **Settings carried from the live session**: if the installer wrote `/data/misc/pc-setup/carry.conf` into the
+  installed system (UTF-8 `key=value` lines: `time_zone`, `locales`, `keyboard_layouts`, `night_mode` 0 auto, 1 no, 2 yes,
+  `time_24h` 0 or 1, `source=live`), SetupWizard applies it when it starts, shows "Kept from your live session" on
+  the matching pages and deletes the file; bad lines are ignored. The folder belongs to uid system (`0770`) and has the
+  label `pc_setup_data_file` (`sepolicy/private/pc_setup.te`). Wi-Fi networks come with the copied saved networks
+  and show as saved on the Network page.
 
 ## First start message
 

@@ -1,0 +1,5 @@
+# First-run setup (SetupWizard, android.uid.system): the installer carries the live session's settings
+# into /data/misc/pc-setup/carry.conf of the installed system; the setup reads it and deletes it.
+type pc_setup_data_file, file_type, data_file_type;
+allow system_app pc_setup_data_file:dir create_dir_perms;
+allow system_app pc_setup_data_file:file create_file_perms;
