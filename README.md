@@ -659,6 +659,10 @@ the touchpad again (the request goes out again, the keyboard stays), and if the 
 cover through the USB device's `authorized`, as detaching it does. Two tries per attach; a fix that held 5 minutes
 counts as done. It logs to logcat as `pc-typecover`. `kernel/patches-on-surface/0003-*` gives the cover
 `USB_QUIRK_DELAY_INIT`, which linux-surface gives the Surface Go 3 cover (`045e:09b5`) for the same failure (#1059).
+A Go 2 can also come with the Go 3 cover (`045e:09b5`, its inputs named `Microsoft Surface Keyboard ...`): the
+script watches either one. A cover that lost the request can also answer nothing at all, with no motion to wait
+for, so the script connects the cover again once at boot and again after every resume from sleep (the count in
+`/sys/power/suspend_stats/success` grows), and logs `boot:` or `resumed from sleep:` as `pc-typecover`.
 
 ## Hardware support
 

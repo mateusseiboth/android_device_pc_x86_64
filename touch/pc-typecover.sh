@@ -8,6 +8,10 @@
 # which sends the request again (the keyboard stays); if that was not enough, the cover connects again, as
 # detaching it does. Two tries per attach (a fix that held for 5 minutes counts as done), then the script
 # waits for the next attach. While the cover is attached it sleeps in a read of that input.
+# The cover is also connected again once at boot and after every resume from sleep: a cover that lost the
+# request then answers nothing at all (no motion to wait for), and attaching it again is what brings it back.
+# The cover of a Go 2 can be the Go 3 one (045e:09b5, "Microsoft Surface Keyboard Mouse"), not only the Go
+# and Go 2 one (045e:096f, "Microsoft Surface Type Cover Mouse").
 #   pc-typecover.sh [SYSFS] [DEV]   (default /sys and /dev/input)
 sysfs=${1:-/sys}
 input=${2:-/dev/input}
@@ -25,7 +29,10 @@ note() { log -t pc-typecover -p i "$*"; }
 # The event node (event15) of the Type Cover's mouse input, or nothing while the cover is detached.
 find_mouse_event() {
     for name in "$sysfs"/class/input/event*/device/name; do
-        [ "$(cat "$name" 2>/dev/null)" = "Microsoft Surface Type Cover Mouse" ] || continue
+        case $(cat "$name" 2>/dev/null) in
+            "Microsoft Surface Type Cover Mouse"|"Microsoft Surface Keyboard Mouse") ;;
+            *) continue ;;
+        esac
         event=${name%/device/name}
         echo "${event##*/}"
         return
@@ -62,14 +69,48 @@ reconnect_cover() {
     echo 1 > "$1/authorized"
 }
 
+# The USB device of the cover that is attached now, or nothing.
+find_cover() {
+    event=$(find_mouse_event)
+    [ -n "$event" ] || return 1
+    hid=$(hid_of "$event") || return 1
+    usb_of "$hid"
+}
+
+# Every resume from sleep (the count of successful suspends grows): the cover connects again once its USB
+# port is back, as a person detaching and attaching it would.
+watch_resume() {
+    stats=$sysfs/power/suspend_stats/success
+    read -r seen 2>/dev/null < "$stats" || return 0
+    while :; do
+        sleep 3
+        read -r now 2>/dev/null < "$stats"
+        [ "$now" != "$seen" ] || continue
+        seen=$now
+        sleep 2
+        cover=$(find_cover) || continue
+        note "resumed from sleep: the Type Cover connects again ($cover)"
+        reconnect_cover "$cover"
+    done
+}
+watch_resume &
+
 attach=
 fixes=0
 fixed_at=0
+booted=0
 while :; do
     event=$(find_mouse_event)
     [ -n "$event" ] || { sleep 3; continue; }
     hid=$(hid_of "$event")
     usb=$(usb_of "$hid")
+    if [ "$booted" = 0 ]; then
+        booted=1
+        note "boot: the Type Cover connects again ($usb)"
+        reconnect_cover "$usb"
+        sleep 3
+        continue
+    fi
     current=$(attach_of "$usb")
     [ "$current" = "$attach" ] || { attach=$current; fixes=0; }
     [ $(($(date +%s) - fixed_at)) -lt "$held" ] || fixes=0
