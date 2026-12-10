@@ -114,7 +114,7 @@ two that live outside the Android tree).
 | Project | What it is |
 | --- | --- |
 | [frameworks/base](https://github.com/mateusseiboth/android_frameworks_base) | The desktop: status bar with media chip (title, previous, play, next, close), clipboard button, notification cards, windows, task bar, Single bar, lid and power button behavior (SystemUI, WM Shell and the window manager). |
-| [Launcher3](https://github.com/mateusseiboth/android_packages_apps_Launcher3) | The desktop (icons, files and apps dropped on it, Linux apps), app list and task bar. |
+| [Launcher3](https://github.com/mateusseiboth/android_packages_apps_Launcher3) | The desktop (icons, files and apps dropped on it, Linux apps), app list and task bar, icon packs and per-app icon and name editing. |
 | [vendor/pc/ui](https://github.com/mateusseiboth/android_vendor_pc_ui) | The desktop's overlays and feature flags. |
 | [Settings](https://github.com/mateusseiboth/android_packages_apps_Settings) | Settings for a computer: monitors, battery only when there is one, remote desktop, Power (profile, turbo, idle states, power limits, fan curve, power button), Single bar, Root access, ad blocking and the network manager's pages, and Adaptive brightness only on a PC with a light sensor. |
 | [SetupWizard](https://github.com/mateusseiboth/android_packages_apps_SetupWizard) | The first-boot setup. |
@@ -453,6 +453,19 @@ and those past the fifth are behind an arrow. `pc-tray` in each container's sess
 binds in the person's user (PcWayland's README, "System tray").
 Old X11 apps that only know the XEmbed tray show there too, through `pc-tray-x11`; their menu is the app's own X11
 window, so it does not open next to the icon.
+
+## Editing an app's icon and name
+
+The menu of an app (long press or right click) has **Edit** on the desktop, All Apps, the taskbar, its app list and
+search results. It opens a dialog with the app's icon and name. Tap the icon to pick another: the app's own icon, an
+icon of any installed icon pack (a searchable grid, the pack's own match for the app first), or an image from the
+gallery or the files (copied into the launcher's private storage and scaled to the icon size). **Reset** gives back the
+original icon and name.
+
+The choice is kept per app and user in the launcher's own preferences (`icon_overrides`, the images in its `files`
+folder) and applied by `IconCache` over what it loaded, so it wins over the global icon pack (Settings, Desktop) and
+shows everywhere the app does; saving or resetting refreshes the icons without a restart. If the chosen icon pack is
+uninstalled, the app goes back to the global pack's icon or its own.
 
 ## First start message
 
