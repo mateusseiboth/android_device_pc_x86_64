@@ -1669,6 +1669,13 @@ which turns Google's Viewer on. Every overlay a config names must be in `/system
 boot, and an overlay added there later is off unless a config names it. Launcher3's default workspaces have the
 clock widget twice in the same place, Google's Clock and AOSP's: only the installed one is added.
 
+**Default desktop (#195).** `default_workspace_desktop.xml` also lays out a new desktop: two columns at the top
+left (store, browser, Files, Settings, Gallery, Calendar), the clock and date widget at the top right and the
+Trash at the bottom right. Each entry is resolved on the device, so the one file serves both editions: the
+Play Store or F-Droid, Chrome or our Chromium, Photos or our Gallery, Google's Clock or AOSP's. It is read only
+when a desktop is created (a new user or after a reset); a desktop that exists is never touched. No weather or
+search bar widget ships in either edition, so those two are not part of it.
+
 `DIR` holds `product/` and `system_ext/` of an Android 17 x86_64 Google image you own. Google's apps
 may not be redistributed: keep that zip to yourself.
 
