@@ -98,7 +98,7 @@ bool allocate(Try *t, const pc_vadec_event &e) {
     for (size_t i = 0; i < count; i++) {
         Slot slot = {};
         /* P010 for a 10-bit stream (HEVC Main 10), NV12 for the rest. */
-        const PixelFormat format = e.bit_depth > 8 ? HAL_PIXEL_FORMAT_YCBCR_P010
+        const android::PixelFormat format = e.bit_depth > 8 ? HAL_PIXEL_FORMAT_YCBCR_P010
                                                    : HAL_PIXEL_FORMAT_YCbCr_420_888;
         slot.buffer = sp<GraphicBuffer>::make(e.coded_width, e.coded_height, format, 1u, t->usage,
                                               std::string("pc_vadec_try"));
