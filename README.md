@@ -354,8 +354,9 @@ or password, as on a phone. Settings > Security shows "Encrypted".
 - **The opt-in.** The installer's switch (off unless touched, only for new data) makes `pc-installd` write an empty
   file, `pc-encrypt`, in the install folder's `metadata/`, which pc-init mounts as `/metadata`.
   `rootdir/pc-crypto.sh` (init.pc.rc, `on fs`) reads it. An install without the file stays unencrypted, as before.
-  The switch is offered for the data image (`data.img`) only, and the installer removes the marker for a `userdata/`
-  folder, which sits on a file system it did not make. A new install, or one whose data was removed, is the only
+  The switch is offered for the data image (`data.img`) and for a `userdata/` folder on an ext4 partition: for the
+  folder the installer first turns on the partition's ext4 `encrypt` feature (`tune2fs -O encrypt`, partition
+  unmounted). On any other file system it removes the marker. A new install, or one whose data was removed, is the only
   way to get encryption: an update or an install that keeps its data never changes it.
 - **What decides, by what `/data` holds and the marker:**
 
@@ -368,7 +369,8 @@ or password, as on a phone. Settings > Security shows "Encrypted".
 - **Which data can be encrypted**: `data.img` made by the installer (ext4 with the `encrypt` feature,
   `-O verity,encrypt`; the feature alone encrypts nothing) and the persistent live USB's `userdata.img` (also made
   with the feature, but it has no marker, so it stays unencrypted). A `userdata/` folder is encrypted only when the
-  file system it sits on has the ext4 `encrypt` feature (or f2fs's); tmpfs (the live ISO without persistence), NTFS,
+  file system it sits on has the ext4 `encrypt` feature (or f2fs's), which the installer gives an ext4 partition when
+  asked; tmpfs (the live ISO without persistence), NTFS,
   exFAT and btrfs cannot hold encrypted files and stay as they are.
 - **Existing data cannot be converted.** FBE cannot be turned on over files that exist: vold sets an encryption
   policy on `/data/data`, `/data/misc` and the other directories, and the kernel refuses a policy on a directory that
