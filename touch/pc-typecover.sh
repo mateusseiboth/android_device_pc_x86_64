@@ -77,19 +77,25 @@ find_cover() {
     usb_of "$hid"
 }
 
-# Every resume from sleep (the count of successful suspends grows): the cover connects again once its USB
-# port is back, as a person detaching and attaching it would.
+# Every resume from sleep, and every sleep that was cut short (a failed suspend leaves the cover as dead as a
+# resume does): the counts in suspend_stats grow. The cover connects again once its USB port is back, as a
+# person detaching and attaching it would.
+count_sleeps() {
+    read -r ok 2>/dev/null < "$sysfs/power/suspend_stats/success" || return 1
+    read -r fail 2>/dev/null < "$sysfs/power/suspend_stats/fail"
+    echo "$ok/$fail"
+}
+
 watch_resume() {
-    stats=$sysfs/power/suspend_stats/success
-    read -r seen 2>/dev/null < "$stats" || return 0
+    seen=$(count_sleeps) || return 0
     while :; do
         sleep 3
-        read -r now 2>/dev/null < "$stats"
+        now=$(count_sleeps)
         [ "$now" != "$seen" ] || continue
         seen=$now
         sleep 2
         cover=$(find_cover) || continue
-        note "resumed from sleep: the Type Cover connects again ($cover)"
+        note "resumed from sleep ($now): the Type Cover connects again ($cover)"
         reconnect_cover "$cover"
     done
 }

@@ -1,0 +1,47 @@
+From: LineageOS for PCs (issue #238, #270)
+Subject: [PATCH] HID: multitouch: no suspend request for the Surface Go Type Covers
+
+Putting a Surface Go 2 with its Type Cover (045e:09b5) to sleep failed after 10 s:
+
+  hid-multitouch 0003:045E:09B5.0005: usb_submit_urb(ctrl) failed: -1
+  usbhid 1-7:1.3: suspend error -5
+  PM: Some devices failed to suspend, or early wake event detected
+
+mt_suspend() sends the cover a SET_REPORT (high latency, no reports) and usbhid
+waits up to 10 s for that control request (usbhid_wait_io). The cover does not
+answer on its control endpoint (Android's USB service also gets -110 reading its
+descriptors), so the wait times out, the suspend is aborted and the PC wakes up
+again by itself, with the touchpad dead after it. The cover goes to sleep with its
+USB port anyway, so the request is skipped for 045e:096f and 045e:09b5.
+
+---
+diff --git a/drivers/hid/hid-multitouch.c b/drivers/hid/hid-multitouch.c
+--- a/drivers/hid/hid-multitouch.c
++++ b/drivers/hid/hid-multitouch.c
+@@ -98,6 +98,10 @@
+ #define MS_TYPE_COVER_TABLET_MODE_SWITCH_USAGE	0xff050072
+ #define MS_TYPE_COVER_APPLICATION	0xff050050
+ 
++/* Surface Go and Go 2 Type Cover, Surface Go 3 Type Cover (also sold with the Go 2) */
++#define MS_GO_TYPE_COVER_ID	0x096f
++#define MS_GO3_TYPE_COVER_ID	0x09b5
++
+ enum latency_mode {
+ 	HID_LATENCY_NORMAL = 0,
+ 	HID_LATENCY_HIGH = 1,
+@@ -2388,6 +2392,15 @@
+ {
+ 	struct mt_device *td = hid_get_drvdata(hdev);
+ 
++	/*
++	 * The Surface Go Type Covers leave the control request below unanswered: usbhid waits 10 s for it,
++	 * fails the suspend (usbhid: suspend error -5) and the PC wakes up again on its own, with the
++	 * touchpad dead afterwards. The cover sleeps with its USB port anyway.
++	 */
++	if (hdev->vendor == USB_VENDOR_ID_MICROSOFT &&
++	    (hdev->product == MS_GO_TYPE_COVER_ID || hdev->product == MS_GO3_TYPE_COVER_ID))
++		return 0;
++
+ 	/* High latency is desirable for power savings during S3/S0ix */
+ 	if ((td->mtclass.quirks & MT_QUIRK_DISABLE_WAKEUP) ||
+ 	    !hid_hw_may_wakeup(hdev))
