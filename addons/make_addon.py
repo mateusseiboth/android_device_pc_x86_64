@@ -58,6 +58,13 @@ APERTURE_PATHS = [
     "system/product/app/ApertureLensLauncher",
 ]
 
+# The microG edition's screen reader and speech engine (a11y/): the Google apps edition has TalkBack and
+# Google's voice instead (#254).
+A11Y_PATHS = [
+    "system/product/app/PcBackTalk",
+    "system/product/app/PcEspeak",
+]
+
 
 def _same_path(*paths):
     """(path in the Google image, path in the add-on) of files the add-on keeps where the image has them."""
@@ -153,9 +160,9 @@ GOOGLE_FILES = [
      "system/product/etc/default-permissions/default-permissions-google.xml"),
 ]
 
-# What the Google apps edition hides from the system: microG, our Chromium and the open apps the Googlebook's
-# replace.
-GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS + [path for app in GOOGLEBOOK_APPS.values() for path in app["hidden"]]
+# What the Google apps edition hides from the system: microG, our Chromium, BackTalk and eSpeak NG, and the open
+# apps the Googlebook's replace.
+GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS + A11Y_PATHS + [path for app in GOOGLEBOOK_APPS.values() for path in app["hidden"]]
 
 TITLES = {"google": "Google apps", "none": "No Google services"}
 

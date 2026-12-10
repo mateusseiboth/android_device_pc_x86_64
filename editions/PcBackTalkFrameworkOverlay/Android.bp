@@ -1,0 +1,5 @@
+// The microG edition's screen reader shortcut (Ctrl+Alt+Z, the accessibility button): BackTalk. Enabled by
+// overlay-config.xml; the Google apps edition's overlay-config-google.xml leaves it off.
+runtime_resource_overlay {
+    name: "PcBackTalkFrameworkOverlay",
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BackTalk is what the accessibility shortcut starts. The service is not turned on until the person uses the
+     shortcut or Settings; it is only the target. -->
+<resources>
+    <string name="config_defaultAccessibilityService" translatable="false">fyi.quin.backtalk/com.google.android.marvin.talkback.TalkBackService</string>
+</resources>

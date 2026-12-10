@@ -24,6 +24,7 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
 | ARM apps | arm64 through libndk_translation (Berberis), 32-bit ARM through Intel Houdini 14, both from a local-only vendor folder |
 | Google services | microG by default; a Google apps edition for builders who bring the files themselves |
 | Browser | Chromium "Android Desktop" (Google's snapshot builds, fetched by the builder, signed with our key); Jelly when the fetch or the key is missing |
+| Screen reader and voice | microG edition: BackTalk (`fyi.quin.backtalk`) and eSpeak NG (`com.reecedunn.espeak`), fetched by the builder; Google apps edition: TalkBack and Google's voice |
 | Remote desktop | CapivaRDP ([rdp-client-android](https://github.com/mateusseiboth/rdp-client-android), `br.com.capivapp.rdpclient`), the owner's signed APK from the local `vendor/capivapp` (never pushed), in both editions; builds without it lack the app |
 | Surface | linux-surface kernel patches, touch screen and pen (iptsd), sensors, Type Cover keyboard, Pro 7 microphones |
 | Updates | **System updates** applies one-file updates and patches to an installed system ([docs/UPDATES.md](docs/UPDATES.md)) |
@@ -1774,6 +1775,27 @@ keys), a larger image. They gain a full Chromium engine with extensions, WebRTC 
 DRM video goes through the system's MediaDrm, so it works only on builds that have Widevine (the
 local-only `vendor/gbos-local`); H.264/AAC go through the system's MediaCodec.
 
+## Screen reader and speech engine
+
+The microG edition ships **BackTalk** (`fyi.quin.backtalk`, a TalkBack fork, Apache License 2.0,
+[trypsynth/backtalk](https://github.com/trypsynth/backtalk)) as the screen reader and **eSpeak NG**
+(`com.reecedunn.espeak`, GPL-3.0, [espeak-ng](https://github.com/espeak-ng/espeak-ng)) as the speech engine (#254).
+Both are in `/product/app` (`PcBackTalk`, `PcEspeak`) and keep their upstream signatures. Their x86_64 code runs natively
+(BackTalk and eSpeak NG both carry `x86_64`), so they need no ARM translation.
+
+- **Ctrl+Alt+Z** starts BackTalk: `PcBackTalkFrameworkOverlay` (`editions/`) sets `config_defaultAccessibilityService` to
+  `fyi.quin.backtalk/com.google.android.marvin.talkback.TalkBackService`. It is only the shortcut target: BackTalk stays
+  off until the person uses the shortcut or turns it on in Settings > Accessibility.
+- eSpeak NG is the default voice: with no `tts_default_synth` set Android takes the highest ranked engine of the system
+  image, and eSpeak NG is the only one in the microG edition. A choice in Settings > Accessibility > Text-to-speech wins.
+- The Google apps edition hides both (`GAPPS_HIDDEN` in `addons/make_addon.py`), leaves the overlay off
+  (`editions/overlay-config-google.xml`) and keeps TalkBack and Google's voice from the Googlebook image (#156).
+- The APKs are never in git. `a11y/fetch_a11y.sh` downloads the pinned releases (size and sha256 in the script) into the
+  local `vendor/pc-a11y-local` with a generated `Android.bp`; `a11y/a11y.mk` (inherited by `device.mk`) adds the
+  apps only when that folder exists. Run it before the build; it is idempotent and offline once the files verify.
+  BackTalk's `dev` release is a rolling tag, so the pin must be updated when upstream replaces it.
+- Notices: `a11y/NOTICE.md`. eSpeak NG is GPL-3.0: its source is at the espeak-ng link above (tag 1.52.0).
+
 ## Writing the stick
 
 Write the ISO as a disk image (Rufus's DD mode, balenaEtcher, `dd`). Rufus's ISO mode copies the files to an NTFS
@@ -1830,6 +1852,7 @@ license (see Credits).
   - The [minigbm](https://github.com/mateusseiboth/android_external_minigbm) and [aospext](https://github.com/mateusseiboth/android_glodroid_aospext) forks come from android-generic.
 - [facetimehd](https://github.com/patjak/facetimehd) by Patrik Jakobsson and contributors (GPL-2.0): the FaceTime HD camera driver, built by `kernel/build_facetimehd.sh`; [facetimehd-firmware](https://github.com/patjak/facetimehd-firmware): where the offsets and checksums of Apple's firmware and sensor files in `rootdir/pc-facetimehd-firmware.sh` come from. The firmware is Apple's and is downloaded from Apple, never shipped.
 - [vd55g0-linux-driver](https://github.com/STMicroelectronics/vd55g0-linux-driver) by STMicroelectronics (GPL-2.0): the VD55G0 sensor driver of the Surface Pro 9 IR camera, built by `kernel/build_vd55g0.sh` from our fork; its Surface support (ACPI, supplies, IR emitter, RAW10) is XCraftTM's patch from #228.
+- [BackTalk](https://github.com/trypsynth/backtalk) (Apache-2.0): the screen reader of the microG edition, and [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0) for Android: its speech engine. Both APKs are upstream's, fetched by `a11y/fetch_a11y.sh`, not changed.
 - [Android-x86](https://www.android-x86.org): the original Android-on-PC work, including installing into a folder and booting through GRUB.
 - [GloDroid](https://github.com/GloDroid): aospext (Mesa built inside the Android build) and minigbm's gbm_mesa backend.
 - The [Android Virtualization Framework](https://source.android.com/docs/core/virtualization) and [crosvm](https://crosvm.dev): the Linux terminal and its VM.

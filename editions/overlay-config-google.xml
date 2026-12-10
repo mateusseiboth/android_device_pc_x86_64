@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- /system/overlay/config/config.xml of the Google apps edition: Google's Viewer is the image editor and the
-     quick viewer, as on a Googlebook. Same four overlays as overlay-config.xml, the other pair on. -->
+     quick viewer, as on a Googlebook. Same five overlays as overlay-config.xml, the other pair on and BackTalk off. -->
 <config>
     <overlay package="org.lineageos.pc.overlay.viewer.framework" enabled="false" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.viewer.documentsui" enabled="false" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.googleviewer.framework" enabled="true" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.googleviewer.documentsui" enabled="true" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.backtalk.framework" enabled="false" mutable="false" />
 </config>

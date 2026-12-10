@@ -473,3 +473,7 @@ $(call inherit-product-if-exists, vendor/capivapp/capivapp.mk)
 # (PC_CHROMIUM_CERT), the build keeps Jelly.
 $(call inherit-product, device/pc/pc_x86_64/browser/chromium.mk)
 
+# BackTalk (screen reader, the Ctrl+Alt+Z target) and eSpeak NG (speech engine) in the microG edition; the
+# Google apps edition hides them and keeps TalkBack and Google's voice. Upstream APKs fetched by
+# a11y/fetch_a11y.sh into the local vendor/pc-a11y-local (never pushed); without it the build has neither.
+$(call inherit-product, device/pc/pc_x86_64/a11y/a11y.mk)

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- /system/overlay/config/config.xml of the microG edition: PcViewer is the image editor and the quick viewer.
+     BackTalk is the accessibility shortcut's target.
      The Google apps edition puts overlay-config-google.xml here instead (addons/make_addon.py).
-     Every overlay named here must be in /system/overlay, or zygote stops the boot: list all four in both
+     Every overlay named here must be in /system/overlay, or zygote stops the boot: list all five in both
      files, and add nothing else to /system/overlay without listing it (overlays of a partition with a
      config.xml are off unless listed). -->
 <config>
@@ -9,4 +10,5 @@
     <overlay package="org.lineageos.pc.overlay.viewer.documentsui" enabled="true" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.googleviewer.framework" enabled="false" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.googleviewer.documentsui" enabled="false" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.backtalk.framework" enabled="true" mutable="false" />
 </config>
