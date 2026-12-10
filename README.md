@@ -780,6 +780,8 @@ counts as done. It logs to logcat as `pc-typecover`. `kernel/patches-on-surface/
   without a DMI identity) with the controller's own address command, only when the controller reports that default
   one, at every open.
 - **Wi-Fi**: nl80211 without a vendor HAL; the framework adds `wlan0` (Marvell's interface is renamed to it).
+  The Wi-Fi hotspot runs on `hostapd` (`BOARD_HOSTAPD_DRIVER`, package `hostapd`) with its AIDL service
+  `IHostapd/default`; without it the hotspot cannot start or change its settings.
   P2P is off on `wlan0` (`wifi/wpa_supplicant_overlay.conf`): on adapters without a dedicated P2P device
   (ath9k, mwifiex, most USB adapters) the supplicant would otherwise register `wlan0` as its P2P interface
   and the framework could not add the station.

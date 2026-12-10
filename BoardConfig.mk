@@ -136,6 +136,8 @@ TARGET_FS_CONFIG_GEN += device/pc/pc_x86_64/config.fs
 # Wi-Fi: any nl80211 driver through wpa_supplicant (no vendor HAL, no private driver library).
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
+# The hotspot (SoftAp) needs hostapd and its AIDL service; this turns on its Soong build.
+BOARD_HOSTAPD_DRIVER := NL80211
 
 # Local-only board additions for personal test builds; skipped when absent.
 -include vendor/gbos-local/BoardConfigLocal.mk

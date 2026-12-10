@@ -240,6 +240,7 @@ PRODUCT_COPY_FILES += \
 # Wi-Fi (nl80211, no vendor HAL) and Bluetooth (HCI user channel on any controller).
 PRODUCT_PACKAGES += \
     wpa_supplicant \
+    hostapd \
     pc-radios.sh \
     pc-oled.sh \
     android.hardware.bluetooth-service.default
