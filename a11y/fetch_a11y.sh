@@ -15,8 +15,10 @@ TOP=$(cd "$HERE/../../../.." && pwd)
 OUT=${PC_A11Y_DIR:-$TOP/vendor/pc-a11y-local}
 CACHE=${PC_A11Y_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pc-a11y}
 
-# BackTalk (fyi.quin.backtalk), the "dev" pre-release of 2026-12-10, versionCode 70000535.
-BACKTALK_URL=https://github.com/trypsynth/backtalk/releases/download/dev/backtalk-nogms.apk
+# BackTalk (fyi.quin.backtalk), versionCode 70000535: upstream's rolling "dev" pre-release
+# (github.com/trypsynth/backtalk, backtalk-nogms.apk of 2026-10-02), kept as is on our SourceForge so
+# the pinned file stays downloadable after upstream replaces that tag.
+BACKTALK_URL=https://downloads.sourceforge.net/project/capivaos/a11y/backtalk-nogms-20261002.apk
 BACKTALK_SHA256=49460aa46a677fb9ceef8e99d738054400a5961123a7743a1a4d5d479fb90b79
 
 # eSpeak NG (com.reecedunn.espeak) 1.52.0, versionCode 22.
