@@ -342,6 +342,9 @@ or password, as on a phone. Settings > Security shows "Encrypted".
 - **The opt-in.** The installer's switch (off unless touched, only for new data) makes `pc-installd` write an empty
   file, `pc-encrypt`, in the install folder's `metadata/`, which pc-init mounts as `/metadata`.
   `rootdir/pc-crypto.sh` (init.pc.rc, `on fs`) reads it. An install without the file stays unencrypted, as before.
+  The switch is offered for the data image (`data.img`) only, and the installer removes the marker for a `userdata/`
+  folder, which sits on a file system it did not make. A new install, or one whose data was removed, is the only
+  way to get encryption: an update or an install that keeps its data never changes it.
 - **What decides, by what `/data` holds and the marker:**
 
   | `/data` | no marker | marker `/metadata/pc-encrypt` |
