@@ -455,6 +455,14 @@ binds in the person's user (PcWayland's README, "System tray").
 Old X11 apps that only know the XEmbed tray show there too, through `pc-tray-x11`; their menu is the app's own X11
 window, so it does not open next to the icon.
 
+## Wallpapers
+
+Styles & wallpapers lists an **Unsplash** category with 24 built-in wallpapers (`PcWallpapers`, from `vendor/pc/ui`).
+Each one shows its title and "Photo by <name> on Unsplash", and the preview links to the photo's Unsplash page. The
+photographers are Luca Micheli, Martin Martz and Plufow Le Studio; the photos are free to use under the
+[Unsplash License](https://unsplash.com/license). Thanks to davewuk, who selected them in issue #264. The credits of
+every image are in `vendor/pc/ui/wallpapers/CREDITS`. The default wallpaper is unchanged.
+
 ## Editing an app's icon and name
 
 The menu of an app (long press or right click) has **Edit** on the desktop, All Apps, the taskbar, its app list and
