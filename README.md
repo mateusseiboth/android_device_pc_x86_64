@@ -949,7 +949,11 @@ for, so the script connects the cover again once at boot and again after every r
 - **Video**: Codec2 through the AIDL HAL (`media.c2.hal.selection=aidl`) and a seccomp addition for Mesa in
   `media.swcodec`. The video engine of the GPU decodes H.264, HEVC, VP8, VP9 and AV1 and encodes H.264
   (`codec2/`, VA-API, no copies); apps get it first, except AV1
-  (its 10-bit streams are not decoded), and the software codecs stay. Tried on a Ryzen 5600G only. `setprop
+  (its 10-bit streams are not decoded), and the software codecs stay. HEVC Main 10 is decoded too, when the driver has
+  `VAProfileHEVCMain10` (`vainfo`): the frames are P010 (`HAL_PIXEL_FORMAT_YCBCR_P010`), a 10-bit stream is told to the
+  framework as the output format `color-format` P010, and a driver without Main 10 does not declare the profile. VP9
+  profile 2 is not decoded. `logcat -s PcDecoder PcOutputBlocks minigbm` shows `10-bit stream: frames are P010`.
+  Tried on a Ryzen 5600G only. `setprop
   persist.vendor.pc.hwvideo 0` turns the video engine off (only the software codecs stay), at once and after restarts. On Intel GPUs on the `xe` kernel driver (Lunar Lake and later) the decoders are not offered, so video uses the software decoders: the decoded frames came out as green static (#160). `setprop persist.vendor.pc.hwvideo.xe 1` and a restart lets the decoders use that GPU again, for testing. Apps that cannot show the GPU's frames (Facebook, Instagram, Messenger, Threads and their Lite versions, #125) are listed in `codec2/service/pc_hwvideo_blocklist.txt` (`/vendor/etc/pc_hwvideo_blocklist.txt`, one package a line): the HAL refuses them its decoders and their MediaCodec takes the software one. An encoder's input surface (screen recording) comes
   from the framework (`debug.stagefright.c2inputsurface=-1`): there is no OMX to ask for it. A multi-touch screen is declared on every PC (with `faketouch`), so the Play Store lists the apps and games that require one; the key mapper plays their touches from the keyboard and mouse.
 - **Play Store and the headless system user**: the Play Store stays installed in user 0. The Play Store of the

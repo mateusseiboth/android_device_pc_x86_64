@@ -19,15 +19,23 @@ namespace {
 
 constexpr size_t kMinInputBufferSize = 2 * 1024 * 1024;
 
+// The profiles the interface declares: the 8-bit ones, and the 10-bit ones when the driver has them.
+std::vector<uint32_t> listProfiles(const PcCodecTraits &traits, bool hasTenBit) {
+    std::vector<uint32_t> profiles = traits.profiles;
+    if (!hasTenBit) return profiles;
+    profiles.insert(profiles.end(), traits.tenBitProfiles.begin(), traits.tenBitProfiles.end());
+    return profiles;
+}
+
 }  // namespace
 
 PcDecoderInterface::PcDecoderInterface(const std::shared_ptr<C2ReflectorHelper> &helper,
-                                       const PcCodecTraits &traits, uint32_t maxWidth,
-                                       uint32_t maxHeight)
+                                       const PcCodecTraits &traits, const PcNodeCaps &caps)
     : SimpleInterface<void>::BaseParams(helper, traits.name, C2Component::KIND_DECODER,
-                                        C2Component::DOMAIN_VIDEO, traits.mime) {
-    const uint32_t sideWidth = clampSide(maxWidth);
-    const uint32_t sideHeight = clampSide(maxHeight);
+                                        C2Component::DOMAIN_VIDEO, traits.mime),
+      mHasTenBit(caps.isMain10 && !traits.tenBitProfiles.empty()) {
+    const uint32_t sideWidth = clampSide(caps.maxWidth);
+    const uint32_t sideHeight = clampSide(caps.maxHeight);
     const uint32_t step = traits.sizeStep;
 
     noPrivateBuffers();
@@ -88,7 +96,7 @@ PcDecoderInterface::PcDecoderInterface(const std::shared_ptr<C2ReflectorHelper> 
                          .withDefault(new C2StreamProfileLevelInfo::input(
                                  0u, static_cast<C2Config::profile_t>(traits.defaultProfile),
                                  static_cast<C2Config::level_t>(traits.defaultLevel)))
-                         .withFields({C2F(mProfileLevel, profile).oneOf(traits.profiles),
+                         .withFields({C2F(mProfileLevel, profile).oneOf(listProfiles(traits, mHasTenBit)),
                                       C2F(mProfileLevel, level).oneOf(traits.levels)})
                          .withSetter(ProfileLevelSetter, mSize)
                          .build());
@@ -174,11 +182,35 @@ PcDecoderInterface::PcDecoderInterface(const std::shared_ptr<C2ReflectorHelper> 
                          .withSetter(Setter<decltype(*mUsage)>::NonStrictValueWithNoDeps)
                          .build());
 
-    // The bridge decodes into NV12, which the flexible format covers.
+    mHasTenBit ? addPixelFormatWithP010() : addPixelFormatFixed();
+}
+
+// The bridge decodes into NV12, which the flexible format covers.
+void PcDecoderInterface::addPixelFormatFixed() {
     addParameter(DefineParam(mPixelFormat, C2_PARAMKEY_PIXEL_FORMAT)
                          .withConstValue(new C2StreamPixelFormatInfo::output(
                                  0u, HAL_PIXEL_FORMAT_YCBCR_420_888))
                          .build());
+}
+
+// NV12 for 8-bit streams, and P010 for 10-bit ones: the decoder sets it when the stream's format is
+// known, and the app can ask for it. IMPLEMENTATION_DEFINED is what the framework sets when the
+// output goes to a surface, so it has to be accepted for the decoder to tell that case apart.
+void PcDecoderInterface::addPixelFormatWithP010() {
+    const std::vector<uint32_t> formats = {HAL_PIXEL_FORMAT_YCBCR_420_888,
+                                           HAL_PIXEL_FORMAT_YCBCR_P010,
+                                           HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED};
+    addParameter(DefineParam(mPixelFormat, C2_PARAMKEY_PIXEL_FORMAT)
+                         .withDefault(new C2StreamPixelFormatInfo::output(
+                                 0u, HAL_PIXEL_FORMAT_YCBCR_420_888))
+                         .withFields({C2F(mPixelFormat, value).oneOf(formats)})
+                         .withSetter(Setter<decltype(*mPixelFormat)>::StrictValueWithNoDeps)
+                         .build());
+}
+
+uint32_t PcDecoderInterface::getPixelFormat() {
+    Lock lock = this->lock();
+    return mPixelFormat->value;
 }
 
 uint64_t PcDecoderInterface::getOutputUsage() {

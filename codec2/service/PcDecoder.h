@@ -54,6 +54,8 @@ private:
     struct StreamFormat {
         uint32_t codedWidth = 0;
         uint32_t codedHeight = 0;
+        // The frames are P010 (a 10-bit stream) and not NV12.
+        bool isTenBit = false;
         bool isKnown() const { return codedWidth != 0 && codedHeight != 0; }
     };
 
@@ -67,6 +69,8 @@ private:
         C2StreamPictureSizeInfo::output size;
         C2PortActualDelayTuning::output delay;
         C2StreamMaxReferenceCountTuning::output references;
+        // Only when the stream's bit depth changed what the frames are written as.
+        std::optional<C2StreamPixelFormatInfo::output> pixelFormat;
     };
 
     // Bridge callbacks.
@@ -74,6 +78,8 @@ private:
     static void releaseThunk(void *ctx, uint64_t id);
     bool allocBlock(pc_vadec_buffer *out);
     void releaseBlock(uint64_t id);
+    uint32_t findBlockFormat() const;
+    uint32_t findBlockFourcc() const;
 
     // Bridge and pool life.
     c2_status_t ensureOpen();
@@ -94,6 +100,7 @@ private:
     static constexpr int kEventsFailed = -1;
     int takeEvents(bool isDelivering);
     void onFormat(const pc_vadec_event &event);
+    std::optional<C2StreamPixelFormatInfo::output> updatePixelFormat();
     void onFrame(const pc_vadec_event &event, bool isDelivering);
     void sendConfigUpdate();
 

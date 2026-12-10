@@ -13,6 +13,7 @@
 #include <SimpleC2Interface.h>
 
 #include "PcCodecTraits.h"
+#include "PcRenderNodes.h"
 #include "PcSizeLimits.h"
 
 namespace android::pc {
@@ -26,13 +27,20 @@ constexpr uint32_t kBridgeSpareFrames = 4;
 constexpr uint32_t kMaxOutputDelay = kMaxDpbFrames + kBridgeSpareFrames;
 
 /*
- * The parameters of a decoder component of the table in PcCodecTraits. maxWidth and maxHeight are
- * what the driver takes (0 when it does not say), at most kMaxSide.
+ * The parameters of a decoder component of the table in PcCodecTraits. The driver's caps give the
+ * largest picture it takes (0 when it does not say, at most kMaxSide) and whether it decodes the
+ * codec's 10-bit profile: only then are that profile and the P010 output format declared.
  */
 class PcDecoderInterface : public SimpleInterface<void>::BaseParams {
 public:
     PcDecoderInterface(const std::shared_ptr<C2ReflectorHelper> &helper,
-                       const PcCodecTraits &traits, uint32_t maxWidth, uint32_t maxHeight);
+                       const PcCodecTraits &traits, const PcNodeCaps &caps);
+
+    /* The component declares a 10-bit profile, so its output can be P010 (see setPixelFormat). */
+    bool hasTenBit() const { return mHasTenBit; }
+
+    /* What the frames are written as: YCBCR_420_888 (8-bit), or YCBCR_P010 (10-bit streams). */
+    uint32_t getPixelFormat();
 
     std::shared_ptr<C2StreamColorAspectsInfo::output> getColorAspects_l() const {
         return mColorAspects;
@@ -42,6 +50,9 @@ public:
     uint64_t getOutputUsage();
 
 private:
+    void addPixelFormatFixed();
+    void addPixelFormatWithP010();
+
     static C2R SizeSetter(bool mayBlock, const C2P<C2StreamPictureSizeInfo::output> &oldMe,
                           C2P<C2StreamPictureSizeInfo::output> &me);
     static C2R MaxPictureSizeSetter(bool mayBlock, C2P<C2StreamMaxPictureSizeTuning::output> &me,
@@ -66,6 +77,7 @@ private:
     std::shared_ptr<C2StreamColorAspectsInfo::output> mColorAspects;
     std::shared_ptr<C2StreamPixelFormatInfo::output> mPixelFormat;
     std::shared_ptr<C2StreamUsageTuning::output> mUsage;
+    const bool mHasTenBit;
 };
 
 }  // namespace android::pc

@@ -11,7 +11,8 @@
  * H.264 and HEVC are Annex B files; VP8, VP9 and AV1 are IVF files (an AV1 file of OBUs works too).
  * Starts with what the driver says about the codec (pc_vadec_query_caps).
  *
- * linear: buffers the CPU can read; prints the MD5 of each frame as I420.
+ * linear: buffers the CPU can read; prints the MD5 of each frame as I420 (as I010, 16 bits a sample
+ *         little endian, for a 10-bit stream).
  * native: buffers laid out as the screen and the GPU like them, which the CPU cannot read. Tells
  *         whether the driver takes that layout, not whether the picture is right.
  * Ends with the engines of the GPU that worked, as the kernel counts them.
@@ -73,12 +74,15 @@ bool describe(const sp<GraphicBuffer> &buffer, pc_vadec_buffer *out) {
     auto &mapper = GraphicBufferMapper::get();
     std::vector<android::ui::PlaneLayout> planes;
     uint64_t modifier = 0;
-    if (mapper.getPixelFormatModifier(buffer->handle, &modifier) != android::OK ||
+    uint32_t fourcc = 0;
+    if (mapper.getPixelFormatFourCC(buffer->handle, &fourcc) != android::OK ||
+        mapper.getPixelFormatModifier(buffer->handle, &modifier) != android::OK ||
         mapper.getPlaneLayouts(buffer->handle, &planes) != android::OK || planes.size() != 2) {
         fprintf(stderr, "gralloc does not describe the buffer (%zu planes)\n", planes.size());
         return false;
     }
     out->fd = buffer->handle->data[0];
+    out->fourcc = fourcc;
     out->modifier = modifier;
     out->width = buffer->getWidth();
     out->height = buffer->getHeight();
@@ -93,8 +97,10 @@ bool allocate(Try *t, const pc_vadec_event &e) {
     size_t count = e.min_frames + kExtraBuffers;
     for (size_t i = 0; i < count; i++) {
         Slot slot = {};
-        slot.buffer = sp<GraphicBuffer>::make(e.coded_width, e.coded_height,
-                                              HAL_PIXEL_FORMAT_YCbCr_420_888, 1u, t->usage,
+        /* P010 for a 10-bit stream (HEVC Main 10), NV12 for the rest. */
+        const PixelFormat format = e.bit_depth > 8 ? HAL_PIXEL_FORMAT_YCBCR_P010
+                                                   : HAL_PIXEL_FORMAT_YCbCr_420_888;
+        slot.buffer = sp<GraphicBuffer>::make(e.coded_width, e.coded_height, format, 1u, t->usage,
                                               std::string("pc_vadec_try"));
         if (slot.buffer->initCheck() != android::OK || !describe(slot.buffer, &slot.info)) {
             fprintf(stderr, "gralloc refused %ux%u\n", e.coded_width, e.coded_height);
@@ -141,15 +147,18 @@ void print_md5(Slot &slot, uint32_t width, uint32_t height) {
     }
     MD5_CTX md5;
     MD5_Init(&md5);
+    const size_t bytes = slot.info.fourcc == PC_VADEC_FOURCC_P010 ? 2 : 1;
     const uint8_t *y = static_cast<const uint8_t *>(p.y);
-    for (uint32_t row = 0; row < height; row++) MD5_Update(&md5, y + row * p.ystride, width);
+    for (uint32_t row = 0; row < height; row++) {
+        MD5_Update(&md5, y + row * p.ystride, width * bytes);
+    }
     const uint8_t *chroma[] = {static_cast<const uint8_t *>(p.cb),
                                static_cast<const uint8_t *>(p.cr)};
-    std::vector<uint8_t> line((width + 1) / 2);
+    std::vector<uint8_t> line(((width + 1) / 2) * bytes);
     for (const uint8_t *c : chroma) {
         for (uint32_t row = 0; row < (height + 1) / 2; row++) {
-            for (size_t x = 0; x < line.size(); x++) {
-                line[x] = c[row * p.cstride + x * p.chroma_step];
+            for (size_t x = 0; x < line.size() / bytes; x++) {
+                memcpy(&line[x * bytes], c + row * p.cstride + x * p.chroma_step, bytes);
             }
             MD5_Update(&md5, line.data(), line.size());
         }
@@ -264,9 +273,9 @@ const std::map<std::string, pc_vadec_codec> kCodecs = {{"h264", PC_VADEC_H264},
 
 /* What the driver says, before anything is opened. A size of 0 is one it does not give. */
 void print_caps(const char *name, const pc_vadec_caps &caps) {
-    fprintf(stderr, "caps %s: %s, min %ux%u, max %ux%u\n", name,
-            caps.is_supported ? "decoded" : "not decoded", caps.min_width, caps.min_height,
-            caps.max_width, caps.max_height);
+    fprintf(stderr, "caps %s: %s, 10-bit %s, min %ux%u, max %ux%u\n", name,
+            caps.is_supported ? "decoded" : "not decoded", caps.is_main10 ? "decoded" : "no",
+            caps.min_width, caps.min_height, caps.max_width, caps.max_height);
 }
 
 }  // namespace

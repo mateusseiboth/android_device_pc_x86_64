@@ -41,6 +41,7 @@ public:
         result.minHeight = caps.min_height;
         result.maxWidth = caps.max_width;
         result.maxHeight = caps.max_height;
+        result.isMain10 = caps.is_main10;
         return result;
     }
 
@@ -59,8 +60,7 @@ public:
 private:
     std::shared_ptr<PcDecoderInterface> makeInterface(
             const std::shared_ptr<C2ReflectorHelper> &helper, const PcRenderNode &node) const {
-        return std::make_shared<PcDecoderInterface>(helper, mTraits, node.caps.maxWidth,
-                                                    node.caps.maxHeight);
+        return std::make_shared<PcDecoderInterface>(helper, mTraits, node.caps);
     }
 
     const PcCodecTraits &mTraits;

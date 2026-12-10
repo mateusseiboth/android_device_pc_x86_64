@@ -19,7 +19,6 @@ namespace android::pc {
 
 namespace {
 
-constexpr uint32_t kNv12 = 0x3231564e;  // DRM_FORMAT_NV12
 constexpr uint64_t kModLinear = 0;                      // DRM_FORMAT_MOD_LINEAR
 constexpr uint64_t kModInvalid = 0x00ffffffffffffffull;  // DRM_FORMAT_MOD_INVALID
 
@@ -31,14 +30,25 @@ uint64_t findModifier(uint64_t modifier) {
     return modifier == kModInvalid ? kModLinear : modifier;
 }
 
-// One line per new layout (size and modifier), for the logs of a driver that shows a broken picture.
+// What the decoder writes: NV12 (8-bit) and P010 (10-bit), both two planes in one dmabuf.
+bool isDecodedFourcc(uint32_t fourcc) {
+    return fourcc == PC_VADEC_FOURCC_NV12 || fourcc == PC_VADEC_FOURCC_P010;
+}
+
+const char *findFormatLabel(uint32_t fourcc) {
+    return fourcc == PC_VADEC_FOURCC_P010 ? "P010" : "NV12";
+}
+
+// One line per new layout (size, format and modifier), for the logs of a driver that shows a broken
+// picture.
 void logLayout(const pc_vadec_buffer &out, uint64_t reported) {
     static std::atomic<uint64_t> last{0};
-    const uint64_t key = (uint64_t{out.width} << 40) ^ (uint64_t{out.height} << 20) ^ reported;
+    const uint64_t key = (uint64_t{out.width} << 40) ^ (uint64_t{out.height} << 20) ^ reported ^
+                         (uint64_t{out.fourcc} << 32);
     if (last.exchange(key) == key) return;
-    ALOGI("NV12 %ux%u modifier 0x%" PRIx64 " (gralloc 0x%" PRIx64 "), strides %u/%u, offsets %u/%u",
-          out.width, out.height, out.modifier, reported, out.stride[0], out.stride[1],
-          out.offset[0], out.offset[1]);
+    ALOGI("%s %ux%u modifier 0x%" PRIx64 " (gralloc 0x%" PRIx64 "), strides %u/%u, offsets %u/%u",
+          findFormatLabel(out.fourcc), out.width, out.height, out.modifier, reported,
+          out.stride[0], out.stride[1], out.offset[0], out.offset[1]);
 }
 
 bool readLayout(buffer_handle_t imported, const GrallocMeta &meta, pc_vadec_buffer *out) {
@@ -47,16 +57,18 @@ bool readLayout(buffer_handle_t imported, const GrallocMeta &meta, pc_vadec_buff
     uint64_t id = 0;
     uint64_t modifier = 0;
     std::vector<ui::PlaneLayout> planes;
-    if (mapper.getPixelFormatFourCC(imported, &fourcc) != OK || fourcc != kNv12 ||
+    if (mapper.getPixelFormatFourCC(imported, &fourcc) != OK || !isDecodedFourcc(fourcc) ||
         mapper.getBufferId(imported, &id) != OK ||
         mapper.getPixelFormatModifier(imported, &modifier) != OK ||
         mapper.getPlaneLayouts(imported, &planes) != OK || planes.size() != 2 ||
         imported->numFds < 1) {
-        ALOGE("gralloc does not describe an NV12 buffer in one dmabuf (fourcc 0x%08x, %zu planes)",
+        ALOGE("gralloc does not describe an NV12 or P010 buffer in one dmabuf (fourcc 0x%08x, %zu "
+              "planes)",
               fourcc, planes.size());
         return false;
     }
     out->fd = imported->data[0];
+    out->fourcc = fourcc;
     out->modifier = findModifier(modifier);
     out->width = meta.width;
     out->height = meta.height;

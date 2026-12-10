@@ -29,11 +29,11 @@ use cros_codecs::decoder::stateless::{
 use cros_codecs::decoder::{BlockingMode, DecodedHandle, DecoderEvent};
 use cros_codecs::libva::{
     Config, Display, GenericValue, VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAProfile,
-    VASurfaceAttribType, VA_ATTRIB_NOT_SUPPORTED, VA_RT_FORMAT_YUV420,
+    VASurfaceAttribType, VA_ATTRIB_NOT_SUPPORTED, VA_RT_FORMAT_YUV420, VA_RT_FORMAT_YUV420_10,
 };
 use cros_codecs::video_frame::generic_dma_video_frame::GenericDmaVideoFrame;
 use cros_codecs::video_frame::{ReadMapping, VideoFrame, WriteMapping};
-use cros_codecs::{Fourcc, FrameLayout, PlaneLayout, Resolution};
+use cros_codecs::{DecodedFormat, Fourcc, FrameLayout, PlaneLayout, Resolution};
 
 const OK: i32 = 0;
 const AGAIN: i32 = 1;
@@ -58,8 +58,13 @@ pub struct Buffer {
     height: u32,
     offset: [u32; 2],
     stride: [u32; 2],
+    /// DRM fourcc of the frame; 0 is NV12.
+    fourcc: u32,
     id: u64,
 }
+
+const DRM_FORMAT_NV12: u32 = 0x3231_564e;
+const DRM_FORMAT_P010: u32 = 0x3031_3050;
 
 /// `struct pc_vadec_event`.
 #[repr(C)]
@@ -72,6 +77,8 @@ pub struct Event {
     coded_width: u32,
     coded_height: u32,
     min_frames: u32,
+    /// 8, or 10 for the P010 frames of a 10-bit stream.
+    bit_depth: u32,
 }
 
 /// `struct pc_vadec_caps`.
@@ -79,6 +86,7 @@ pub struct Event {
 #[derive(Default)]
 pub struct Caps {
     is_supported: bool,
+    is_main10: bool,
     min_width: u32,
     min_height: u32,
     max_width: u32,
@@ -158,8 +166,16 @@ fn import(buffer: &Buffer, dropped: &Dropped) -> Option<Frame> {
         offset: buffer.offset[n] as usize,
         stride: buffer.stride[n] as usize,
     };
+    let fourcc = match buffer.fourcc {
+        0 | DRM_FORMAT_NV12 => DRM_FORMAT_NV12,
+        DRM_FORMAT_P010 => DRM_FORMAT_P010,
+        other => {
+            log::error!("buffer {} has the format 0x{other:08x}, which is not decoded into", buffer.id);
+            return None;
+        }
+    };
     let layout = FrameLayout {
-        format: (Fourcc::from(b"NV12"), buffer.modifier),
+        format: (Fourcc::from(fourcc), buffer.modifier),
         size: Resolution { width: buffer.width, height: buffer.height },
         planes: vec![plane(0), plane(1)],
     };
@@ -212,9 +228,9 @@ fn read_attribute(attribute: &VAConfigAttrib) -> u32 {
     }
 }
 
-/// The driver's decoder for `profile` (VLD) that writes 8-bit 4:2:0, with the largest picture it
-/// says it takes (0 when it does not say).
-fn read_decoder(display: &Display, profile: i32) -> Option<(u32, u32)> {
+/// The driver's decoder for `profile` (VLD) that writes `rt_format` (8-bit 4:2:0 or 10-bit 4:2:0),
+/// with the largest picture it says it takes (0 when it does not say).
+fn read_decoder(display: &Display, profile: i32, rt_format: u32) -> Option<(u32, u32)> {
     let entrypoints = display.query_config_entrypoints(profile).ok()?;
     if !entrypoints.contains(&VAEntrypoint::VAEntrypointVLD) {
         return None;
@@ -226,7 +242,7 @@ fn read_decoder(display: &Display, profile: i32) -> Option<(u32, u32)> {
     ];
     display.get_config_attributes(profile, VAEntrypoint::VAEntrypointVLD, &mut attributes).ok()?;
     let [format, width, height] = &attributes;
-    if read_attribute(format) & VA_RT_FORMAT_YUV420 == 0 {
+    if read_attribute(format) & rt_format == 0 {
         return None;
     }
     Some((read_attribute(width), read_attribute(height)))
@@ -262,18 +278,31 @@ fn read_size_limits(display: &Rc<Display>, profile: i32, max: (u32, u32)) -> (u3
     (min_width, min_height, max_width.max(max.0), max_height.max(max.1))
 }
 
+/// The 10-bit 4:2:0 profile a codec decodes into P010 frames, which the driver may lack while it
+/// has the base one. Only HEVC Main 10 for now (VP9 profile 2 and AV1 10-bit are not decoded).
+fn ten_bit_profile(codec: i32) -> Option<i32> {
+    match codec {
+        CODEC_HEVC => Some(VAProfile::VAProfileHEVCMain10),
+        _ => None,
+    }
+}
+
 /// Whether the driver of `node` decodes `codec`, and the pictures it takes. cros-codecs makes an
 /// H.264 context first for every codec, so a driver without H.264 is not supported for any.
 fn query_caps(node: &CStr, codec: i32) -> Caps {
     let Some(profile) = base_profile(codec) else { return Caps::default() };
     let path = PathBuf::from(OsStr::from_bytes(node.to_bytes()));
     let Ok(display) = Display::open_drm_display(path) else { return Caps::default() };
-    let Some(max) = read_decoder(&display, profile) else { return Caps::default() };
-    if read_decoder(&display, VAProfile::VAProfileH264Main).is_none() {
+    let Some(max) = read_decoder(&display, profile, VA_RT_FORMAT_YUV420) else {
+        return Caps::default();
+    };
+    if read_decoder(&display, VAProfile::VAProfileH264Main, VA_RT_FORMAT_YUV420).is_none() {
         return Caps::default();
     }
+    let is_main10 = ten_bit_profile(codec)
+        .is_some_and(|ten_bit| read_decoder(&display, ten_bit, VA_RT_FORMAT_YUV420_10).is_some());
     let (min_width, min_height, max_width, max_height) = read_size_limits(&display, profile, max);
-    Caps { is_supported: true, min_width, min_height, max_width, max_height }
+    Caps { is_supported: true, is_main10, min_width, min_height, max_width, max_height }
 }
 
 /// VP8, VP9 and AV1 show a frame as soon as its data is decoded, in the order the data came.
@@ -286,10 +315,11 @@ fn is_one_unit_per_buffer(codec: i32) -> bool {
     matches!(codec, CODEC_VP8 | CODEC_VP9)
 }
 
-// Streams the bridge does not decode. cros-codecs always writes 8-bit 4:2:0 NV12: a 10-bit stream
-// would come out as a wrong picture, and some inputs make it panic (an HEVC profile it has no case
-// for, an AV1 OBU without a size or longer than its data), which ends the process. So what is not
-// known to be fine is refused here, before the decoder sees it, as an error of the stream.
+// Streams the bridge does not decode. cros-codecs writes NV12 for 8-bit 4:2:0 and P010 for HEVC
+// Main 10; any other 10-bit stream would come out as a wrong picture, and some inputs make it panic
+// (an HEVC profile it has no case for, an AV1 OBU without a size or longer than its data), which
+// ends the process. So what is not known to be fine is refused here, before the decoder sees it,
+// as an error of the stream.
 
 /// The byte after the first `00 00 01` start code of `data`.
 fn find_nal_header(data: &[u8]) -> Option<u8> {
@@ -312,7 +342,8 @@ fn check_h264(data: &[u8]) -> Result<(), &'static str> {
     is_8bit_420.then_some(()).ok_or("H.264 that is not 8-bit 4:2:0")
 }
 
-fn check_h265(data: &[u8]) -> Result<(), &'static str> {
+/// `is_ten_bit`: the driver has HEVC Main 10 (`Caps::is_main10`).
+fn check_h265(data: &[u8], is_ten_bit: bool) -> Result<(), &'static str> {
     const SPS: u8 = 33;
     if find_nal_header(data).map(|header| (header >> 1) & 0x3f) != Some(SPS) {
         return Ok(());
@@ -320,12 +351,19 @@ fn check_h265(data: &[u8]) -> Result<(), &'static str> {
     let Ok(nalu) = H265Nalu::next(&mut Cursor::new(data)) else { return Ok(()) };
     let mut parser = H265Parser::default();
     let Ok(sps) = parser.parse_sps(&nalu) else { return Ok(()) };
-    // Main, Main 10 and Main Still Picture; Main 10 only when the stream is 8-bit.
+    // Main, Main 10 and Main Still Picture, 4:2:0, with the same depth for luma and chroma: 8 bits,
+    // or 10 when the driver has Main 10 (the frames then come out as P010).
     let is_main = matches!(sps.profile_tier_level.general_profile_idc, 1..=3);
-    let is_8bit_420 = sps.bit_depth_luma_minus8 == 0
-        && sps.bit_depth_chroma_minus8 == 0
-        && sps.chroma_format_idc == 1;
-    (is_main && is_8bit_420).then_some(()).ok_or("HEVC that is not Main 8-bit 4:2:0")
+    let is_depth_ok = match (sps.bit_depth_luma_minus8, sps.bit_depth_chroma_minus8) {
+        (0, 0) => true,
+        (2, 2) => is_ten_bit,
+        _ => false,
+    };
+    let is_420 = sps.chroma_format_idc == 1;
+    (is_main && is_depth_ok && is_420).then_some(()).ok_or(match is_ten_bit {
+        true => "HEVC that is not Main or Main 10 4:2:0",
+        false => "HEVC that is not Main 8-bit 4:2:0",
+    })
 }
 
 fn check_vp9(data: &[u8]) -> Result<(), &'static str> {
@@ -382,10 +420,10 @@ fn check_av1(data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// What starts `data`, which is where the decoder looks (it takes one NAL unit or OBU per call).
-fn check_stream(codec: i32, data: &[u8]) -> Result<(), &'static str> {
+fn check_stream(codec: i32, data: &[u8], is_ten_bit: bool) -> Result<(), &'static str> {
     match codec {
         CODEC_H264 => check_h264(data),
-        CODEC_HEVC => check_h265(data),
+        CODEC_HEVC => check_h265(data, is_ten_bit),
         CODEC_VP9 => check_vp9(data),
         CODEC_AV1 => check_av1(data),
         _ => Ok(()),
@@ -397,6 +435,8 @@ pub struct Bridge {
     /// Dropped before `held`'s frames and before the last look at `dropped`.
     decoder: Option<Decoder>,
     codec: i32,
+    /// The driver decodes the 10-bit profile of the codec (`Caps::is_main10`).
+    is_ten_bit: bool,
     /// The timestamp of the last data the decoder took.
     last_timestamp: u64,
     callbacks: Callbacks,
@@ -430,13 +470,14 @@ impl Bridge {
                 height: 0,
                 offset: [0; 2],
                 stride: [0; 2],
+                fourcc: 0,
                 id: 0,
             };
             // SAFETY: the caller promises callbacks that live as long as the decoder.
             let is_filled = unsafe { (callbacks.alloc)(callbacks.ctx, &mut buffer) };
             is_filled.then(|| import(&buffer, &dropped)).flatten()
         };
-        if let Err(reason) = check_stream(self.codec, data) {
+        if let Err(reason) = check_stream(self.codec, data, self.is_ten_bit) {
             log::error!("decode: {reason}");
             return Err(ERROR);
         }
@@ -484,6 +525,10 @@ impl Bridge {
                 event.coded_width = info.coded_resolution.width;
                 event.coded_height = info.coded_resolution.height;
                 event.min_frames = info.min_num_frames as u32;
+                event.bit_depth = match info.format {
+                    DecodedFormat::P010 => 10,
+                    _ => 8,
+                };
             }
         }
         Ok(())
@@ -537,10 +582,12 @@ pub unsafe extern "C" fn pc_vadec_open(
 ) -> *mut Bridge {
     // SAFETY: see above.
     let (node, callbacks) = unsafe { (CStr::from_ptr(node), *callbacks) };
-    match query_caps(node, codec).is_supported.then(|| open_decoder(node, codec)).flatten() {
+    let caps = query_caps(node, codec);
+    match caps.is_supported.then(|| open_decoder(node, codec)).flatten() {
         Some(decoder) => Box::into_raw(Box::new(Bridge {
             decoder: Some(decoder),
             codec,
+            is_ten_bit: caps.is_main10,
             last_timestamp: 0,
             callbacks,
             held: HashMap::new(),

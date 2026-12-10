@@ -19,6 +19,8 @@ struct PcNodeCaps {
     uint32_t minHeight = 0;
     uint32_t maxWidth = 0;
     uint32_t maxHeight = 0;
+    // Decoders only: the driver also decodes the codec's 10-bit 4:2:0 profile (HEVC Main 10) into P010.
+    bool isMain10 = false;
     // Encoders only: a real VBR, and RGBA or BGRA frames converted on the GPU.
     bool isVbr = false;
     bool isRgbaInput = false;

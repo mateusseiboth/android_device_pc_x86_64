@@ -43,7 +43,8 @@ struct ImportedBlock {
 };
 
 /*
- * Imports the block's gralloc buffer and reads fd, modifier, offsets and strides from it. info.id is
+ * Imports the block's gralloc buffer and reads fd, format (NV12 or P010), modifier, offsets and
+ * strides from it. info.id is
  * gralloc's id of the buffer: the same for every block the pool makes from one buffer, which is how a
  * recycled buffer is told from a new one.
  */

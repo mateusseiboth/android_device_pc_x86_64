@@ -17,8 +17,9 @@ namespace android::pc {
 
 /*
  * What differs between the codecs the component decodes: one row each, so the component and its
- * interface have no codec of their own. The profiles are 8-bit 4:2:0 ones only (HEVC Main10, VP9
- * profile 2 and AV1 10-bit are not declared; the bridge refuses such a stream too).
+ * interface have no codec of their own. The profiles are 8-bit 4:2:0 ones, plus the 10-bit ones of
+ * tenBitProfiles (HEVC Main 10), declared only when the driver has them (PcNodeCaps::isMain10); VP9
+ * profile 2 and AV1 10-bit are not declared, and the bridge refuses such a stream too.
  */
 struct PcCodecTraits {
     const char *name;
@@ -40,6 +41,8 @@ struct PcCodecTraits {
     uint32_t defaultProfile;
     uint32_t defaultLevel;
     std::vector<uint32_t> profiles;
+    // Decoded into P010 frames. Empty for a codec the bridge decodes in 8 bits only.
+    std::vector<uint32_t> tenBitProfiles;
     std::vector<uint32_t> levels;
 };
 

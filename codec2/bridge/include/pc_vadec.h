@@ -46,7 +46,14 @@ enum pc_vadec_event_type {
     PC_VADEC_FORMAT = 2,
 };
 
-/* An NV12 frame in one dmabuf. The decoder duplicates fd; the caller keeps its own. */
+/* DRM fourccs of the frames the decoder writes: NV12 for 8-bit 4:2:0, P010 for 10-bit 4:2:0. */
+#define PC_VADEC_FOURCC_NV12 0x3231564eu
+#define PC_VADEC_FOURCC_P010 0x30313050u
+
+/*
+ * An NV12 or P010 frame in one dmabuf (two planes, the second interleaved CbCr). The decoder
+ * duplicates fd; the caller keeps its own.
+ */
 struct pc_vadec_buffer {
     int fd;
     uint64_t modifier;
@@ -54,6 +61,8 @@ struct pc_vadec_buffer {
     uint32_t height;
     uint32_t offset[2];
     uint32_t stride[2];
+    /* PC_VADEC_FOURCC_*; 0 is NV12. Strides and offsets are in bytes, as gralloc gives them. */
+    uint32_t fourcc;
     /* The caller's name for the buffer, given back in events and in release. */
     uint64_t id;
 };
@@ -76,6 +85,8 @@ struct pc_vadec_event {
     uint32_t coded_width;
     uint32_t coded_height;
     uint32_t min_frames;
+    /* FORMAT only: 8, or 10 when the buffers to give are P010. */
+    uint32_t bit_depth;
 };
 
 struct pc_vadec_callbacks {
@@ -93,11 +104,16 @@ struct pc_vadec_callbacks {
  */
 struct pc_vadec_caps {
     /*
-     * The driver decodes the codec (8-bit 4:2:0 only: HEVC Main, VP9 profile 0, AV1 profile 0) and
+     * The driver decodes the codec (8-bit 4:2:0: HEVC Main, VP9 profile 0, AV1 profile 0) and
      * pc_vadec_open will take it. cros-codecs sets up an H.264 context first for every codec, so a
      * driver without H.264 is not supported for any.
      */
     bool is_supported;
+    /*
+     * The driver also decodes the 10-bit 4:2:0 profile of the codec into P010 (HEVC Main 10 with
+     * VA_RT_FORMAT_YUV420_10; no other codec for now). Only meaningful with is_supported.
+     */
+    bool is_main10;
     uint32_t min_width;
     uint32_t min_height;
     uint32_t max_width;
@@ -123,9 +139,9 @@ struct pc_vadec *pc_vadec_open(const char *render_node, enum pc_vadec_codec code
  *
  * What the decoder takes in a call: one NAL unit (H.264, HEVC), one OBU (AV1), one frame or
  * superframe (VP8, VP9; used is then size). Data that starts with a stream the bridge does not
- * decode (10-bit, 4:2:2 or 4:4:4, an HEVC profile other than Main, VP9 profile 1 to 3, AV1 profile
- * 1 and 2, an AV1 OBU without a size or longer than the data) is PC_VADEC_ERROR, not a wrong
- * picture.
+ * decode (10-bit other than HEVC Main 10 on a driver with is_main10, 4:2:2 or 4:4:4, an HEVC
+ * profile other than Main and Main 10, VP9 profile 1 to 3, AV1 profile 1 and 2, an AV1 OBU without
+ * a size or longer than the data) is PC_VADEC_ERROR, not a wrong picture.
  */
 enum pc_vadec_status pc_vadec_decode(struct pc_vadec *dec, uint64_t timestamp, const uint8_t *data,
                                      size_t size, size_t *used);

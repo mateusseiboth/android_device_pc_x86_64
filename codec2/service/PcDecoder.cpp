@@ -146,6 +146,16 @@ void PcDecoder::releaseThunk(void *ctx, uint64_t id) {
     static_cast<PcDecoder *>(ctx)->releaseBlock(id);
 }
 
+// The gralloc format of the blocks for this stream, and the fourcc gralloc has to describe them with.
+uint32_t PcDecoder::findBlockFormat() const {
+    return mFormat.isTenBit ? uint32_t{HAL_PIXEL_FORMAT_YCBCR_P010}
+                            : uint32_t{HAL_PIXEL_FORMAT_YCBCR_420_888};
+}
+
+uint32_t PcDecoder::findBlockFourcc() const {
+    return mFormat.isTenBit ? PC_VADEC_FOURCC_P010 : PC_VADEC_FOURCC_NV12;
+}
+
 bool PcDecoder::allocBlock(pc_vadec_buffer *out) {
     // Before the FORMAT event there is no size to ask for: the bridge answers AGAIN, the events come,
     // and the next call has it.
@@ -157,12 +167,18 @@ bool PcDecoder::allocBlock(pc_vadec_buffer *out) {
     for (int attempt = 0; attempt <= kMaxRejectedBlocks; attempt++) {
         std::shared_ptr<C2GraphicBlock> block;
         c2_status_t err = mPool->fetchGraphicBlock(mFormat.codedWidth, mFormat.codedHeight,
-                                                   HAL_PIXEL_FORMAT_YCBCR_420_888, usage, &block);
+                                                   findBlockFormat(), usage, &block);
         if (err != C2_OK) {
             mIsAllocFatal = !isTransient(err);
             return false;
         }
         std::optional<ImportedBlock> imported = importBlock(*block);
+        if (imported && imported->info.fourcc != findBlockFourcc()) {
+            ALOGE("gralloc gave a buffer of format 0x%08x for a %s stream", imported->info.fourcc,
+                  mFormat.isTenBit ? "10-bit" : "8-bit");
+            freeImport(imported->imported);
+            imported.reset();
+        }
         if (!imported) {
             mIsAllocFatal = true;
             return false;
@@ -381,6 +397,7 @@ int PcDecoder::takeEvents(bool isDelivering) {
 void PcDecoder::onFormat(const pc_vadec_event &event) {
     mFormat.codedWidth = event.coded_width;
     mFormat.codedHeight = event.coded_height;
+    mFormat.isTenBit = event.bit_depth > 8;
     // The frames the decoder keeps as references are what the framework has to leave alone: they are
     // the output delay it sizes its buffer queue by, for every codec. With 0 for VP8 and VP9 the queue
     // had 4 buffers, VP9 keeps up to 8 references, and the decoder starved (#62). Only a reordering
@@ -392,6 +409,7 @@ void PcDecoder::onFormat(const pc_vadec_event &event) {
             C2StreamPictureSizeInfo::output(0u, event.display_width, event.display_height),
             C2PortActualDelayTuning::output(references),
             C2StreamMaxReferenceCountTuning::output(0u, references),
+            updatePixelFormat(),
     };
     std::vector<std::unique_ptr<C2SettingResult>> failures;
     c2_status_t err =
@@ -400,6 +418,27 @@ void PcDecoder::onFormat(const pc_vadec_event &event) {
                             event.display_height, err);
     mUpdate = update;
     sendConfigUpdate();
+}
+
+// A 10-bit stream is written as P010, whatever the app asked for (there is no converting it to 8-bit
+// here): the framework is told through the output format. The way back to NV12 is for an 8-bit stream
+// that follows. What the app asked for is otherwise left alone: IMPLEMENTATION_DEFINED stays for a
+// surface, so the 8-bit path does not change.
+std::optional<C2StreamPixelFormatInfo::output> PcDecoder::updatePixelFormat() {
+    if (!mIntf->hasTenBit()) return std::nullopt;
+    const uint32_t current = mIntf->getPixelFormat();
+    const bool isP010 = current == HAL_PIXEL_FORMAT_YCBCR_P010;
+    if (mFormat.isTenBit == isP010) return std::nullopt;
+    C2StreamPixelFormatInfo::output format(0u, findBlockFormat());
+    std::vector<std::unique_ptr<C2SettingResult>> failures;
+    const c2_status_t err = mIntf->config({&format}, C2_MAY_BLOCK, &failures);
+    if (err != C2_OK) {
+        ALOGE("the output format 0x%x is not accepted (%d)", format.value, err);
+        return std::nullopt;
+    }
+    ALOGI("%s stream: frames are %s", mFormat.isTenBit ? "10-bit" : "8-bit",
+          mFormat.isTenBit ? "P010" : "NV12");
+    return format;
 }
 
 void PcDecoder::onFrame(const pc_vadec_event &event, bool isDelivering) {
@@ -435,6 +474,7 @@ void PcDecoder::sendConfigUpdate() {
         out.configUpdate.push_back(C2Param::Copy(update.size));
         out.configUpdate.push_back(C2Param::Copy(update.delay));
         out.configUpdate.push_back(C2Param::Copy(update.references));
+        if (update.pixelFormat) out.configUpdate.push_back(C2Param::Copy(*update.pixelFormat));
         out.ordinal = work->input.ordinal;
         work->workletsProcessed = 1u;
         work->result = C2_OK;

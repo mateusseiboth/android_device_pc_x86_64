@@ -38,7 +38,7 @@ PcCodecTraits makeAvcTraits() {
     };
 }
 
-// As C2SoftHevcDec declares it. Main 10 is left out: the bridge decodes 8-bit only.
+// As C2SoftHevcDec declares it, and Main 10 for the drivers that have it (C2SoftHevcDec is 8-bit only).
 PcCodecTraits makeHevcTraits() {
     return {
             .name = "c2.pc.hevc.decoder",
@@ -52,6 +52,7 @@ PcCodecTraits makeHevcTraits() {
             .defaultProfile = C2Config::PROFILE_HEVC_MAIN,
             .defaultLevel = C2Config::LEVEL_HEVC_MAIN_5_1,
             .profiles = {C2Config::PROFILE_HEVC_MAIN, C2Config::PROFILE_HEVC_MAIN_STILL},
+            .tenBitProfiles = {C2Config::PROFILE_HEVC_MAIN_10},
             .levels = {C2Config::LEVEL_HEVC_MAIN_1, C2Config::LEVEL_HEVC_MAIN_2,
                        C2Config::LEVEL_HEVC_MAIN_2_1, C2Config::LEVEL_HEVC_MAIN_3,
                        C2Config::LEVEL_HEVC_MAIN_3_1, C2Config::LEVEL_HEVC_MAIN_4,
