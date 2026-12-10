@@ -458,6 +458,9 @@ PRODUCT_PACKAGES += \
 # system: Settings installs the chosen one through FontManager, like a font the person adds.
 $(call inherit-product, external/google-fonts/lato/fonts.mk)
 $(call inherit-product, external/google-fonts/rubik/fonts.mk)
+# Comfortaa (SIL OFL, fonts/Comfortaa-OFL.txt), a variable font: copied, not a Soong module.
+PRODUCT_COPY_FILES += \
+    device/pc/pc_x86_64/fonts/Comfortaa-VariableFont_wght.ttf:$(TARGET_COPY_OUT_PRODUCT)/fonts/Comfortaa-VariableFont_wght.ttf
 
 # ARM apps: arm64 through Google's libndk_translation, 32-bit ARM through Intel Houdini (its houdini/ folder,
 # which ndk_translation.mk requires). Proprietary, so they live in the local vendor/pc-ndk-local (never pushed):

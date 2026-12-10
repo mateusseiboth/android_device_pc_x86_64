@@ -1532,17 +1532,17 @@ clock's auto hide, quick pulldown, the brightness slider's show and position, an
 (`patches/packages/apps/LineageParts`).
 
 **System font.** Settings > Display > **Font** sets the font of the system UI and the apps: Default (Roboto in
-apps, Google Sans Flex in the bars), Roboto, Google Sans Flex, Roboto Flex, Source Sans Pro, Noto Serif, Lato and
-Rubik (OFL; Lato and Rubik come from `external/google-fonts`, added by `device.mk`), or **Add font**, a TTF or
+apps, Google Sans Flex in the bars), Roboto, Google Sans Flex, Roboto Flex, Source Sans Pro, Noto Serif, Lato,
+Rubik and Comfortaa (OFL; Lato and Rubik come from `external/google-fonts`, Comfortaa is `fonts/Comfortaa-VariableFont_wght.ttf`, both added by `device.mk`), or **Add font**, a TTF or
 OTF file the person picks. It goes through the platform's updatable fonts (`FontManager.updateFontFamily`): the
 chosen family replaces the named families `sans-serif` (the apps' default) and `google-sans*` / `variable-*`
 (SystemUI's text). A variable font gets weights 100 to 900, and italics from its `ital` or `slnt` axis; a static
 file is one style and the others are synthesized. Our frameworks/base `FontManagerService` takes font files
 without a signature from the system uid (Settings) only, lets a named family point at a preinstalled font by
 PostScript name, and drops a family's update for the PostScript name `pc.reset-named-family` (Default). Files not
-in the system's font map (Lato, Rubik, added fonts) are copied to `/data/fonts` under fs-verity, so they need
-`/data` on a file system with fs-verity: the installer's `data.img` has it; the live ISO (RAM) and a `userdata/`
-folder on ext4 without the `verity` feature do not, and Settings says so. New apps start with the new font;
+in the system's font map (Lato, Rubik, Comfortaa, added fonts) are copied to `/data/fonts`, sealed with fs-verity
+when `/data` has it (the installer's `data.img` does). A `userdata/` folder on ext4 without the `verity` feature
+and the live ISO (RAM) have none: the fonts of the system uid are kept there without it, and only they. New apps start with the new font;
 SystemUI restarts itself (`Settings.Global` `pc_system_font`, `PcSingleBarRestartStartable`), Settings restarts
 the home app, and apps already open change when they are opened again. Only an admin user changes it; it is
 the device's, for every user. `adb shell cmd font clear` removes every font update (Settings keeps showing the last
