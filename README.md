@@ -745,6 +745,14 @@ counts as done. It logs to logcat as `pc-typecover`. `kernel/patches-on-surface/
   lid is never disabled, and without a touchscreen nothing is. The state is `Settings.Global pc_tablet_mode` and
   survives restarts; `PcTabletModeController` in `frameworks/base` does the work and `dumpsys input` lists the
   devices it disabled.
+- **Touchpad key** (#260): the laptop's touchpad key (Fn+F6 on an ASUS Vivobook; the kernel's `KEY_TOUCHPAD_TOGGLE`, `KEY_TOUCHPAD_ON` and
+  `KEY_TOUCHPAD_OFF`, which `Generic.kl` maps to F21, F22 and F23, or a plain F21 from the keyboard) turns the built-in touchpad off and on.
+  Only keys of a built-in device count and they never reach apps. The state survives restarts (`Settings.Global pc_touchpad_off`) and
+  `PcTouchpadToggleController` in `frameworks/base` does the work; `dumpsys input` shows it. Tablet mode keeps the touchpad off by itself and the key does nothing then.
+- **Japanese keyboard** (#263): Settings > System > Keyboard > Physical keyboard > Set up keyboard layouts lists **Japanese** (OADG109A),
+  `keyboard_layout_japanese` in `frameworks/base/packages/InputDevices`. The symbols follow the key tops (`"` on 2, `@` on the
+  key left of `[`, `:` and `*`, `¥` and `|` on the yen key, `\` and `_` on the ro key). The yen, ro, Henkan, Muhenkan and Katakana/Hiragana keys come
+  from `Generic.kl`; Hankaku/Zenkaku reaches Android as the grave key, so the layout gives it no character and a `ZENKAKU_HANKAKU` fallback.
 - **Bluetooth**: the stack starts the profiles a PC needs (A2DP source, AVRCP, HFP, HID host, GATT, OPP, PAN);
   LE Audio is off. Controllers without Low Energy work, and the default HAL no longer spins on short rfkill
   reads.
