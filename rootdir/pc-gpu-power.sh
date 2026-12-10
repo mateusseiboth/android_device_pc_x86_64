@@ -11,7 +11,8 @@ switch=/sys/kernel/debug/vgaswitcheroo/switch
 connected_on() {
     for status in /sys/class/drm/card*-$1-*/status; do
         [ "$(cat "$status" 2>/dev/null)" = connected ] || continue
-        basename "$(readlink -f "${status%/status}/device")"
+        # A connector's device is its card (card1); the card's device is the GPU.
+        basename "$(readlink -f "${status%/status}/device/device")"
     done
 }
 
@@ -48,6 +49,9 @@ render_on_connected_panel() {
 # on a MacBookPro11,5) the Radeon stays the active GPU and nothing is switched. With the panel not on the
 # integrated GPU the Radeon goes back to driving it and stays on.
 power_off_gmux_gpu() {
+    # Only a gmux moves the panel between GPUs. On other hybrid laptops (no mux) "DIS" switches off the GPU that
+    # drives the panel: an Intel + NVIDIA laptop booted to a dark panel. A bound gmux shows as its PNP device here.
+    ls /sys/bus/pnp/drivers/apple-gmux/ 2>/dev/null | grep -q ':' || return 0
     [ -r "$switch" ] || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
     [ -r "$switch" ] || return 1
     for tries in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
