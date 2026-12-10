@@ -1570,7 +1570,7 @@ static void show_first_start_text(int quiet)
 	close(fd);
 }
 
-#define LOG_STICK_TRIES 5
+#define LOG_STICK_TRIES 2
 #define LOG_STICK_README "Logs of the last boots of LineageOS for PCs. Send this folder to the developer.\n"
 
 /* The disk a block device belongs to: its own name, or the parent of a partition. */
@@ -1660,6 +1660,248 @@ static int mount_second_stick(const char *source_disk)
 	return mounted;
 }
 
+/* ---- the menu for where to save the logs ---------------------------------------------------- */
+
+/* With no second stick found, the screen asks where the logs go. The tester may be blind: every key
+ * and the timeout beep, and with no answer in LOG_MENU_SECONDS the logs are not saved and the boot goes
+ * on. Keys come from the console (/dev/tty0), which the kernel's keyboard drivers feed. */
+#define LOG_MENU_SECONDS 15
+#define MAX_LOG_TARGETS 8
+#define PIT_HZ 1193180
+
+struct log_target {
+	char dev[64];
+	const char *fstype;
+	char text[192];
+};
+
+static void beep(int fd, unsigned hz, unsigned ms)
+{
+	if (ioctl(fd, KDMKTONE, (unsigned long)((ms << 16) | (PIT_HZ / hz))) && write(fd, "\a", 1) < 0)
+		say("no beep: %s", strerror(errno));
+}
+
+static void copy_label(char *out, size_t len, const unsigned char *raw, size_t raw_len)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < raw_len && raw[i] && n + 1 < len; i++)
+		out[n++] = raw[i] >= 32 && raw[i] < 127 ? (char)raw[i] : '?';
+	while (n && out[n - 1] == ' ')
+		n--;
+	out[n] = 0;
+}
+
+/* The file system of a partition from its first sectors, without mounting it: mounting an internal
+ * disk only to look would write to it. ext4 with an unfinished journal is left out (mounting it
+ * replays the journal). */
+static int probe_fs(const char *dev, const char **fstype, const char **fsname, char *label, size_t len)
+{
+	unsigned char b[2048];
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd < 0 ? -1 : pread(fd, b, sizeof b, 0);
+	if (fd >= 0)
+		close(fd);
+	label[0] = 0;
+	if (n < (ssize_t)sizeof b)
+		return -1;
+	if (!memcmp(b + 3, "NTFS    ", 8))
+		return *fstype = "ntfs3", *fsname = "NTFS", 0;
+	if (!memcmp(b + 3, "EXFAT   ", 8))
+		return *fstype = "exfat", *fsname = "exFAT", 0;
+	if (b[510] == 0x55 && b[511] == 0xAA && !memcmp(b + 82, "FAT32   ", 8)) {
+		copy_label(label, len, b + 71, 11);
+		return *fstype = "vfat", *fsname = "FAT32", 0;
+	}
+	if (b[510] == 0x55 && b[511] == 0xAA && !memcmp(b + 54, "FAT16   ", 8)) {
+		copy_label(label, len, b + 43, 11);
+		return *fstype = "vfat", *fsname = "FAT16", 0;
+	}
+	int is_ext = b[1080] == 0x53 && b[1081] == 0xEF;
+	int needs_recovery = b[1120] & 4;
+	if (!is_ext || needs_recovery)
+		return -1;
+	copy_label(label, len, b + 1144, 16);
+	return *fstype = "ext4", *fsname = "ext4", 0;
+}
+
+static void format_size(char *out, size_t len, uint64_t bytes)
+{
+	if (bytes >= 1000000000ULL)
+		snprintf(out, len, "%.1f GB", (double)bytes / 1e9);
+	else
+		snprintf(out, len, "%llu MB", (unsigned long long)(bytes / 1000000ULL));
+}
+
+static const char *disk_kind(const char *disk)
+{
+	char path[PATH_MAX], real[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s", disk);
+	if (realpath(path, real) && strstr(real, "/usb"))
+		return "USB stick";
+	return !strncmp(disk, "mmcblk", 6) && is_removable_disk(disk) ? "SD card" : "internal disk";
+}
+
+static void describe_log_target(struct log_target *t, const char *name, const char *disk, const char *fsname,
+				const char *label)
+{
+	char path[PATH_MAX], model[64] = "", size[32] = "";
+	unsigned long long sectors = 0;
+	snprintf(path, sizeof path, "/sys/class/block/%s/device/model", disk);
+	read_file(path, model, sizeof model);
+	copy_label(model, sizeof model, (const unsigned char *)model, strcspn(model, "\n"));
+	snprintf(path, sizeof path, "/sys/class/block/%s/size", name);
+	char raw[32] = "";
+	read_file(path, raw, sizeof raw);
+	sectors = strtoull(raw, NULL, 10);
+	format_size(size, sizeof size, sectors * 512ULL);
+	snprintf(t->text, sizeof t->text, "%s%s%s, %s, %s%s%s", disk_kind(disk), model[0] ? " " : "", model, size,
+		 fsname, label[0] ? ", " : "", label);
+}
+
+static int has_partitions(const char *name)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s", name);
+	DIR *dir = opendir(path);
+	int found = 0;
+	for (struct dirent *e; dir && !found && (e = readdir(dir));)
+		found = !strncmp(e->d_name, name, strlen(name));
+	if (dir)
+		closedir(dir);
+	return found;
+}
+
+static int by_dev(const void *a, const void *b)
+{
+	return strcmp(((const struct log_target *)a)->dev, ((const struct log_target *)b)->dev);
+}
+
+static int add_log_target(struct log_target *list, int count, const char *name, const char *source_disk)
+{
+	char disk[64], dev[64], label[32];
+	const char *fstype, *fsname;
+	if (!is_candidate(name) || disk_of(name, disk, sizeof disk) || !strcmp(disk, source_disk))
+		return count;
+	if (!strcmp(disk, name) && has_partitions(name))
+		return count;
+	snprintf(dev, sizeof dev, "/dev/%s", name);
+	if (probe_fs(dev, &fstype, &fsname, label, sizeof label))
+		return count;
+	snprintf(list[count].dev, sizeof list[count].dev, "%s", dev);
+	list[count].fstype = fstype;
+	describe_log_target(&list[count], name, disk, fsname, label);
+	return count + 1;
+}
+
+/* Every partition the logs can go to (FAT, exFAT, ext4, and NTFS through the kernel's ntfs3). */
+static int find_log_targets(struct log_target *list, const char *source_disk)
+{
+	DIR *dir = opendir("/sys/class/block");
+	int count = 0;
+	for (struct dirent *e; dir && count < MAX_LOG_TARGETS && (e = readdir(dir));)
+		count = e->d_name[0] == '.' ? count : add_log_target(list, count, e->d_name, source_disk);
+	if (dir)
+		closedir(dir);
+	qsort(list, (size_t)count, sizeof *list, by_dev);
+	return count;
+}
+
+static void draw_log_menu(int fd, const struct log_target *list, int count, int sel, int left)
+{
+	char buf[4096];
+	size_t used = (size_t)snprintf(buf, sizeof buf,
+				       "\033[2J\033[H\033[?25lWhere to save the boot logs?\n\n"
+				       "Use the arrow keys and Enter, or press a number.\n\n");
+	for (int i = 0; i <= count && used < sizeof buf - 256; i++)
+		used += (size_t)snprintf(buf + used, sizeof buf - used, "%s %d. %s\n", i == sel ? ">" : " ", i + 1,
+					 i ? list[i - 1].text : "Do not save the logs");
+	snprintf(buf + used, sizeof buf - used, "\nWithout an answer, the logs are not saved in %d s.\n", left);
+	if (write(fd, buf, strlen(buf)) < 0)
+		say("log menu: %s", strerror(errno));
+}
+
+/* Applies one key to the selection; returns the entry confirmed (0 is "do not save"), or -1. */
+static int apply_menu_key(char c, int *esc, int *sel, int entries)
+{
+	if (*esc == 1) {
+		*esc = c == '[' ? 2 : 0;
+		return -1;
+	}
+	if (*esc == 2) {
+		*esc = 0;
+		*sel = c == 'A' ? (*sel + entries - 1) % entries : c == 'B' ? (*sel + 1) % entries : *sel;
+		return -1;
+	}
+	*esc = c == 27;
+	if (c == '\n' || c == '\r')
+		return *sel;
+	return c >= '1' && c < '1' + entries ? c - '1' : -1;
+}
+
+static int run_log_menu(int fd, const struct log_target *list, int count)
+{
+	int entries = count + 1, sel = 0, esc = 0, left = LOG_MENU_SECONDS;
+	tcflush(fd, TCIFLUSH);
+	for (;;) {
+		draw_log_menu(fd, list, count, sel, left);
+		struct pollfd pfd = { .fd = fd, .events = POLLIN };
+		char keys[16];
+		ssize_t n = poll(&pfd, 1, 1000) == 1 ? read(fd, keys, sizeof keys) : 0;
+		if (n <= 0 && --left <= 0)
+			return beep(fd, 600, 400), 0;
+		int chosen = -1;
+		for (ssize_t i = 0; i < n && chosen < 0; i++)
+			chosen = apply_menu_key(keys[i], &esc, &sel, entries);
+		left = n > 0 ? LOG_MENU_SECONDS : left;
+		beep(fd, chosen >= 0 ? 1500 : 1000, chosen >= 0 ? 150 : 40);
+		if (chosen >= 0)
+			return chosen;
+	}
+}
+
+/* The entry picked on the console: 0 is "do not save", 1 and up are the list. */
+static int ask_log_target(const struct log_target *list, int count)
+{
+	char printk_level[32] = "";
+	int fd = open(SCREEN_CONSOLE, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	struct termios saved, raw;
+	if (fd < 0 || tcgetattr(fd, &saved)) {
+		if (fd >= 0)
+			close(fd);
+		return 0;
+	}
+	raw = saved;
+	raw.c_iflag &= ~(tcflag_t)(ICRNL | IXON);
+	raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG);
+	tcsetattr(fd, TCSANOW, &raw);
+	/* Kernel messages would scroll over the menu. */
+	read_file(PRINTK, printk_level, sizeof printk_level);
+	write_text(PRINTK, "1");
+	int chosen = run_log_menu(fd, list, count);
+	write_text(PRINTK, printk_level);
+	tcsetattr(fd, TCSANOW, &saved);
+	dprintf(fd, "\033[2J\033[H");
+	close(fd);
+	return chosen;
+}
+
+/* Mounts what the menu picked (read-write, no other option); 0 when it is ready for the logs. */
+static int mount_chosen_target(const char *source_disk)
+{
+	struct log_target list[MAX_LOG_TARGETS];
+	int count = find_log_targets(list, source_disk);
+	int chosen = count ? ask_log_target(list, count) : 0;
+	if (!chosen)
+		return -1;
+	const struct log_target *t = &list[chosen - 1];
+	if (mount(t->dev, LOG_STICK_MOUNT, t->fstype, MS_NOATIME, NULL)) {
+		say("cannot mount %s for the boot logs: %s", t->dev, strerror(errno));
+		return -1;
+	}
+	say("boot logs go to %s", t->dev);
+	return 0;
+}
+
 static int run_steps(const struct step *steps, size_t count)
 {
 	for (size_t i = 0; i < count; i++)
@@ -1677,12 +1919,12 @@ static void keep_logs_on_second_stick(void)
 	char source_disk[64] = "";
 	find_source_disk(source_disk, sizeof source_disk);
 	mkdir(LOG_STICK_MOUNT, 0755);
-	for (int tries = 0; mount_second_stick(source_disk); tries++) {
-		if (tries >= LOG_STICK_TRIES) {
-			say("no second stick for the boot logs");
-			return;
-		}
+	int tries = 0;
+	while (mount_second_stick(source_disk) && ++tries <= LOG_STICK_TRIES)
 		sleep(1);
+	if (tries > LOG_STICK_TRIES && mount_chosen_target(source_disk)) {
+		say("boot logs stay in RAM");
+		return;
 	}
 	if (run_steps(LOG_STICK_STEPS, sizeof LOG_STICK_STEPS / sizeof *LOG_STICK_STEPS))
 		return;

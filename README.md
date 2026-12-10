@@ -537,7 +537,13 @@ logs. When `pc-init` cannot remount the stick read-write, it looks for **another
 SD card, any disk other than the one holding the ISO) with a FAT32 or exFAT partition, waits up to 5 seconds for
 USB to show up, mounts the first one it finds and keeps the same `lineage-pc-logs` folder there: `boot-1` to
 `boot-3` with `kernel.txt`, the logcat files and `boot_id`, flushed every second, so a boot loop or a hard
-power-off keeps them. It also writes a `README.txt` in the folder. With no such disk the logs stay in RAM.
+power-off keeps them. It also writes a `README.txt` in the folder. With no such disk after 2 seconds, the console asks where to save the logs. The menu lists every partition
+the logs can go to, internal disks included (FAT32, exFAT, ext4, NTFS), each as the kind of disk (USB stick,
+SD card, internal disk and its model), size, file system and partition label. The first entry, **Do not save the
+logs**, is the default: arrow keys and Enter, or a number key, pick an entry, and with no key for 15 seconds
+(shown on screen, restarted by each key) the boot goes on without saving. Every key and the timeout beep on the
+PC speaker. The chosen partition gets the `lineage-pc-logs` folder at its root and nothing else is touched; it is
+mounted as it is, with no check and no format (an ext4 partition with an unfinished journal is not listed).
 The kernel has VFAT and exFAT built in (`kernel/pc.config`).
 
 To get the logs of a live system that does not boot:
