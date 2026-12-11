@@ -23,10 +23,10 @@ it is:
   ACPI: button: woken by PNP0B00:00 (alarm clock), device:44 of 0000:00:1c.0 (cannot wake the PC, ignored)
 ---
 diff --git a/drivers/acpi/button.c b/drivers/acpi/button.c
-index f9fcfade0..fb47be6b3 100644
+index f9fcfade0..fcbb84adf 100644
 --- a/drivers/acpi/button.c
 +++ b/drivers/acpi/button.c
-@@ -524,6 +524,24 @@ static bool acpi_button_own_wakeup(struct wakeup_source *ws)
+@@ -524,6 +524,26 @@ static bool acpi_button_own_wakeup(struct wakeup_source *ws)
  	return false;
  }
  
@@ -38,7 +38,9 @@ index f9fcfade0..fb47be6b3 100644
 + */
 +static bool acpi_button_is_companion_wakeup(struct wakeup_source *ws)
 +{
-+	return ws->dev->parent->power.wakeup != ws;
++	struct acpi_device *adev = ACPI_COMPANION(ws->dev->parent);
++
++	return adev && adev->wakeup.ws == ws;
 +}
 +
 +static bool acpi_button_counts_as_other(struct wakeup_source *ws)
@@ -51,7 +53,7 @@ index f9fcfade0..fb47be6b3 100644
  static void acpi_button_count_wakeups(unsigned long *clock, unsigned long *other)
  {
  	struct rtc_device *rtc = rtc_class_open(CONFIG_RTC_HCTOSYS_DEVICE);
-@@ -544,7 +562,7 @@ static void acpi_button_count_wakeups(unsigned long *clock, unsigned long *other
+@@ -544,7 +564,7 @@ static void acpi_button_count_wakeups(unsigned long *clock, unsigned long *other
  		if (!strncmp(ws->name, "alarmtimer", 10) ||
  		    (rtc_name && !strcmp(ws->name, rtc_name)))
  			*clock += ws->event_count;
@@ -60,7 +62,7 @@ index f9fcfade0..fb47be6b3 100644
  			*other += ws->event_count;
  	}
  	wakeup_sources_read_unlock(idx);
-@@ -575,6 +593,11 @@ static void acpi_button_log_wakeups(struct acpi_button *button)
+@@ -575,6 +595,11 @@ static void acpi_button_log_wakeups(struct acpi_button *button)
  		clock = !strncmp(ws->name, "alarmtimer", 10) || (rtc_name && !strcmp(ws->name, rtc_name));
  		len += scnprintf(names + len, sizeof(names) - len, "%s%s%s", len ? ", " : "", ws->name,
  				 clock ? " (alarm clock)" : "");
