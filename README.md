@@ -1601,6 +1601,12 @@ Two more options sit next to it in Settings > System:
 - **Clock before the network icon** (`pc_clock_before_status`, 0 when unset, Single bar and Classic layout): the
   clock moves to the left of the status icons, so the status area reads clipboard, clock, network, notifications bell.
   SystemUI follows it live (`PcBarSettings.clockBeforeStatus`). Settings > System > Taskbar > Status area.
+- **Taskbar size** (`pc_taskbar_size`, 0 when unset, #248): 0 Normal, 1 Large (1.25x), 2 Larger (1.5x). Launcher3's
+  `PcBar` scales the bar's height, the app tiles and icons, the Start button, the divider and the navigation
+  buttons (`PcBarSize` holds the size to factor table); SystemUI's `PcBarSettings` scales the single bar's status
+  window and its contents, and `DisplayLayout` the taskbar height that maximized apps stop above. The taskbar
+  is made again on a change, SystemUI restarts like it does for the layout. The gap under a floating bar and the
+  bar's side margins stay the same. Settings > System > Taskbar.
 - **Media player on the bar** (`pc_media_chip`, 1 when unset): off hides the media chip and its popup.
 - **Auto hide the bars** (`pc_bar_autohide`, 0 when unset, two bars and Single bar): the taskbar, and the top bar
   of the two bars layout, hide, and apps (maximized and fullscreen windows too) use the whole screen. Each bar
