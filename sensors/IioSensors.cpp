@@ -173,7 +173,14 @@ class IioAccelerometer : public Sensor {
     void readEventPayload(EventPayload& payload) override {
         std::array<float, 3> in = mLast;
         for (size_t i = 0; i < in.size(); i++) {
-            if (auto value = mAxes[i].read()) in[i] = static_cast<float>(*value);
+            if (auto value = mAxes[i].read()) {
+                in[i] = static_cast<float>(*value);
+            } else if (mReadFailures++ < kLoggedSamples) {
+                ALOGW("%s: cannot read %s", mDir.c_str(), mAxes[i].path.c_str());
+            }
+        }
+        if (mSamples++ < kLoggedSamples) {
+            ALOGI("%s: accelerometer sample x=%.2f y=%.2f z=%.2f", mDir.c_str(), in[0], in[1], in[2]);
         }
         // IIO reports the gravity vector (an upright tablet reads -g on y), Android the force that
         // holds the device up (+g on y): the axes are the same, the sign is the opposite.
@@ -211,6 +218,10 @@ class IioAccelerometer : public Sensor {
     Matrix mMount;
     std::string mDir;
     std::array<float, 3> mLast = {0, 0, 0};
+    // The first samples and read failures go to the log, so a report shows whether the hub answers.
+    static constexpr int kLoggedSamples = 5;
+    int mSamples = 0;
+    int mReadFailures = 0;
 };
 
 /**

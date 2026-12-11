@@ -73,6 +73,7 @@ void Sensor::activate(bool enable) {
     if (mIsEnabled != enable) {
         std::unique_lock<std::mutex> lock(mRunMutex);
         mIsEnabled = enable;
+        ALOGI("%s %s", mSensorInfo.name.c_str(), enable ? "on" : "off");
         if (enable) onSamplingPeriod(mSamplingPeriodNs);
         mWaitCV.notify_all();
     }
