@@ -3,5 +3,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.pc.overlay.googleviewer.documentsui">
 
-    <overlay android:targetPackage="com.android.documentsui" />
+    <!-- targetName is the overlayable of DocumentsUI (res/values/overlayable.xml): without it idmap2 maps no
+         resource and the overlay stays in STATE_NO_IDMAP. -->
+    <overlay
+        android:targetPackage="com.android.documentsui"
+        android:targetName="DocumentsUICustomization" />
 </manifest>

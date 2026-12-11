@@ -1828,6 +1828,9 @@ mutable, which left BackTalk, PcViewer as the image editor and the quick viewer 
 Viewer on. A partition with a config turns off every overlay it does not list, static ones too: the config lists
 Lineage's static `android.overlay.lineage` (the only other overlay in `/system_ext/overlay`) and must list any
 overlay added there later. Every overlay a config names must be in the same partition, or zygote stops the boot.
+The two DocumentsUI overlays name DocumentsUI's overlayable in their manifest (`android:targetName="DocumentsUICustomization"`):
+without it idmap2 maps none of the resources and the overlay stays in `STATE_NO_IDMAP`, enabled but doing nothing. A
+`system_ext` overlay satisfies the `system` policy of that overlayable, so no change to DocumentsUI is needed.
 Launcher3's default workspaces have the
 clock widget twice in the same place, Google's Clock and AOSP's: only the installed one is added.
 
