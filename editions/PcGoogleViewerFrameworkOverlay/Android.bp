@@ -2,4 +2,6 @@
 // overlay-config-google.xml, which the Google apps edition puts in place of overlay-config.xml.
 runtime_resource_overlay {
     name: "PcGoogleViewerFrameworkOverlay",
+    // Same partition as overlay-config.xml (system_ext), or the config does not govern it.
+    system_ext_specific: true,
 }

@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No activity: it runs once per person after each update that changes the default apps files. -->
+<!-- No activity: it runs once per person after each update that changes the default apps files, and once to restore the accessibility shortcut default. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.pcpreferredapps">
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Signature level: granted by the platform certificate. -->
     <uses-permission android:name="android.permission.SET_PREFERRED_APPLICATIONS" />
+    <!-- Signature level: puts the accessibility shortcut's default back when Android stored it empty. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <!-- Every app that opens a file type counts, to tell whether Android would ask. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 

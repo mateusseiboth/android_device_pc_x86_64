@@ -2,4 +2,6 @@
 // overlay-config-google.xml.
 runtime_resource_overlay {
     name: "PcGoogleViewerDocumentsUIOverlay",
+    // Same partition as overlay-config.xml (system_ext), or the config does not govern it.
+    system_ext_specific: true,
 }

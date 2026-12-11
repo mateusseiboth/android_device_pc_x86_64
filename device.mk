@@ -434,7 +434,7 @@ PRODUCT_PACKAGES += \
     PcPreferredApps
 
 PRODUCT_COPY_FILES += \
-    device/pc/pc_x86_64/editions/overlay-config.xml:$(TARGET_COPY_OUT_SYSTEM)/overlay/config/config.xml \
+    device/pc/pc_x86_64/editions/overlay-config.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/config.xml \
     device/pc/pc_x86_64/editions/preferred-apps-pc-google.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/preferred-apps/pc-google-apps.xml
 
 # Ad blocking (packages/apps/PcAdBlock: block lists the person adds, hosts file bound over /system/etc/hosts)

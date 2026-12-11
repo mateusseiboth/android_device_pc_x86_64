@@ -124,7 +124,7 @@ GOOGLEBOOK_DEFAULTS = _same_path("product/etc/preferred-apps/google-desktop.xml"
 # tree, path in the add-on). The overlay config turns Google's Viewer on as the image editor and the quick
 # viewer instead of PcViewer (editions/).
 EDITION_FILES = [
-    ("editions/overlay-config-google.xml", "system/overlay/config/config.xml"),
+    ("editions/overlay-config-google.xml", "system/system_ext/overlay/config/config.xml"),
     ("editions/privapp-permissions-pc-deskclock.xml",
      "system/product/etc/permissions/privapp-permissions-pc-deskclock.xml"),
 ]

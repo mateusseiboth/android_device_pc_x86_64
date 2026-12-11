@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Files opens documents in PcViewer with the folder's other files (quick view), as on Googlebook. Not
-     static: /system/overlay/config/config.xml says which edition's overlays are on. -->
+     static: /system_ext/overlay/config/config.xml says which edition's overlays are on. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.pc.overlay.viewer.documentsui">
 

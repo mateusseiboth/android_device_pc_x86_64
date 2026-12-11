@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Not static: /system/overlay/config/config.xml says which edition's overlays are on. -->
+<!-- Not static: /system_ext/overlay/config/config.xml says which edition's overlays are on. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.pc.overlay.backtalk.framework">
 

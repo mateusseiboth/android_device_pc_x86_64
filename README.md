@@ -1813,14 +1813,22 @@ Text for text files; `editions/preferred-apps-pc-google.xml` (installed in every
 editing images and Calendar for calendar files. Android applies these files only when a person is set up:
 `PcPreferredApps` (`editions/PcPreferredApps`, platform signed) applies them at the first start after an update
 that changes them, for the people set up before, and only where Android would otherwise ask, so a choice a person
-made stays.
+made stays. The same app, once per person, puts the accessibility shortcut's default (BackTalk on microG) back
+when Android had stored an empty target (`ShortcutTarget`): Android does that at the first start when the default
+service is not installed yet, and never reads an empty value as "use the default" again.
 
 The share sheet's image editor and the file manager's quick viewer depend on the edition: two pairs of overlays in
-`/system/overlay` (`editions/PcViewer*Overlay` and `editions/PcGoogleViewer*Overlay`) are switched by
-`/system/overlay/config/config.xml`. The build installs `editions/overlay-config.xml` (PcViewer on); the Google
-apps edition puts `editions/overlay-config-google.xml` in its place (`EDITION_FILES` in `addons/make_addon.py`),
-which turns Google's Viewer on. Every overlay a config names must be in `/system/overlay`, or zygote stops the
-boot, and an overlay added there later is off unless a config names it. Launcher3's default workspaces have the
+`/system_ext/overlay` (`editions/PcViewer*Overlay` and `editions/PcGoogleViewer*Overlay`, plus
+`PcBackTalkFrameworkOverlay`, the microG screen reader shortcut) are switched by
+`/system_ext/overlay/config/config.xml`. The overlays are `system_ext_specific`: a config only governs the overlays
+of its own partition (an overlay in another one, product by default for a `runtime_resource_overlay`, stays off and
+mutable, which left BackTalk, PcViewer as the image editor and the quick viewer off). The build installs
+`editions/overlay-config.xml` (PcViewer and BackTalk on); the Google apps edition puts
+`editions/overlay-config-google.xml` in its place (`EDITION_FILES` in `addons/make_addon.py`), which turns Google's
+Viewer on. A partition with a config turns off every overlay it does not list, static ones too: the config lists
+Lineage's static `android.overlay.lineage` (the only other overlay in `/system_ext/overlay`) and must list any
+overlay added there later. Every overlay a config names must be in the same partition, or zygote stops the boot.
+Launcher3's default workspaces have the
 clock widget twice in the same place, Google's Clock and AOSP's: only the installed one is added.
 
 **Default desktop (#195).** `default_workspace_desktop.xml` also lays out a new desktop: two columns at the top

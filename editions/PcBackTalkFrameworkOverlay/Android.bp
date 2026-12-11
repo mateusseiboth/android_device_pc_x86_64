@@ -2,4 +2,6 @@
 // overlay-config.xml; the Google apps edition's overlay-config-google.xml leaves it off.
 runtime_resource_overlay {
     name: "PcBackTalkFrameworkOverlay",
+    // Same partition as overlay-config.xml (system_ext), or the config does not govern it.
+    system_ext_specific: true,
 }
