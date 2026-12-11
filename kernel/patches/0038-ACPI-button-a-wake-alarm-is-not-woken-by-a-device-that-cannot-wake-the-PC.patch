@@ -1,0 +1,74 @@
+From: LineageOS for PCs (issue #286, Dell Latitude 7490)
+Subject: [PATCH] ACPI: button: a wake alarm is not "woken by" a device that cannot wake the PC
+
+On a Dell Latitude 7490 every wake by the RTC alarm still lit the screen, a
+few seconds after it went off, again and again. The log said:
+
+  ACPI: button: woken by PNP0B00:00 (alarm clock), device:44
+
+"device:44" is not a device that woke the PC. It is the wakeup source of an
+ACPI companion, which the firmware notifies on every resume, whatever woke
+the PC. The 0016 patch counted it as something else than the clock, so the
+power button key went out and the screen turned on.
+
+A companion's wakeup source now counts as another source only when the
+device it stands for may wake the PC (device_may_wakeup). A real wake by a
+USB keyboard or mouse, the power button or the lid still lights the screen,
+also when an alarm fires in the same sleep: the device's own wakeup source
+counts as before.
+
+The log names the device behind the companion, so the next report says what
+it is:
+
+  ACPI: button: woken by PNP0B00:00 (alarm clock), device:44 of 0000:00:1c.0 (cannot wake the PC, ignored)
+---
+diff --git a/drivers/acpi/button.c b/drivers/acpi/button.c
+index f9fcfade0..fb47be6b3 100644
+--- a/drivers/acpi/button.c
++++ b/drivers/acpi/button.c
+@@ -524,6 +524,24 @@ static bool acpi_button_own_wakeup(struct wakeup_source *ws)
+ 	return false;
+ }
+ 
++/*
++ * Besides its own wakeup source (named after itself), a device with an ACPI companion has one that
++ * acpi_add_pm_notifier() registers under the companion's name ("device:44"), and the firmware
++ * notifies it on every resume, an alarm included. It is a wake source only when the device it
++ * stands for may wake the PC (a PCI bridge that cannot never wakes it, whatever the firmware says).
++ */
++static bool acpi_button_is_companion_wakeup(struct wakeup_source *ws)
++{
++	return ws->dev->parent->power.wakeup != ws;
++}
++
++static bool acpi_button_counts_as_other(struct wakeup_source *ws)
++{
++	if (!acpi_button_is_companion_wakeup(ws))
++		return true;
++	return device_may_wakeup(ws->dev->parent);
++}
++
+ static void acpi_button_count_wakeups(unsigned long *clock, unsigned long *other)
+ {
+ 	struct rtc_device *rtc = rtc_class_open(CONFIG_RTC_HCTOSYS_DEVICE);
+@@ -544,7 +562,7 @@ static void acpi_button_count_wakeups(unsigned long *clock, unsigned long *other
+ 		if (!strncmp(ws->name, "alarmtimer", 10) ||
+ 		    (rtc_name && !strcmp(ws->name, rtc_name)))
+ 			*clock += ws->event_count;
+-		else if (ws->dev->parent)
++		else if (ws->dev->parent && acpi_button_counts_as_other(ws))
+ 			*other += ws->event_count;
+ 	}
+ 	wakeup_sources_read_unlock(idx);
+@@ -575,6 +593,11 @@ static void acpi_button_log_wakeups(struct acpi_button *button)
+ 		clock = !strncmp(ws->name, "alarmtimer", 10) || (rtc_name && !strcmp(ws->name, rtc_name));
+ 		len += scnprintf(names + len, sizeof(names) - len, "%s%s%s", len ? ", " : "", ws->name,
+ 				 clock ? " (alarm clock)" : "");
++		if (!clock && acpi_button_is_companion_wakeup(ws))
++			len += scnprintf(names + len, sizeof(names) - len, " of %s (%s)",
++					 dev_name(ws->dev->parent),
++					 acpi_button_counts_as_other(ws) ? "may wake the PC" :
++									   "cannot wake the PC, ignored");
+ 	}
+ 	wakeup_sources_read_unlock(idx);
+ 	if (rtc)
