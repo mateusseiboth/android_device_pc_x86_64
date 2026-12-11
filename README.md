@@ -1683,6 +1683,17 @@ the home app, and apps already open change when they are opened again. Only an a
 the device's, for every user. `adb shell cmd font clear` removes every font update (Settings keeps showing the last
 choice until another one is picked).
 
+**Scale and resolution.** Settings > Display > **Scale** sets how big the interface is, as on a desktop: Automatic,
+100%, 125%, 150%, 175% or 200%. 100% is 160 dpi (what `init.pc.rc` gives a PC, or `androidboot.lcd_density=N`), each
+step adds 25% (200, 240, 280 and 320 dpi). Automatic takes the step closest to the monitor's physical dpi (a 14"
+1080p laptop gets 100%, a 14" 4K gets 200%). It sets the forced density of the internal display
+(`DisplayDensityConfiguration`, `Settings.Secure` `pc_display_scale` remembers Automatic); "Display size & text"
+still fine-tunes from there. Settings > Display > **Resolution** lists every resolution the monitor offers
+(the modes `drm_hwcomposer` reads from the DRM connector, one per resolution, keeping the current refresh rate) and
+applies the pick with `DisplayManager.setUserPreferredDisplayMode`, kept across restarts. The row is hidden when the
+screen offers one resolution. Both act on the internal (default) display. Settings holds
+`MODIFY_USER_PREFERRED_DISPLAY_MODE` through its system uid.
+
 ## To do
 
 Not started, in rough order:
