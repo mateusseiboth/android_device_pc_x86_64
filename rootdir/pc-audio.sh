@@ -16,7 +16,15 @@ is_analog() {
         [ -f "$codec" ] && grep -m1 '^Codec:' "$codec" | grep -qviE 'hdmi|displayport' && return 0
     done
     case "$(cat "$1/id")" in sof*) return 0 ;; esac
-    is_avs_output "$1"
+    is_avs_output "$1" || is_asoc_board "$1"
+}
+
+# An ASoC board card (a Steam Deck's acp5x: NAU8821 headset codec and two CS35L41 speaker amplifiers) is
+# made by a machine driver, a platform device, and has no HD Audio codec file nor a SOF id (#283): a card on
+# the platform bus with a playback PCM that is not HDMI or DisplayPort drives the speakers or the headset.
+is_asoc_board() {
+    case "$(readlink -f "/sys/class/sound/${1##*/}/device/subsystem")" in */bus/platform) ;; *) return 1 ;; esac
+    grep -h '^name:' "$1"/pcm*p/info 2>/dev/null | grep -qviE 'hdmi|displayport'
 }
 
 # Intel AVS (Chromebooks from Apollo Lake on) makes a card per codec, with no HD Audio codec file, and
@@ -163,7 +171,7 @@ find_mic() {
 # read each time a stream opens). A DSP (dynamic) PCM's id carries a " (*)" suffix, "Speaker (*)" in
 # /proc/asound/pcm (#162: matching "Speaker" alone published nothing). A card whose speakers are on device 0 (HD Audio) keeps the default.
 find_speaker() {
-    grep -lE '^id: Speaker( \(\*\))?$' /proc/asound/card0/pcm*p/info 2>/dev/null | head -n 1 | grep .
+    grep -lE '^id: (Speaker|CS35L41 Stereo Playback.*)( \(\*\))?$' /proc/asound/card0/pcm*p/info 2>/dev/null | head -n 1 | grep .
 }
 
 publish_speaker() {

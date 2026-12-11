@@ -13,6 +13,10 @@
  * the headset microphone's capture switches off, and its Speaker and Headphone pins are switches of the
  * card (on Linux the sof-soundwire UCM profile turns them on). Those switches go on; the codecs' levels stay
  * as they come up. The amplifiers' RX Channel Select is set as the profile does.
+ *
+ * An ASoC board (a Steam Deck's acp5x, #283: NAU8821 headset codec, two CS35L41 speaker amplifiers named
+ * Left and Right) leaves each CS35L41's "AMP Enable" switch off, and the internal microphone's pin switch
+ * is a control of the card too (the board's UCM profile turns them on). Those switches go on.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +72,7 @@ static void set_by_suffix(struct mixer *mixer)
 
 static const char *const SOUNDWIRE_SWITCHES[] = {
 	"Speaker Switch", "Headphone Switch", "Headset Mic Switch",
+	" AMP Enable Switch", "Int Mic Switch",
 	" DAC Switch", " DAC L Switch", " DAC R Switch", " FU0F Capture Switch", " FU1E Capture Switch",
 };
 
