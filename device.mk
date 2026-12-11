@@ -457,6 +457,11 @@ PRODUCT_PACKAGES += \
 # Play Store, in /product/etc/pc-device-profiles, and the enforce file the marked apps read.
 PRODUCT_PACKAGES += \
     pc-device-profile-galaxy_s25 \
+    pc-device-profile-googlebook_acer_14 \
+    pc-device-profile-googlebook_asus_14 \
+    pc-device-profile-googlebook_dell_xps \
+    pc-device-profile-googlebook_hp_14 \
+    pc-device-profile-googlebook_lenovo_15 \
     pc-device-profile-hw_mate20 \
     pc-device-profile-mi_a1 \
     pc-device-profile-nk_drx \

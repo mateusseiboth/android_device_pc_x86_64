@@ -1975,3 +1975,20 @@ license (see Credits).
 - [Mesa](https://mesa3d.org), [minigbm](https://chromium.googlesource.com/chromiumos/platform/minigbm) (ChromiumOS), [drm_hwcomposer](https://gitlab.freedesktop.org/drm/hwcomposer), [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware), the [Linux kernel](https://kernel.org) and [Fedora](https://fedoraproject.org)'s kernel configuration, used as the base of `kernel/fedora-7.2.config`.
 
 Thanks to everyone behind these projects. Files taken from them keep their original licenses and copyright notices.
+
+## Mobile mode: device profiles (Settings > System > Device for Play Store)
+
+Per app, the Play Store, Play Services, the Services Framework and the apps the person marks (or every app that is not
+a system app, with "All apps") see another device: a phone, a tablet or a Googlebook. The system and the other apps keep
+seeing this PC. The code is in `frameworks/base` (`docs/pc-mobile-mode.md` there has the keys, the native property
+overlay and the SELinux mask).
+
+- The profiles are files in `/product/etc/pc-device-profiles/*.properties`, one module each
+  (`pc-device-profile-<id>`, listed in `device.mk`; the sources are `frameworks/base/data/pc-device-profiles`). A new
+  profile is a new file, a new `prebuilt_etc` there and a new line in `device.mk`.
+- 19 come from the [Aurora Store](https://gitlab.com/AuroraOSS/gplayapi) device list (GPL-3.0-or-later; only the device identifiers, rewritten in our format), 3 from the LineageOS device trees (Pixel 9a, Pixel Tablet, partial Galaxy
+  S25) and 5 are Googlebooks. Each file says where its values come from and what is not confirmed.
+- "This PC" (no profile) and a Googlebook profile keep `type.pc` and add `com.google.desktop.gms`, so the Play offers the
+  desktop Chrome; a phone profile hides the PC features.
+- `pc-mobile-mode-selinux-enforce` is the one-byte file the zygote mounts over `/sys/fs/selinux/enforce` for a marked
+  app.
