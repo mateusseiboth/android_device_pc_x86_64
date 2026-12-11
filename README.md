@@ -1950,6 +1950,11 @@ Both are in `/product/app` (`PcBackTalk`, `PcEspeak`) and keep their upstream si
 - **Ctrl+Alt+Z** starts BackTalk: `PcBackTalkFrameworkOverlay` (`editions/`) sets `config_defaultAccessibilityService` to
   `fyi.quin.backtalk/com.google.android.marvin.talkback.TalkBackService`. It is only the shortcut target: BackTalk stays
   off until the person uses the shortcut or turns it on in Settings > Accessibility.
+- **Before unlocking**: Ctrl+Alt+Z also works on the login and lock screens. `AccessibilityShortcutController` treats
+  `accessibility_shortcut_on_lock_screen` and `accessibility_shortcut_dialog_shown` as on when nothing is stored (stock
+  Android needs the first-use warning confirmed first, so a blind person could not start the reader there). The login
+  screen (`PcLogin`) has a "Screen reader" button that does the same as the shortcut. BackTalk's `TalkBackService` and
+  eSpeak NG's `TtsService` are `directBootAware`, so they start before the first unlock.
 - eSpeak NG is the default voice: `PcPreferredApps` (`SpeechEngine`) sets `tts_default_synth` to it once per person when
   nothing was chosen (with no value Android would take the highest ranked engine, and eSpeak NG is the only one in the
   microG edition). A choice in Settings > Accessibility > Text-to-speech wins.
