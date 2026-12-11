@@ -8,19 +8,23 @@
 namespace pc::power {
 
 void SavedKnob::apply(bool saving) {
-    if (applied_ == saving || !exists(path_)) return;
+    set(saving ? std::optional<std::string>("0") : std::nullopt);
+}
+
+void SavedKnob::set(const std::optional<std::string>& value) {
+    if ((applied_.has_value() && *applied_ == value) || !exists(path_)) return;
     if (!original_) findOriginal();
-    const std::string target = saving ? "0" : *original_;
+    const std::string target = value.value_or(*original_);
     // Nothing to undo when the value was never changed, by this run or by one that died.
-    if (!saving && !applied_ && !recorded_) {
-        applied_ = saving;
+    if (!value && !applied_.has_value() && !recorded_) {
+        applied_.emplace(value);
         return;
     }
     // Recorded just before the first write of ours, so the record is never a value we wrote.
-    if (saving && !recorded_) recordOriginal();
+    if (value && !recorded_) recordOriginal();
     LOG(INFO) << name_ << " " << target;
     writeValue(path_, target);
-    applied_ = saving;
+    applied_.emplace(value);
 }
 
 // The record of an earlier run wins; without one, the value read now is the one to give back, as

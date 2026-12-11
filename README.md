@@ -29,7 +29,7 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
 | Surface | linux-surface kernel patches, touch screen and pen (iptsd), sensors, Type Cover keyboard, Pro 7 microphones |
 | Updates | **System updates** applies one-file updates and patches to an installed system ([docs/UPDATES.md](docs/UPDATES.md)) |
 | Boot log | `pc-bootlog`: the live log as a terminal instead of the boot animation; runs in QEMU/KVM. Logs of the last boots and kernel panics are kept in the install folder |
-| Power | our Power HAL (`power/`): profiles, device power saving on battery, charge limit, turbo, idle states, power limits (PL1/PL2), fan curves; touchpads and wired network cards do not wake the PC; lid and power button behaviors |
+| Power | our Power HAL (`power/`): profiles, boosts and ADPF hint sessions, device power saving on battery, charge limit, turbo, idle states, power limits (PL1/PL2), fan curves; touchpads and wired network cards do not wake the PC; lid and power button behaviors |
 
 ## Sources
 
@@ -1378,9 +1378,31 @@ table's value. Ideas from the CapivaOS phase 1 policy package shared on Reddit.
 | `balanced` on AC | `balance_performance` | `balance_power` |
 | `performance` | `performance` | `balance_performance` |
 
-Android's battery saver (`Mode::LOW_POWER`) switches to `saving` and back to the chosen profile. It is
-the only mode the HAL reports as supported, and only when `saving` changes something; boosts and hint
-sessions are unsupported.
+Android's battery saver (`Mode::LOW_POWER`) switches to `saving` and back to the chosen profile, and
+only when `saving` changes something.
+
+Two more knobs follow the profile, both saved before the first write and given back like the others
+(`vendor.pc.power.epp_boost_original`, `vendor.pc.power.min_freq_original.policyN`, and when the HAL stops):
+
+| Knob | `saving` | `balanced` | `performance` |
+|---|---|---|---|
+| `/sys/module/amd_pstate/parameters/epp_boost` (amd-pstate in active mode only; the per-core boost of `kernel/patches/0102`) | `0` | `1` | `0` |
+| each policy's `scaling_min_freq` | `cpuinfo_min_freq` (amd-pstate otherwise raises it to its lowest non-linear frequency) | the value found at boot | the value found at boot |
+
+**Boosts and hint sessions** raise the CPU's response for a moment: the EPP of the `performance` profile
+on every policy and `epp_boost` `1`, then the profile's own values come back. Nothing in `saving`. They
+come from `Mode::LAUNCH` (1 s), `Boost::INTERACTION` and `Boost::DISPLAY_UPDATE_IMMINENT` (the duration the
+framework gives, 1 s without one), and from ADPF hint sessions (`createHintSession`,
+`createHintSessionWithConfig`, `getHintSessionPreferredRate`, 2 ms): a reported work duration over the
+session's target boosts for 200 ms, and the hints `CPU_LOAD_UP` and `CPU_LOAD_SPIKE` for 500 ms. Sessions place
+no threads and set no frequency; the CPU's own governor does that. The platform profile and the fans are not
+touched by a boost. To check it:
+
+```
+adb shell dumpsys android.hardware.power.IPower/default   # profile, boost requests and starts, epp_boost, sessions
+adb logcat -d | grep -E "boost (on|off)|epp boost"            # one line per boost start and end
+cat /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference   # performance while boosted
+```
 
 **On battery** (no Mains supply online; a PC without a battery is always on AC), checked at start and on
 every `power_supply` uevent:
@@ -1469,6 +1491,10 @@ Ryzen 5 5600G it took the p90 scheduling latency under load from 1430 µs to 55 
 keeps them, so under memory pressure an app's code was read back from disk on its next frame. Mapped
 executable pages are now promoted after their first use. No option: it changes how MGLRU reclaims.
 
+**Sysctls** (`rootdir/init.pc.tuning.rc`, at `boot`): `kernel.nmi_watchdog` 0, `kernel.sched_schedstats` 0 and
+`kernel.sched_autogroup_enabled` 0. On the Ryzen 5 5600G they saved about 0.05 W at idle (inside the noise); they
+cost nothing and nothing on the device reads what they turned off.
+
 **TCP BBR**, opt-in (`kernel/config.d/bbr.config`): built in, cubic stays the default.
 `setprop persist.vendor.pc.tcp_bbr 1` switches to BBR, `0` back to cubic, and the choice is kept across
 reboots. It only paces what this PC sends.
@@ -1477,7 +1503,8 @@ reboots. It only paces what this PC sends.
 the driver caches the EPP value, and a per-core EPP boost, off by default. With `amd_pstate.epp_boost=1` on
 the command line (or `1` in `/sys/module/amd_pstate/parameters/epp_boost`), a core that stays at least half
 busy gets EPP `performance`, and the policy's EPP comes back 300 ms after it calms down. The policy's EPP
-is still the one the Power HAL writes, so the profiles keep working. Active mode, MSR-based Ryzens only.
+is still the one the Power HAL writes, so the profiles keep working. Active mode, MSR-based Ryzens only. The Power HAL drives it (`1` in `balanced`, `0` in
+the other profiles, and during a boost), see Power.
 
 **Android's cgroups** (`kernel/patches/0014`, from Android's common kernel): system_server moves each app's
 processes between the cgroup v1 groups of `cgroups.json` (cpuset, cpu and blkio: top-app, foreground,

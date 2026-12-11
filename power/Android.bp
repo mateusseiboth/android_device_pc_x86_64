@@ -1,10 +1,11 @@
-// Our Power HAL (IPower V7): power profiles, device power saving on battery, the charge limit, turbo,
-// C-states, the CPU's power limits and fan curves.
+// Our Power HAL (IPower V7): power profiles, boosts and ADPF hint sessions, device power saving on
+// battery, the charge limit, turbo, C-states, the CPU's power limits and fan curves.
 cc_binary {
     name: "android.hardware.power-service.pc",
     relative_install_path: "hw",
     vendor: true,
     srcs: [
+        "Boost.cpp",
         "ChargeLimit.cpp",
         "Controller.cpp",
         "CoreTypes.cpp",
@@ -12,6 +13,7 @@ cc_binary {
         "DeviceTuning.cpp",
         "FanCurve.cpp",
         "GpuCap.cpp",
+        "HintSession.cpp",
         "Power.cpp",
         "PowerLimits.cpp",
         "PowerSupply.cpp",

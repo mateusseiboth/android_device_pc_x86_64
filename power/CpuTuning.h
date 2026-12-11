@@ -10,6 +10,11 @@ namespace pc::power {
 bool hasTurboControl();
 void applyTurbo(bool enabled);
 
+// amd-pstate's per-core EPP boost (kernel/patches/0102): a core that stays busy gets EPP performance.
+// Only a module parameter, so the HAL writes it; it works in active mode only.
+constexpr char kEppBoost[] = "/sys/module/amd_pstate/parameters/epp_boost";
+bool hasEppBoost();
+
 // How deep the CPU may sleep when idle: every state, the light ones, or only the shallow ones
 // (lower latency, more power). Stored in persist.sys.pc.power.cstates.
 enum class CStates { kAll, kLight, kShallow };

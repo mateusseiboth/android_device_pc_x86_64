@@ -49,6 +49,12 @@ class TcpBbrTest(unittest.TestCase):
         self.assertIn("CONFIG_TCP_CONG_BBR=y\n", (DEVICE / "kernel/config.d/bbr.config").read_text())
 
 
+class SysctlTest(unittest.TestCase):
+    def test_the_three_switches_are_off_at_boot(self):
+        for knob in ("nmi_watchdog", "sched_schedstats", "sched_autogroup_enabled"):
+            self.assertIn("on boot\n    write /proc/sys/kernel/%s 0\n" % knob, RC)
+
+
 class InstallTest(unittest.TestCase):
     def test_init_reads_it_beside_init_pc_rc(self):
         # init reads every .rc in /vendor/etc/init; init.pc.rc (in init/hw) stays as it is.

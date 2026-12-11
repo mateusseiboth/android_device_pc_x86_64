@@ -3,6 +3,7 @@
 // from the binder thread, the property watcher and the uevent watcher.
 #pragma once
 
+#include "Boost.h"
 #include "ChargeLimit.h"
 #include "CpuTuning.h"
 #include "DeviceTuning.h"
@@ -13,6 +14,9 @@
 #include "SavedKnob.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <map>
 
 #include <memory>
 #include <mutex>
@@ -63,6 +67,11 @@ constexpr char kBatteryTunedProp[] = "vendor.pc.power.battery_tuned";
 // that lets a restarted HAL give back the real value. Lives until reboot, like the kernel's state.
 constexpr char kHwpDynamicBoostOriginalProp[] = "vendor.pc.power.hwp_boost_original";
 constexpr char kC1DemotionOriginalProp[] = "vendor.pc.power.c1_demotion_original";
+// What amd-pstate's epp_boost held before the HAL first wrote it, and what each policy's
+// scaling_min_freq held before power saving raised the floor's freedom (one property per policy,
+// the prefix plus its name, "policy0"). Same idea as the two above.
+constexpr char kEppBoostOriginalProp[] = "vendor.pc.power.epp_boost_original";
+constexpr char kMinFreqOriginalPrefix[] = "vendor.pc.power.min_freq_original.";
 // The Intel GPU cap in effect, "card0:i915:75" (percent of the original maximum, 100 is no cap), empty without one.
 // `logcat -s PowerPcGpuCap` has the frequencies written.
 constexpr char kGpuCapProp[] = "vendor.pc.power.gpu_cap";
@@ -80,6 +89,16 @@ class Controller {
     // On the HAL's stop: puts back what was changed on the way, the GPU's maximum frequency.
     void restore();
 
+    // Raises the CPU's response for this long (Android's boosts, ADPF sessions that overran their
+    // target). Nothing in the saving profile, which is the point of it.
+    void requestBoost(std::chrono::milliseconds duration);
+
+    // Whether this PC has a CPU setting the boosts can move.
+    bool canBoost();
+
+    // The state `dumpsys android.hardware.power.IPower/default` shows: profile, boosts, knobs.
+    std::string describe();
+
     // Whether battery saver has a profile to switch to on this PC.
     bool canSave();
 
@@ -94,6 +113,10 @@ class Controller {
     void updateTurbo();
     void updateCStates();
     void updateCpuSavings();
+    void updateEppBoost();
+    void updateMinFrequency();
+    void startBoost();
+    void endBoost();
     void updateGpuCap();
     void updateFanCurve(bool force);
     void updatePowerLimits();
@@ -116,6 +139,13 @@ class Controller {
     DeviceTuning tuning_;
     std::vector<SavedKnob> cpuSavings_;
     GpuCap gpuCap_;
+    SavedKnob eppBoost_;
+    std::map<std::string, SavedKnob> minFrequencies_;  // policy directory -> its scaling_min_freq
+    bool boosting_ = false;
+    std::atomic<int64_t> boostRequests_{0};
+    int64_t boostsStarted_ = 0;
+    // Last: its thread calls startBoost and endBoost, which use everything above.
+    std::unique_ptr<Booster> booster_;
 };
 
 }  // namespace pc::power

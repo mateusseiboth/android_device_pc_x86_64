@@ -32,6 +32,11 @@ struct ProfileValues {
     CoreEpp eppBattery;
     CoreEpp eppAc;
     std::vector<std::string> platform;
+    // amd-pstate's epp_boost: only the balanced profile asks for it (the others are at the ends
+    // of the scale already, or save power).
+    const char* eppBoost;
+    // Whether Android's boosts and hint sessions raise the CPU's response in this profile.
+    bool boosts;
 };
 
 const std::array<ProfileValues, 3>& profileTable() {
@@ -41,19 +46,25 @@ const std::array<ProfileValues, 3>& profileTable() {
              {"balance_performance", "default"},
              {{"balance_power"}, {"power"}},
              {{"balance_performance"}, {"balance_power"}},
-             {"balanced"}},
+             {"balanced"},
+             "1",
+             true},
             {Profile::kSaving,
              "saving",
              {"power", "balance_power"},
              {{"power"}, {"power"}},
              {{"power"}, {"power"}},
-             {"low-power", "quiet", "cool"}},
+             {"low-power", "quiet", "cool"},
+             "0",
+             false},
             {Profile::kPerformance,
              "performance",
              {"performance"},
              {{"performance"}, {"balance_performance"}},
              {{"performance"}, {"balance_performance"}},
-             {"performance", "balanced-performance"}},
+             {"performance", "balanced-performance"},
+             "0",
+             true},
     }};
     return table;
 }
@@ -63,16 +74,6 @@ const ProfileValues& valuesOf(Profile profile) {
         if (values.profile == profile) return values;
     }
     return profileTable()[0];
-}
-
-std::vector<std::string> cpuPolicies() {
-    std::vector<std::string> policies;
-    for (const std::string& name : listDir(kCpuPolicies)) {
-        if (android::base::StartsWith(name, "policy")) {
-            policies.push_back(std::string(kCpuPolicies) + "/" + name);
-        }
-    }
-    return policies;
 }
 
 std::vector<std::string> eppWanted(const ProfileValues& values, CoreClass core, bool onBattery) {
@@ -95,13 +96,23 @@ std::string platformChoice(const ProfileValues& values) {
 
 bool canApply(const ProfileValues& values) {
     if (!platformChoice(values).empty()) return true;
-    for (const std::string& policy : cpuPolicies()) {
+    for (const std::string& policy : listCpuPolicies()) {
         if (!eppChoice(policy, values, false).empty()) return true;
     }
     return false;
 }
 
 }  // namespace
+
+std::vector<std::string> listCpuPolicies() {
+    std::vector<std::string> policies;
+    for (const std::string& name : listDir(kCpuPolicies)) {
+        if (android::base::StartsWith(name, "policy")) {
+            policies.push_back(std::string(kCpuPolicies) + "/" + name);
+        }
+    }
+    return policies;
+}
 
 const char* profileName(Profile profile) {
     return valuesOf(profile).name;
@@ -122,15 +133,28 @@ std::vector<Profile> availableProfiles() {
     return profiles;
 }
 
-void applyProfile(Profile profile, bool onBattery) {
+const char* profileEppBoost(Profile profile) {
+    return valuesOf(profile).eppBoost;
+}
+
+bool profileBoosts(Profile profile) {
+    return valuesOf(profile).boosts;
+}
+
+void applyEpp(Profile profile, bool onBattery) {
     const ProfileValues& values = valuesOf(profile);
-    LOG(INFO) << "profile " << values.name << (onBattery ? " on battery" : " on AC");
     // intel_pstate refuses an EPP other than performance while the CPU runs the performance
     // governor; that refusal is logged and the platform profile still applies.
-    for (const std::string& policy : cpuPolicies()) {
+    for (const std::string& policy : listCpuPolicies()) {
         const std::string epp = eppChoice(policy, values, onBattery);
         if (!epp.empty()) writeValue(policy + "/energy_performance_preference", epp);
     }
+}
+
+void applyProfile(Profile profile, bool onBattery) {
+    const ProfileValues& values = valuesOf(profile);
+    LOG(INFO) << "profile " << values.name << (onBattery ? " on battery" : " on AC");
+    applyEpp(profile, onBattery);
     const std::string platform = platformChoice(values);
     if (!platform.empty()) writeValue(kPlatformProfile, platform);
 }

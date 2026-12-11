@@ -16,6 +16,7 @@ namespace {
 constexpr char kNoTurbo[] = "/sys/devices/system/cpu/intel_pstate/no_turbo";
 constexpr char kBoost[] = "/sys/devices/system/cpu/cpufreq/boost";
 constexpr char kCpus[] = "/sys/devices/system/cpu";
+constexpr char kAmdPstateStatus[] = "/sys/devices/system/cpu/amd_pstate/status";
 
 // The deepest exit latency each choice allows. Light keeps C1 to about C6 (Intel's package C8 and
 // C10 take 200 us and more); shallow keeps polling, C1 and C1E.
@@ -55,6 +56,10 @@ std::vector<std::string> idleStates() {
 
 bool hasTurboControl() {
     return exists(kNoTurbo) || exists(kBoost);
+}
+
+bool hasEppBoost() {
+    return exists(kEppBoost) && readValue(kAmdPstateStatus) == "active";
 }
 
 void applyTurbo(bool enabled) {

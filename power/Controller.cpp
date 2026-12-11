@@ -1,6 +1,8 @@
 #include "Controller.h"
 
+#include "CpuTuning.h"
 #include "PowerSupply.h"
+#include "Sysfs.h"
 
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
@@ -35,13 +37,16 @@ std::optional<int> fixedCapOf(const std::vector<std::unique_ptr<ChargeLimiter>>&
 
 }  // namespace
 
-Controller::Controller() : tuning_(!GetBoolProperty(kBatteryTunedProp, false)) {
+Controller::Controller()
+    : tuning_(!GetBoolProperty(kBatteryTunedProp, false)),
+      eppBoost_("amd-pstate epp boost", kEppBoost, kEppBoostOriginalProp) {
     // intel_pstate's HWP boost raises the clock on every wake up: off while saving.
     cpuSavings_.emplace_back("hwp dynamic boost", kHwpDynamicBoost,
                               kHwpDynamicBoostOriginalProp);
     // C1 demotion lets the hardware turn a deep sleep request into C1: off while saving, so the
     // deep states are honored.
     cpuSavings_.emplace_back("C1 demotion", kC1Demotion, kC1DemotionOriginalProp);
+    booster_ = std::make_unique<Booster>([this] { startBoost(); }, [this] { endBoost(); });
 }
 
 void Controller::update(bool devicesChanged) {
@@ -53,6 +58,8 @@ void Controller::update(bool devicesChanged) {
     updateTurbo();
     updateCStates();
     updateCpuSavings();
+    updateEppBoost();
+    updateMinFrequency();
     updateGpuCap();
     updateFanCurve(profileApplied || devicesChanged);
     updatePowerLimits();
@@ -64,6 +71,8 @@ void Controller::setLowPower(bool enabled) {
     lowPower_ = enabled;
     const bool profileApplied = updateProfile(false);
     updateCpuSavings();
+    updateEppBoost();
+    updateMinFrequency();
     updateGpuCap();
     updateFanCurve(profileApplied);
 }
@@ -71,6 +80,59 @@ void Controller::setLowPower(bool enabled) {
 void Controller::restore() {
     std::lock_guard<std::mutex> lock(mutex_);
     gpuCap_.restore();
+    eppBoost_.set(std::nullopt);
+    for (auto& [policy, knob] : minFrequencies_) knob.set(std::nullopt);
+}
+
+void Controller::requestBoost(std::chrono::milliseconds duration) {
+    boostRequests_++;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!appliedProfile_ || !profileBoosts(*appliedProfile_)) return;
+    }
+    booster_->request(duration);
+}
+
+std::string Controller::describe() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string profile = appliedProfile_ ? profileName(*appliedProfile_) : "none";
+    std::string text = "profile: " + profile + (lowPower_ ? " (battery saver)" : "") + "\n";
+    text += "boosts allowed: " +
+            std::string(appliedProfile_ && profileBoosts(*appliedProfile_) ? "yes" : "no") + "\n";
+    text += "boosting now: " + std::string(boosting_ ? "yes" : "no") + "\n";
+    text += "boost requests: " + std::to_string(boostRequests_) + "\n";
+    text += "boosts started: " + std::to_string(boostsStarted_) + "\n";
+    text += "epp_boost: " + (hasEppBoost() ? readValue(kEppBoost) : std::string("none")) + "\n";
+    text += "epp of policy0: " +
+            readValue("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference") + "\n";
+    text += "min freq of policy0: " +
+            readValue("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq") + "\n";
+    return text;
+}
+
+bool Controller::canBoost() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !profiles_.empty();
+}
+
+void Controller::startBoost() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!appliedProfile_ || !profileBoosts(*appliedProfile_)) return;
+    LOG(INFO) << "boost on";
+    boosting_ = true;
+    boostsStarted_++;
+    // The performance profile's EPP, on AC's side of a hybrid CPU: this is for responsiveness.
+    applyEpp(Profile::kPerformance, false);
+    updateEppBoost();
+}
+
+void Controller::endBoost() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!boosting_) return;
+    LOG(INFO) << "boost off";
+    boosting_ = false;
+    if (appliedProfile_) applyEpp(*appliedProfile_, appliedOnBattery_.value_or(false));
+    updateEppBoost();
 }
 
 bool Controller::canSave() {
@@ -110,6 +172,8 @@ bool Controller::updateProfile(bool force) {
     applyProfile(target, onBattery);
     appliedProfile_ = target;
     appliedOnBattery_ = onBattery;
+    // A boost in progress stays on top of the new profile, unless this one does not boost.
+    if (boosting_ && profileBoosts(target)) applyEpp(Profile::kPerformance, false);
     return true;
 }
 
@@ -167,6 +231,29 @@ void Controller::updateCpuSavings() {
     const bool saving = appliedProfile_ == Profile::kSaving ||
                         (appliedProfile_ == Profile::kBalanced && isOnBattery());
     for (SavedKnob& knob : cpuSavings_) knob.apply(saving);
+}
+
+void Controller::updateEppBoost() {
+    if (!appliedProfile_ || !hasEppBoost()) return;
+    // A boost turns it on whatever the profile says; the end of the boost gives the profile's back.
+    const bool boostsNow = boosting_ && profileBoosts(*appliedProfile_);
+    eppBoost_.set(std::string(boostsNow ? "1" : profileEppBoost(*appliedProfile_)));
+}
+
+// Power saving lets every policy go down to the CPU's lowest frequency; the other profiles keep the
+// floor the driver started with (amd-pstate raises it to the lowest non-linear frequency).
+void Controller::updateMinFrequency() {
+    if (!appliedProfile_) return;
+    const bool saving = *appliedProfile_ == Profile::kSaving;
+    for (const std::string& policy : listCpuPolicies()) {
+        const std::string name = policy.substr(policy.rfind('/') + 1);
+        auto knob = minFrequencies_.try_emplace(policy, "min frequency of " + name,
+                                                policy + "/scaling_min_freq",
+                                                kMinFreqOriginalPrefix + name);
+        const std::string lowest = readValue(policy + "/cpuinfo_min_freq");
+        const bool lowered = saving && !lowest.empty();
+        knob.first->second.set(lowered ? std::optional<std::string>(lowest) : std::nullopt);
+    }
 }
 
 namespace {

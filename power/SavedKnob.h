@@ -19,6 +19,10 @@ class SavedKnob {
     // saving, since the previous HAL may have died with the knob off. Does nothing when the file is missing, and when the state did not change.
     void apply(bool saving);
 
+    // Writes the value, or gives the original back when there is none. Same rules as apply, which is
+    // set("0") while saving and set(nullopt) otherwise.
+    void set(const std::optional<std::string>& value);
+
   private:
     void findOriginal();
     void recordOriginal();
@@ -28,7 +32,7 @@ class SavedKnob {
     std::string originalProp_;
     std::optional<std::string> original_;
     bool recorded_ = false;  // the property holds the original
-    std::optional<bool> applied_;
+    std::optional<std::optional<std::string>> applied_;  // what was last asked for
 };
 
 }  // namespace pc::power

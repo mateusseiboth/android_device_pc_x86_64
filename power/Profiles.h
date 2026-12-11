@@ -19,6 +19,19 @@ Profile parseProfile(const std::string& name);
 // machine has neither EPP nor a platform profile.
 std::vector<Profile> availableProfiles();
 
+// Every cpufreq policy directory (/sys/devices/system/cpu/cpufreq/policyN).
+std::vector<std::string> listCpuPolicies();
+
+// What the profile asks of amd-pstate's epp_boost ("1" or "0").
+const char* profileEppBoost(Profile profile);
+
+// Whether boosts and hint sessions raise the CPU's response in this profile.
+bool profileBoosts(Profile profile);
+
+// Only the CPUs' energy_performance_preference, as applyProfile writes it (the boosts take this
+// route, so the firmware's platform profile and its fans stay as they are).
+void applyEpp(Profile profile, bool onBattery);
+
 // On a hybrid CPU the performance cores and the efficient cores get their own EPP, and the balanced
 // profile asks for less on battery.
 void applyProfile(Profile profile, bool onBattery);

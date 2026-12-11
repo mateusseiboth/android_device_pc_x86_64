@@ -14,6 +14,9 @@ vendor.pc.power.gpu_cap u:object_r:vendor_pc_power_prop:s0 exact string
 # What hwp_dynamic_boost and intel_c1_demotion held before the HAL first turned them off.
 vendor.pc.power.hwp_boost_original u:object_r:vendor_pc_power_prop:s0 exact string
 vendor.pc.power.c1_demotion_original u:object_r:vendor_pc_power_prop:s0 exact string
+# What amd-pstate's epp_boost held, and each policy's scaling_min_freq (the prefix plus "policyN"), before the HAL wrote them.
+vendor.pc.power.epp_boost_original u:object_r:vendor_pc_power_prop:s0 exact string
+vendor.pc.power.min_freq_original. u:object_r:vendor_pc_power_prop:s0 prefix string
 vendor.pc.power.turbo u:object_r:vendor_pc_power_prop:s0 exact bool
 vendor.pc.power.cstates u:object_r:vendor_pc_power_prop:s0 exact bool
 vendor.pc.power.fan_curve u:object_r:vendor_pc_power_prop:s0 exact bool

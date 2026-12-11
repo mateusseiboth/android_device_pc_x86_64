@@ -18,3 +18,18 @@ on property:persist.vendor.pc.tcp_bbr=1
 
 on property:persist.vendor.pc.tcp_bbr=0
     write /proc/sys/net/ipv4/tcp_congestion_control cubic
+
+# The NMI watchdog wakes every CPU out of its idle state to check that none is stuck: nothing here reads
+# its report. 0 on the AMD test PC: about 0.05 W together with the next two, inside the noise.
+on boot
+    write /proc/sys/kernel/nmi_watchdog 0
+
+# Per-task scheduler statistics (Fedora turns them on) that nothing on the device reads: perfetto and
+# uid_sys_stats do not need them.
+on boot
+    write /proc/sys/kernel/sched_schedstats 0
+
+# Autogroup groups tasks by terminal session, for desktop Linux; Android groups apps with its own
+# cgroups (top-app, foreground, background), and a second grouping on top only gets in the way.
+on boot
+    write /proc/sys/kernel/sched_autogroup_enabled 0
