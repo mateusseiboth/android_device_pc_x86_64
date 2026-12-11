@@ -1948,8 +1948,19 @@ Both are in `/product/app` (`PcBackTalk`, `PcEspeak`) and keep their upstream si
 - **Ctrl+Alt+Z** starts BackTalk: `PcBackTalkFrameworkOverlay` (`editions/`) sets `config_defaultAccessibilityService` to
   `fyi.quin.backtalk/com.google.android.marvin.talkback.TalkBackService`. It is only the shortcut target: BackTalk stays
   off until the person uses the shortcut or turns it on in Settings > Accessibility.
-- eSpeak NG is the default voice: with no `tts_default_synth` set Android takes the highest ranked engine of the system
-  image, and eSpeak NG is the only one in the microG edition. A choice in Settings > Accessibility > Text-to-speech wins.
+- eSpeak NG is the default voice: `PcPreferredApps` (`SpeechEngine`) sets `tts_default_synth` to it once per person when
+  nothing was chosen (with no value Android would take the highest ranked engine, and eSpeak NG is the only one in the
+  microG edition). A choice in Settings > Accessibility > Text-to-speech wins.
+- eSpeak NG needs two things on disk, or it is mute (BackTalk starts and says nothing, 20261211-0956):
+  - Its JNI library. Its manifest has `extractNativeLibs=true` and `android_app_import` never unpacks libraries, so the
+    service died with `UnsatisfiedLinkError: libttsespeak.so not found` ("eSpeak keeps stopping"). `fetch_a11y.sh` pulls
+    `lib/x86_64/libttsespeak.so` out of the APK and `a11y.mk` copies it to `/product/app/PcEspeak/lib/x86_64/`.
+  - Its voice data (`espeak-ng-data`, all languages including Russian), which it unpacks from its APK into its own
+    device protected storage only when its install screen (`DownloadVoiceData`) runs. Its service asks for that screen
+    from the background and Android refuses, so nobody ever saw it. At each person's first start (and after each
+    update of the app) `PcPreferredApps` opens that screen once; it unpacks in a second or two and closes by itself,
+    with no touch. Works on the live stick too. Clearing eSpeak NG's data in Settings removes the voice data until the
+    next update of the app: open eSpeak NG once to unpack it again.
 - The Google apps edition hides both (`GAPPS_HIDDEN` in `addons/make_addon.py`), leaves the overlay off
   (`editions/overlay-config-google.xml`) and keeps TalkBack and Google's voice from the Googlebook image (#156).
 - The APKs are never in git. `a11y/fetch_a11y.sh` downloads the pinned releases (size and sha256 in the script) into the

@@ -4,8 +4,13 @@
 # The Google apps edition hides both (addons/make_addon.py GAPPS_HIDDEN) and keeps TalkBack and Google's
 # voice; its overlay-config.xml leaves PcBackTalkFrameworkOverlay off.
 #
-# eSpeak NG needs no setting: with no tts_default_synth set, Android picks the highest ranked engine of the
-# system image (TtsEngines.getHighestRankedEngineName), and in the microG edition eSpeak NG is the only one.
+# eSpeak NG: its manifest asks Android to unpack the JNI library (extractNativeLibs=true) and android_app_import
+# never does, so fetch_a11y.sh pulls libttsespeak.so out of the APK and it is copied to where a system app's
+# libraries live. Its voice data (espeak-ng-data) is unpacked at the first start by PcPreferredApps
+# (editions/PcPreferredApps, SpeechEngine), which also sets tts_default_synth when nothing was chosen. Without the
+# data or the library the engine is mute.
+# Without that setting Android would pick the highest ranked engine of the system image anyway, and in the
+# microG edition eSpeak NG is the only one.
 
 PC_A11Y_DIR := vendor/pc-a11y-local
 
@@ -13,6 +18,9 @@ ifneq ($(wildcard $(PC_A11Y_DIR)/Android.bp),)
 PRODUCT_PACKAGES += \
     PcBackTalk \
     PcEspeak
+
+PRODUCT_COPY_FILES += \
+    $(PC_A11Y_DIR)/libttsespeak-x86_64.so:$(TARGET_COPY_OUT_PRODUCT)/app/PcEspeak/lib/x86_64/libttsespeak.so
 endif
 
 # Always built: editions/overlay-config.xml names it, and every overlay it names must be in /system/overlay.

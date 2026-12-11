@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Each person's start: their default apps and accessibility shortcut default, off the main thread. */
+/** Each person's start: their default apps and accessibility shortcut default and speech engine, off the main thread. */
 public final class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -16,6 +16,7 @@ public final class BootReceiver extends BroadcastReceiver {
             try {
                 PreferredApps.applyIfChanged(context);
                 ShortcutTarget.restoreDefaultIfEmpty(context);
+                SpeechEngine.prepare(context);
             } finally {
                 result.finish();
             }
