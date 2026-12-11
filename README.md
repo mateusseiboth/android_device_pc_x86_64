@@ -1031,6 +1031,10 @@ and `PM: active wakeup source: ...`), the line `woken by no device` never gave.
     `echo ON > /sys/kernel/debug/vgaswitcheroo/switch`, then `echo DIS > ...`, as root in the Terminal, for an
     external screen. Check with `apple_gmux.igd=1`: `cat /sys/kernel/debug/vgaswitcheroo/switch` shows
     `IGD:+:Pwr` and `DIS: :Off`; `dmesg | grep -i gmux` has "switching the panel to the integrated GPU".
+    The switched-off GPU's HDMI audio controller used to make `pc-audio.sh` hang (#277): unbinding it never ended
+    (the kernel kept its card locked, patch `0039`), so the speakers had no sound and the PC could not power off.
+    The kernel now unbinds it, and `pc-audio.sh` leaves a powered-off controller unbound, so the built-in sound card
+    is card 0 (`cat /proc/asound/cards`).
   - *Any other AMD discrete GPU* that drives no screen and is not the boot GPU gets `power/control` `auto` (GPU,
     its audio function and the bridge above), so amdgpu or radeon runtime-suspends it while nothing uses it
     (D3cold where the board has `_PR3`). `/sys/bus/pci/devices/<addr>/power/runtime_status` shows `suspended`.

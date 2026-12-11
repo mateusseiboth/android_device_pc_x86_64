@@ -1,0 +1,31 @@
+From: LineageOS for PCs (issue #277)
+Subject: [PATCH] ALSA: hda: unbinding a controller that vga_switcheroo switched off no longer hangs
+
+A hybrid laptop's GPU audio controller that vga_switcheroo switched off holds the card's pseudo device
+lock (card->shutdown = 1, snd_hda_lock_devices()). Unbinding it ran snd_card_free(), whose
+snd_card_disconnect() returns at once on a card that is already shut down: card_dev was never deleted,
+its reference never dropped, and snd_card_free() waited for the release for ever with the device lock
+held. The unbind never ended and the PC could not power off (MacBook Pro with apple_gmux.igd=1).
+Unlock the card before freeing it.
+
+---
+diff --git a/sound/hda/controllers/intel.c b/sound/hda/controllers/intel.c
+index 28c55c5a2..243862667 100644
+--- a/sound/hda/controllers/intel.c
++++ b/sound/hda/controllers/intel.c
+@@ -2458,6 +2458,15 @@ static void azx_remove(struct pci_dev *pci)
+ 
+ 		clear_bit(chip->dev_index, probed_devs);
+ 		pci_set_drvdata(pci, NULL);
++		/* vga_switcheroo disabled this controller with the pseudo
++		 * device lock (card->shutdown = 1). snd_card_disconnect()
++		 * returns early on a card that is already shut down, never
++		 * drops the reference of device_add() and snd_card_free()
++		 * waits for it forever. Unlock before freeing the card.
++		 */
++		if (use_vga_switcheroo(hda) && chip->disabled &&
++		    hda->probe_continued)
++			snd_hda_unlock_devices(&chip->bus);
+ 		snd_card_free(card);
+ 	}
+ }

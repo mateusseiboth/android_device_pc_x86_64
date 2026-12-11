@@ -104,6 +104,8 @@ wait_for_card0() {
 }
 
 # Unbinds the devices of cards 0..N, binds card N's first (it gets 0), then the others.
+# A controller that vga_switcheroo powered off (a MacBook's NVIDIA HDMI audio with apple_gmux.igd=1, #277) is
+# unbound for good: it has no codec to answer, and probing it again would read a powered-off device.
 move_to_card0() {
     analog_device=$(readlink -f "/sys/class/sound/card$1/device")
     analog_driver=$(readlink -f "/sys/class/sound/card$1/device/driver")
@@ -112,8 +114,9 @@ move_to_card0() {
         device=$(readlink -f "/sys/class/sound/card$n/device")
         driver=$(readlink -f "/sys/class/sound/card$n/device/driver")
         [ -n "$driver" ] || continue
+        powered_off=$(cat "$device/power_state" 2>/dev/null)
         echo "${device##*/}" > "$driver/unbind"
-        [ "$n" = "$1" ] || others="$others $driver/bind:${device##*/}"
+        [ "$n" = "$1" ] || [ "$powered_off" = D3cold ] || others="$others $driver/bind:${device##*/}"
     done
     echo "${analog_device##*/}" > "$analog_driver/bind"
     wait_for_card0
