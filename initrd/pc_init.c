@@ -1981,11 +1981,17 @@ static size_t format_kmsg(const char *record, size_t len, char *out, size_t cap)
 	return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 
+/* Every second at first, where a boot that hangs shows itself; afterwards every SLOW_SYNC_SECONDS: on a hard
+ * disk each sync is a journal commit and a cache flush that every app's own write waits behind (#229). */
+#define FAST_SYNC_SECONDS 60
+#define SLOW_SYNC_SECONDS 10
+
 static void copy_kmsg(int kmsg, int out)
 {
 	char record[8192], line[8400];
 	size_t written = 0;
-	time_t synced = time(NULL);
+	time_t started = time(NULL);
+	time_t synced = started;
 	struct pollfd pfd = { .fd = kmsg, .events = POLLIN };
 	while (written < KMSG_MAX) {
 		if (poll(&pfd, 1, 1000) > 0) {
@@ -1996,9 +2002,11 @@ static void copy_kmsg(int kmsg, int out)
 			if (len && write(out, line, len) == (ssize_t)len)
 				written += len;
 		}
-		if (time(NULL) != synced) {
+		time_t now = time(NULL);
+		time_t every = now - started < FAST_SYNC_SECONDS ? 1 : SLOW_SYNC_SECONDS;
+		if (now - synced >= every) {
 			fdatasync(out);
-			synced = time(NULL);
+			synced = now;
 		}
 	}
 	fdatasync(out);
@@ -2027,6 +2035,26 @@ static void start_kernel_log(void)
 		close(kmsg);
 	if (out >= 0)
 		close(out);
+}
+
+/* Hard disks on the BFQ scheduler from the start of the boot (pc-drivers.sh only does it 15 s in, after the
+ * system and the APEXes were read on the kernel's default one). Flash disks keep theirs. #229 */
+static void use_bfq_on_hard_disks(void)
+{
+	DIR *d = opendir("/sys/block");
+	for (struct dirent *e; d && (e = readdir(d));) {
+		char path[PATH_MAX], rotational[8];
+		if (strncmp(e->d_name, "sd", 2))
+			continue;
+		snprintf(path, sizeof path, "/sys/block/%s/queue/rotational", e->d_name);
+		read_file(path, rotational, sizeof rotational);
+		if (rotational[0] != '1')
+			continue;
+		snprintf(path, sizeof path, "/sys/block/%s/queue/scheduler", e->d_name);
+		write_text(path, "bfq");
+	}
+	if (d)
+		closedir(d);
 }
 
 static int stage1(void)
@@ -2062,6 +2090,7 @@ static int stage1(void)
 	if (updated && make_plan(p.root, &o, &p))
 		halt_with("the updated system is missing");
 
+	use_bfq_on_hard_disks();
 	if (mount_root(&p))
 		halt_with("cannot mount the system");
 	if (mount_data(&o, &p))

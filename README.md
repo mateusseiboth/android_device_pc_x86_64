@@ -601,7 +601,7 @@ A live ISO written as is (a raw copy, from a phone for example) is read-only, so
 logs. When `pc-init` cannot remount the stick read-write, it looks for **another removable disk** (USB stick or
 SD card, any disk other than the one holding the ISO) with a FAT32 or exFAT partition, waits up to 5 seconds for
 USB to show up, mounts the first one it finds and keeps the same `lineage-pc-logs` folder there: `boot-1` to
-`boot-3` with `kernel.txt`, the logcat files and `boot_id`, flushed every second, so a boot loop or a hard
+`boot-3` with `kernel.txt`, the logcat files and `boot_id`, flushed every second for the first minute and every 10 seconds after it (a hard disk waits behind each flush), so a boot loop or a hard
 power-off keeps them. It also writes a `README.txt` in the folder. With no such disk after 2 seconds, the console asks where to save the logs. The menu lists every partition
 the logs can go to, internal disks included (FAT32, exFAT, ext4, NTFS), each as the kind of disk (USB stick,
 SD card, internal disk and its model), size, file system and partition label. The first entry, **Do not save the
