@@ -764,11 +764,15 @@ counts as done. It logs to logcat as `pc-typecover`. `kernel/patches-on-surface/
 `USB_QUIRK_DELAY_INIT`, which linux-surface gives the Surface Go 3 cover (`045e:09b5`) for the same failure (#1059).
 A Go 2 can also come with the Go 3 cover (`045e:09b5`, its inputs named `Microsoft Surface Keyboard ...`): the
 script watches either one. A cover that lost the request can also answer nothing at all, with no motion to wait
-for, so the script connects the cover again once at boot and again after every resume from sleep or cut-short sleep (the
-counts in `/sys/power/suspend_stats/success` and `fail` grow), and logs `boot:` or `resumed from sleep:` as `pc-typecover`.
-Kernel patch 0036 leaves out hid-multitouch's suspend request for these covers: the cover does not answer it,
-usbhid waited 10 s, failed the suspend (`usbhid 1-7:1.3: suspend error -5`) and the Surface Go 2 woke up by
-itself 10 to 15 s after going to sleep, with the touchpad dead (#238, #270).
+for, so the script connects the cover again once at boot and again after every resume from a sleep that went through (the
+count in `/sys/power/suspend_stats/success` grows; a cut-short sleep does not count, because connecting the cover again
+made its new keyboard send a key that woke the tablet seconds after it slept, #270), and logs `boot:` or `resumed from sleep:` as `pc-typecover`.
+`kernel/patches-on-surface/0004-*` leaves out hid-multitouch's own suspend request for these covers. The cover also never
+answers some of the requests hid-multitouch queues as it binds, and usbhid waited 10 s for the queue to empty, failed the
+suspend (`usbhid 1-7:1.3: suspend error -5`) and the Surface Go 2 woke up by itself 10 to 15 s after going to sleep:
+`kernel/patches/0036-*` drops what is left in that queue for `045e:096f` and `045e:09b5` instead of waiting (#238, #270).
+`kernel/patches/0037-*` makes the kernel log which wakeup source aborted a sleep (`PM: Wakeup pending, aborting suspend`
+and `PM: active wakeup source: ...`), the line `woken by no device` never gave.
 
 ## Hardware support
 

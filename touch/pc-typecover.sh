@@ -77,13 +77,13 @@ find_cover() {
     usb_of "$hid"
 }
 
-# Every resume from sleep, and every sleep that was cut short (a failed suspend leaves the cover as dead as a
-# resume does): the counts in suspend_stats grow. The cover connects again once its USB port is back, as a
-# person detaching and attaching it would.
+# Every resume from sleep: the count in suspend_stats grows. The cover connects again once its USB port is back,
+# as a person detaching and attaching it would. Only a sleep that went through counts: a sleep cut short (the
+# alarm clock, a wake event) leaves the cover as it was, and connecting it again then made the new keyboard
+# send a key that woke the tablet seconds after it went to sleep, and the next sleep fail again (#270).
 count_sleeps() {
     read -r ok 2>/dev/null < "$sysfs/power/suspend_stats/success" || return 1
-    read -r fail 2>/dev/null < "$sysfs/power/suspend_stats/fail"
-    echo "$ok/$fail"
+    echo "$ok"
 }
 
 watch_resume() {

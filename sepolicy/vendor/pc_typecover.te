@@ -16,3 +16,6 @@ allow pc_typecover sysfs:file w_file_perms;
 # The mouse input's /dev/input/eventN, read only.
 allow pc_typecover input_device:dir r_dir_perms;
 allow pc_typecover input_device:chr_file r_file_perms;
+
+# /sys/power/suspend_stats/success: the count of sleeps that went through, read to connect the cover again after one.
+r_dir_file(pc_typecover, sysfs_suspend_stats)

@@ -1,0 +1,46 @@
+From: LineageOS for PCs (issue #238, #270)
+Subject: [PATCH] HID: usbhid: the Surface Go Type Covers do not hold up the sleep
+
+A Surface Go 2 with its Type Cover (045e:09b5) failed every sleep after 10 s, even with
+hid-multitouch's own suspend request skipped:
+
+  hid-multitouch 0003:045E:09B5.000B: usb_submit_urb(ctrl) failed: -1
+  usbhid 1-7:1.3: suspend error -5
+  PM: Some devices failed to suspend, or early wake event detected
+
+The cover never answers some of the control requests hid-multitouch queues while it binds, so the
+request stays in the control queue and usbhid_wait_io() runs into its 10 s timeout. The sleep is then
+aborted and the tablet wakes up by itself, and Android tries again (0 successful sleeps in 14 tries).
+The cover sleeps with its USB port anyway, so for 045e:096f and 045e:09b5 a request left in the queue
+is dropped by hid_cease_io() instead of waited for.
+
+---
+--- a/drivers/hid/usbhid/hid-core.c
++++ b/drivers/hid/usbhid/hid-core.c
+@@ -1595,6 +1595,17 @@
+ 	return status;
+ }
+ 
++/*
++ * The Surface Go and Go 2 Type Covers (045e:096f, 045e:09b5) never answer some control requests of
++ * hid-multitouch: the request stays queued, and the wait below made every sleep fail after 10 s
++ * ("usbhid: suspend error -5") with the PC awake again by itself. The cover sleeps with its USB port
++ * anyway, so a request left in the queue is dropped (hid_cease_io) instead of waited for.
++ */
++static bool usbhid_is_surface_go_cover(struct hid_device *hid)
++{
++	return hid->vendor == 0x045e && (hid->product == 0x096f || hid->product == 0x09b5);
++}
++
+ static int hid_suspend(struct usb_interface *intf, pm_message_t message)
+ {
+ 	struct hid_device *hid = usb_get_intfdata(intf);
+@@ -1632,7 +1643,7 @@
+ 		spin_lock_irq(&usbhid->lock);
+ 		set_bit(HID_SUSPENDED, &usbhid->iofl);
+ 		spin_unlock_irq(&usbhid->lock);
+-		if (usbhid_wait_io(hid) < 0)
++		if (!usbhid_is_surface_go_cover(hid) && usbhid_wait_io(hid) < 0)
+ 			status = -EIO;
+ 	}
+ 
