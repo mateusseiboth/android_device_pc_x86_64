@@ -1,0 +1,6 @@
+# The health HAL reads every supply's type, scope and present under /sys/class/power_supply. Those
+# files sit at paths that change with the hardware (ACPI0003 for the adapter, PNP0C0A for the battery,
+# ADP1, AC, BAT0, BAT1), which genfscon cannot name one by one, and unlabeled ones are plain sysfs
+# (#284). Without this, enforcing would read no adapter and no battery.
+r_dir_file(hal_health_default, sysfs)
+r_dir_file(hal_health_default, sysfs_batteryinfo)

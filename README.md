@@ -1348,6 +1348,8 @@ sleep): many laptops' firmware sends no event when the charge changes, and the l
 minutes behind. For batteries that report energy and power only (`energy_now`, `power_now`), it works out
 the charge and the current with the battery's voltage, so Settings and battery usage see the real
 capacity instead of a few mAh.
+A PC on the mains never shuts down for a low battery: a worn out battery that reads 0% and not charging
+only shows the level (BatteryService, #284). The HAL has its own sepolicy for `/sys/class/power_supply`.
 
 ## Power
 
