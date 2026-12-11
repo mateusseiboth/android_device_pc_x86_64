@@ -8,3 +8,4 @@ com.facebook.mlite
 com.instagram.android
 com.instagram.lite
 com.instagram.barcelona
+com.activision.callofduty.shooter
