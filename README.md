@@ -912,6 +912,9 @@ itself 10 to 15 s after going to sleep, with the touchpad dead (#238, #270).
 - **Wi-Fi**: nl80211 without a vendor HAL; the framework adds `wlan0` (Marvell's interface is renamed to it).
   The Wi-Fi hotspot runs on `hostapd` (`BOARD_HOSTAPD_DRIVER`, package `hostapd`) with its AIDL service
   `IHostapd/default`; without it the hotspot cannot start or change its settings.
+  With no vendor HAL there is no Wi-Fi plus hotspot concurrency: starting the hotspot tears the station down, and
+  `patches/packages/modules/Wifi` makes the framework tell the client mode manager, so Wi-Fi starts again when the
+  hotspot stops.
   P2P is off on `wlan0` (`wifi/wpa_supplicant_overlay.conf`): on adapters without a dedicated P2P device
   (ath9k, mwifiex, most USB adapters) the supplicant would otherwise register `wlan0` as its P2P interface
   and the framework could not add the station.
