@@ -126,8 +126,19 @@ PC_FIRMWARE_DIR ?= vendor/pc/firmware
 PC_FIRMWARE_LINKS_BP := $(wildcard $(PC_FIRMWARE_DIR)/Android.bp)
 PC_FIRMWARE_FILES := $(shell cd $(PC_FIRMWARE_DIR) 2>/dev/null && \
     find . $(if $(PC_FIRMWARE_LINKS_BP),-type f -not -path ./Android.bp,-xtype f) -printf '%P\n' | grep -v '[: ]')
+# Firmware linux-firmware does not have, kept in this repo (filtered out of the host's copy, so that the two
+# never copy to one path):
+# - brcm/brcmfmac43455-sdio.txt: the NVRAM of a BCM43455 SDIO Wi-Fi on a board with no NVRAM of its own. The
+#   chip starts without one and brcmfmac fails with "HT Avail timeout" (#294). It is the NVRAM of the Minix Neo
+#   Z83-4 (Atom Z8350, Ampak AP6255, 37.4 MHz crystal), which has no fixed MAC address.
+# - brcm/BCM4345C0.hcd: the Bluetooth patch of the BCM43455, which hci_bcm asks for (#294).
+PC_EXTRA_FIRMWARE := brcm/brcmfmac43455-sdio.txt brcm/BCM4345C0.hcd
+PC_FIRMWARE_FILES := $(filter-out $(PC_EXTRA_FIRMWARE),$(PC_FIRMWARE_FILES))
 PRODUCT_COPY_FILES += \
-    $(foreach f,$(PC_FIRMWARE_FILES),$(PC_FIRMWARE_DIR)/$(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(f))
+    $(foreach f,$(PC_FIRMWARE_FILES),$(PC_FIRMWARE_DIR)/$(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(f)) \
+    device/pc/pc_x86_64/wifi/firmware/brcmfmac43455-sdio.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac43455-sdio.txt \
+    device/pc/pc_x86_64/bluetooth/firmware/BCM4345C0.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4345C0.hcd \
+    device/pc/pc_x86_64/bluetooth/firmware/LICENCE.cypress:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/cypress-bt/LICENCE.cypress
 PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
 
 # Broadcom's wl (kernel/build_wl.sh) comes with a license that has to accompany every copy of it.
