@@ -939,7 +939,13 @@ and `PM: active wakeup source: ...`), the line `woken by no device` never gave.
   checked against its SHA-512 (it is never stored in git), and patched with `external/broadcom-wl`. Not shipped:
   b43's own firmware (Broadcom's license does not let it be redistributed), Apple's firmware for the T2 parts
   (BCM4377, 4378, 4387) and the NVRAM files named after a board with a space in its DMI name (Android's build
-  cannot copy them).
+  cannot copy them). The Mobile Demand Flex10A (BCM43455 on SDIO, Cherry Trail) has an NVRAM and a Bluetooth patch of its own, named
+  after it: `wifi/firmware/brcmfmac43455-sdio.mobiledemand-flex10a.txt` (the Minix Neo Z83-4 NVRAM, 37.4 MHz crystal,
+  no fixed MAC) and `bluetooth/firmware/BCM4345C0.mobiledemand-flex10a.hcd` (Cypress license in the same folder,
+  installed in `/vendor/etc/licenses/cypress-bt/`). `kernel/patches/0040` (brcmfmac DMI quirk) and `0041` (btbcm
+  board name from the DMI) make the two drivers ask for those names, and only on that board: other BCM43455 and
+  BCM4345C0 machines keep their own NVRAM (EFI or a file) and patch. Without the NVRAM brcmfmac stops with
+  `HT Avail timeout` and there is no `wlan0` (#294).
   **License of `wl`**: Broadcom's Software License Agreement (`lib/LICENSE.txt` in the tarball, shipped as
   `/vendor/etc/licenses/broadcom-wl/LICENSE.txt`) lets anyone distribute the software "complete, unmodified and
   only for use with a Broadcom Product", under that agreement and with a copy of it, and makes the distributor
