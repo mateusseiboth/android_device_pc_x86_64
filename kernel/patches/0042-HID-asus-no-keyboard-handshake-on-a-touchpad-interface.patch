@@ -1,0 +1,35 @@
+From: LineageOS for PCs (issue #288)
+Subject: [PATCH] HID: asus: no keyboard handshake on a touchpad interface (T100TA dock)
+
+The ASUS Transformer Book T100TA keyboard dock (0b05:17e0) reconnected to the USB bus about once a
+second, for as long as the tablet ran (288 times in one boot), so the keyboard and the touchpad never
+worked:
+
+  asus 0003:0B05:17E0.0003: Asus handshake 5d failed to send: -71
+  asus 0003:0B05:17E0.0003: Failed to initialize 0x5d: -71.
+  usb 1-3: USB disconnect, device number 3
+  asus 0003:0B05:17E0.0003: Asus failed to start multitouch: -71
+  asus 0003:0B05:17E0.0003: probe with driver asus failed with error -71
+
+hid-asus sends the keyboard handshake to every interface that has a report 0x5a, 0x5d or 0x5e. The
+dock's touchpad interface (number 2) has report 0x5d as its input report, so the handshake went to
+the touchpad, which the dock does not accept: it resets, the probe fails and the cycle starts again
+with the next enumeration. The touchpad interfaces (drvdata->tp) get no handshake now; the keyboard
+and consumer interfaces keep it.
+
+---
+--- a/drivers/hid/hid-asus.c
++++ b/drivers/hid/hid-asus.c
+@@ -1480,7 +1480,11 @@
+ 		return ret;
+ 	}
+ 
+-	for (int r = 0; r < ARRAY_SIZE(asus_report_id_init); r++) {
++	/*
++	 * The handshake is for keyboards. A touchpad interface has report 0x5d too, as its input report, and
++	 * the T100TA dock answers the handshake sent there by dropping off the USB bus (-71), over and over.
++	 */
++	for (int r = 0; !drvdata->tp && r < ARRAY_SIZE(asus_report_id_init); r++) {
+ 		if (asus_has_report_id(hdev, asus_report_id_init[r])) {
+ 			ret = asus_kbd_init(hdev, asus_report_id_init[r]);
+ 			if (ret < 0)
