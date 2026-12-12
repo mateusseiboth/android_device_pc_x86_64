@@ -1120,6 +1120,11 @@ and `PM: active wakeup source: ...`), the line `woken by no device` never gave.
   Settings > Connected devices > External displays shows the **Mirror built-in display** switch on every tab, the
   built-in one and each external display (`Settings.Secure.mirror_built_in_display`, global). The display manager
   switches extend and mirror while the cable stays in; mirrored output keeps the aspect ratio (letterbox) (#242).
+  Settings > Display > **Use only the external display** (`persist.sys.pc.display.external_only`) turns the built-in
+  screen off: when `drm_hwcomposer` starts with a monitor connected it does not attach the built-in panel (it turns
+  it off), so the monitor is the primary display, with its own size and touch screen. It applies at the next restart,
+  with the monitor connected. With no monitor at that start, or when the last one is unplugged, the built-in panel is
+  used, so the PC is never left without a screen (#283).
 - **Wake-ups**: `rootdir/pc-wakeup.sh` stops touchpads, touch screens, IIO sensors and the sensor hub behind them
   (light and proximity sensors woke a PC from S3 by themselves), USB devices that are not keyboards and wired network
   cards from waking a sleeping PC; a closed laptop wakes only from the power button or lid.
