@@ -17,6 +17,8 @@ constexpr uint32_t kSession = 0;
 constexpr int kRegisterWaitMs = 90000;
 constexpr int kAttachWaitMs = 30000;
 constexpr int kConnectWaitMs = 30000;
+constexpr int kIpWaitMs = 8000;
+constexpr int kIpPollMs = 500;
 constexpr int kMonitorMs = 3000;
 constexpr int kNoModemMs = 5000;
 
@@ -299,8 +301,13 @@ std::vector<ConnectAttempt> Controller::findConnectAttempts(const DataSettings& 
 
 bool Controller::connectData(const ModemInfo& modem, const DataSettings& settings) {
     publish("connecting", "starting the data session");
+    bool isFirst = true;
     for (const ConnectAttempt& attempt : findConnectAttempts(settings)) {
         if (!isRunning() || !link_.isAlive()) return false;
+        // A refused or empty session can leave the modem detached from packet data (#238: every later
+        // attempt answered "packet service detached"); attach again before the next try.
+        if (!isFirst && !ensureAttached()) continue;
+        isFirst = false;
         if (!tryConnect(attempt)) continue;
         isConnected_ = true;  // from here on a disconnect deactivates the session
         connectedApn_ = attempt.apn;
@@ -351,10 +358,24 @@ bool Controller::isConnectionUp() {
     return info && info->activation == mbim::kActivated;
 }
 
+// A dual-stack session can report "activated" before the modem has its addresses (#238: IPv4v6 gave none, IPv4
+// alone gave them), so ask again for a few seconds while the session stays up.
 bool Controller::readIpConfiguration(const ModemInfo& modem) {
-    auto done = link_.command(mbim::kServiceBasicConnect, mbim::kCidIpConfiguration, false,
-                              mbim::buildIpConfigurationQuery(kSession));
-    auto config = done && done->status == mbim::kStatusSuccess ? mbim::parseIpConfiguration(done->info) : std::nullopt;
+    std::optional<mbim::IpConfiguration> config;
+    auto until = Clock::now() + std::chrono::milliseconds(kIpWaitMs);
+    bool isFirst = true;
+    while (isRunning() && link_.isAlive()) {
+        auto done = link_.command(mbim::kServiceBasicConnect, mbim::kCidIpConfiguration, false,
+                                  mbim::buildIpConfigurationQuery(kSession));
+        if (isFirst || !done || done->status != mbim::kStatusSuccess) {
+            report(Level::Info, "ip configuration: %s, %zu bytes", done ? mbim::describeStatus(done->status).c_str() : "no answer",
+                   done ? done->info.size() : size_t{0});
+        }
+        isFirst = false;
+        config = done && done->status == mbim::kStatusSuccess ? mbim::parseIpConfiguration(done->info) : std::nullopt;
+        if (config && (!config->ipv4Addresses.empty() || !config->ipv6Addresses.empty())) break;
+        if (Clock::now() >= until || !sleepFor(kIpPollMs) || !isConnectionUp()) break;
+    }
     if (!config || (config->ipv4Addresses.empty() && config->ipv6Addresses.empty())) {
         report(Level::Warn, "ip configuration: the modem gave no address");
         return false;
