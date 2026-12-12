@@ -14,22 +14,25 @@ worked:
 hid-asus sends the keyboard handshake to every interface that has a report 0x5a, 0x5d or 0x5e. The
 dock's touchpad interface (number 2) has report 0x5d as its input report, so the handshake went to
 the touchpad, which the dock does not accept: it resets, the probe fails and the cycle starts again
-with the next enumeration. The touchpad interfaces (drvdata->tp) get no handshake now; the keyboard
-and consumer interfaces keep it.
+with the next enumeration. The T100 dock's touchpad interface (QUIRK_T100_KEYBOARD with tp, which
+is set only for interface T100_TPAD_INTF) gets no handshake now; its keyboard and consumer interfaces
+keep it, and so does every other device with a tp (the T100CHI/T90CHI docks, i2c touchpads, Medion).
 
 ---
 --- a/drivers/hid/hid-asus.c
 +++ b/drivers/hid/hid-asus.c
-@@ -1480,7 +1480,11 @@
+@@ -1480,7 +1480,13 @@
  		return ret;
  	}
  
 -	for (int r = 0; r < ARRAY_SIZE(asus_report_id_init); r++) {
 +	/*
-+	 * The handshake is for keyboards. A touchpad interface has report 0x5d too, as its input report, and
-+	 * the T100TA dock answers the handshake sent there by dropping off the USB bus (-71), over and over.
++	 * The handshake is for keyboards. The T100 dock's touchpad interface has report 0x5d too, as its input
++	 * report, and the dock answers the handshake sent there by dropping off the USB bus (-71), over and over.
 +	 */
-+	for (int r = 0; !drvdata->tp && r < ARRAY_SIZE(asus_report_id_init); r++) {
++	bool is_t100_touchpad = (drvdata->quirks & QUIRK_T100_KEYBOARD) && drvdata->tp;
++
++	for (int r = 0; !is_t100_touchpad && r < ARRAY_SIZE(asus_report_id_init); r++) {
  		if (asus_has_report_id(hdev, asus_report_id_init[r])) {
  			ret = asus_kbd_init(hdev, asus_report_id_init[r]);
  			if (ret < 0)
