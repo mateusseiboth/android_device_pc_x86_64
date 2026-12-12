@@ -3,3 +3,6 @@ system_restricted_prop(pc_power_settings_prop)
 
 # Settings' mobile data choices (persist.sys.pc.modem.*): set by Settings, read by pc-modemd (vendor).
 system_restricted_prop(pc_modem_settings_prop)
+
+# Settings > Display > Use only the external display (persist.sys.pc.display.*): set by Settings, read by the display HAL (vendor).
+system_restricted_prop(pc_display_settings_prop)

@@ -22,3 +22,6 @@ persist.sys.pc.modem.apn_protocol u:object_r:pc_modem_settings_prop:s0 exact str
 persist.sys.pc.modem.apn_roaming_protocol u:object_r:pc_modem_settings_prop:s0 exact string
 # Diagnostics > Camera starts the FaceTime HD firmware download (rootdir/pc-facetimehd-firmware.sh).
 ctl.start$pc-facetimehd-fw u:object_r:ctl_pc_facetimehd_fw_prop:s0
+
+# Display settings, set by Settings and read by drm_hwcomposer's service.
+persist.sys.pc.display.external_only u:object_r:pc_display_settings_prop:s0 exact bool

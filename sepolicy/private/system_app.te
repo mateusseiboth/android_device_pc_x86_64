@@ -5,3 +5,5 @@ set_prop(system_app, pc_modem_settings_prop)
 # Diagnostics > Camera: start the FaceTime HD firmware download (init.pc.rc's pc-facetimehd-fw).
 system_internal_prop(ctl_pc_facetimehd_fw_prop)
 set_prop(system_app, ctl_pc_facetimehd_fw_prop)
+# Settings > Display: use only the external display, for drm_hwcomposer.
+set_prop(system_app, pc_display_settings_prop)
