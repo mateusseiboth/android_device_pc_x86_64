@@ -126,8 +126,17 @@ PC_FIRMWARE_DIR ?= vendor/pc/firmware
 PC_FIRMWARE_LINKS_BP := $(wildcard $(PC_FIRMWARE_DIR)/Android.bp)
 PC_FIRMWARE_FILES := $(shell cd $(PC_FIRMWARE_DIR) 2>/dev/null && \
     find . $(if $(PC_FIRMWARE_LINKS_BP),-type f -not -path ./Android.bp,-xtype f) -printf '%P\n' | grep -v '[: ]')
+# Firmware linux-firmware does not have, kept in this repo, named after the one board it is for (#294):
+# - brcm/brcmfmac43455-sdio.mobiledemand-flex10a.txt: the NVRAM of the Flex10A's BCM43455 SDIO Wi-Fi (the NVRAM
+#   of the Minix Neo Z83-4, Atom Z8350, Ampak AP6255, 37.4 MHz crystal, with no fixed MAC address). Without
+#   one brcmfmac stops with "HT Avail timeout". kernel/patches/0040 gives the board that name.
+# - brcm/BCM4345C0.mobiledemand-flex10a.hcd: the Bluetooth patch of its BCM4345C0. kernel/patches/0041 gives btbcm
+#   the same name from the DMI.
 PRODUCT_COPY_FILES += \
-    $(foreach f,$(PC_FIRMWARE_FILES),$(PC_FIRMWARE_DIR)/$(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(f))
+    $(foreach f,$(PC_FIRMWARE_FILES),$(PC_FIRMWARE_DIR)/$(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(f)) \
+    device/pc/pc_x86_64/wifi/firmware/brcmfmac43455-sdio.mobiledemand-flex10a.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac43455-sdio.mobiledemand-flex10a.txt \
+    device/pc/pc_x86_64/bluetooth/firmware/BCM4345C0.mobiledemand-flex10a.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4345C0.mobiledemand-flex10a.hcd \
+    device/pc/pc_x86_64/bluetooth/firmware/LICENCE.cypress:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/cypress-bt/LICENCE.cypress
 PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
 
 # Broadcom's wl (kernel/build_wl.sh) comes with a license that has to accompany every copy of it.

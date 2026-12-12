@@ -1,0 +1,45 @@
+From: LineageOS for PCs (issue #294)
+Subject: [PATCH] Bluetooth: btbcm: name the Mobile Demand Flex10A from its DMI
+
+x86 boards had no board name in btbcm (it reads the device tree only), so a Bluetooth patch could only
+be the generic brcm/BCM4345C0.hcd, which would be loaded by every BCM4345C0 UART controller whatever its
+crystal. The Flex10A is named "mobiledemand-flex10a" from its DMI, so btbcm tries
+brcm/BCM4345C0.mobiledemand-flex10a.hcd first. Other boards are unchanged.
+
+---
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -533,12 +533,30 @@
+ 	{ }
+ };
+ 
++/* x86 boards have no device tree: a board whose Bluetooth patch is its own is named from its DMI. */
++static const struct dmi_system_id btbcm_dmi_board_names[] = {
++	{
++		/* Mobile Demand Flex10A rugged laptop (BCM4345C0 on a 37.4 MHz crystal) */
++		.matches = {
++			DMI_MATCH(DMI_SYS_VENDOR, "Mobile"),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Flex10A"),
++			DMI_EXACT_MATCH(DMI_BOARD_NAME, "02.PMA.EMH88111V03"),
++		},
++		.driver_data = "mobiledemand-flex10a",
++	},
++	{}
++};
++
+ /*
+- * This currently only looks up the device tree board appendix,
+- * but can be expanded to other mechanisms.
++ * The device tree board appendix, or the name of an x86 board from its DMI.
+  */
+ static const char *btbcm_get_board_name(struct device *dev)
+ {
++	const struct dmi_system_id *dmi = dmi_first_match(btbcm_dmi_board_names);
++
++	if (dmi)
++		return dmi->driver_data;
++
+ #ifdef CONFIG_OF
+ 	struct device_node *root __free(device_node) = of_find_node_by_path("/");
+ 	char *board_type;
