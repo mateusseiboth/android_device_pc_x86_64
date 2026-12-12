@@ -20,6 +20,16 @@ grep -E '^alias (fs-|net-pf-|rtnl-link-|crypto-|nft-|nf-|ipt_|ip6t_|xt_|tcp-|bt-
 [ -d /sys/module/iwlwifi ] && /system/bin/modprobe -a -d $modules iwlmvm iwldvm iwlmld
 [ -d /sys/module/brcmfmac ] && /system/bin/modprobe -a -d $modules brcmfmac-wcc brcmfmac-cyw brcmfmac-bca
 
+# An SDIO Broadcom chip (the Bay Trail tablets' BCM43241, #288) is not a driver waiting: its firmware loads
+# in the background, and when brcmfmac-wcc is missing then, the driver gives up and releases the chip
+# ("brcmf_fwvid_request_module: mod=wcc: failed -2", no wlan0). Now that the part is loaded, probe again
+# every SDIO function that has no driver.
+if [ -d /sys/module/brcmfmac ]; then
+    for function in /sys/bus/sdio/devices/*; do
+        [ -e "$function" ] && [ ! -e "$function/driver" ] && echo "${function##*/}" > /sys/bus/sdio/drivers_probe
+    done
+fi
+
 # The BCM43602 (MacBook Pro 2013-2015) says its 2015 firmware does the WPA handshake itself, then never
 # reports the link as authorized: wpa_supplicant gave up after 10 s with a wrong-password error (#100).
 # brcmfmac takes feature_disable only when it loads, so it loads again without the firmware supplicant
