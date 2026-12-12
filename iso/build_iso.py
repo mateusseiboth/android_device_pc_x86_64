@@ -349,6 +349,42 @@ def is_android_sparse(image):
         return f.read(4) == SPARSE_MAGIC
 
 
+EROFS_MAGIC = bytes.fromhex('e2e1f5e0')
+IMAGE_MODULES = '/system/vendor/lib/modules'
+
+
+def image_module_names(image):
+    """The .ko files in the image's /system/vendor/lib/modules (an EROFS or an ext4 image)."""
+    with open(image, 'rb') as f:
+        f.seek(1024)
+        is_erofs = f.read(4) == EROFS_MAGIC
+    if is_erofs:
+        listing = subprocess.run(['dump.erofs', '--ls', f'--path={IMAGE_MODULES}', str(image)],
+                                 text=True, capture_output=True, check=True).stdout
+        return {line.split()[-1] for line in listing.splitlines() if line.strip().endswith('.ko')}
+    listing = subprocess.run(['debugfs', '-R', f'ls -p {IMAGE_MODULES}', str(image)],
+                             text=True, capture_output=True, check=True).stdout
+    return {line.split('/')[5] for line in listing.splitlines() if line.count('/') >= 6 and line.split('/')[5].endswith('.ko')}
+
+
+def require_modules_of_kernel(kernel, system):
+    """The kernel and the modules in system.img come from different build steps. A kernel rebuilt after the
+    system image, with other options (CIFS built in took arc4 into the kernel), sits beside modules it cannot
+    load: libarc4.ko stopped iwlmvm, and with it the Wi-Fi of the live ISO (#290)."""
+    built = kernel.parents[3] / 'modules-install/lib/modules'
+    releases = sorted(built.glob('*')) if built.is_dir() else []
+    if not releases:
+        return
+    wanted = {path.name for path in releases[0].rglob('*.ko')}
+    have = image_module_names(system)
+    if have == wanted:
+        return
+    raise SystemExit(f'{system} has other kernel modules than the kernel build ({kernel}). '
+                     f'Only in the image: {", ".join(sorted(have - wanted)) or "none"}. '
+                     f'Only in the kernel build: {", ".join(sorted(wanted - have)) or "none"}. '
+                     'Build the system image again (m systemimage) before the ISO.')
+
+
 # The persistent data's template (pc-init's PERSIST_TEMPLATE): an empty ext4 of this size that pc-init
 # grows online to the size the user picks. 4 KiB blocks and the usual inode ratio, so the inode tables
 # stay in proportion once it grows.
@@ -421,6 +457,7 @@ def main():
         raise SystemExit(f'{a.system} is an Android sparse image; pc-init needs a raw one '
                          '(TARGET_USERIMAGES_SPARSE_EXT_DISABLED := true)')
 
+    require_modules_of_kernel(a.kernel, a.system)
     stamp = make_stamp(datetime.now(timezone.utc))
     work = Path(tempfile.mkdtemp(prefix='pc-iso-', dir=a.out.parent))
     try:
