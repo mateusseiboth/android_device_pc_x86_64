@@ -87,7 +87,9 @@ done
 
 # The system tells apps the GPU runs Vulkan. On a GPU no Mesa Vulkan driver runs (an Intel HD 3000, older
 # than Mesa's Intel drivers) Chromium believed it, failed to start its GPU process on Vulkan and closed
-# (#1). Without a Vulkan GPU the features go away, and apps draw with OpenGL ES.
+# (#1). Without a Vulkan GPU the features go away, and apps draw with OpenGL ES. GraphicsEnvironment
+# (frameworks/base) reads the same feature to keep ANGLE, which only runs on Vulkan, off for apps
+# that ask for it (#229).
 if ! /system/bin/timeout 10 /vendor/bin/pc-vulkan-probe; then
     for feature in level version; do
         mount -o bind,ro /vendor/etc/pc-no-vulkan.xml /vendor/etc/permissions/android.hardware.vulkan.$feature.xml
