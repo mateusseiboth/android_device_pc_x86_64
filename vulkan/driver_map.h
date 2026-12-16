@@ -4,6 +4,7 @@
  * older, no Mesa Vulkan driver exists). The id lists come from Mesa's include/pci_ids (crocus, iris,
  * i830 and i915 headers); an id in neither list is newer than Gen8 and goes to anv.
  * For nouveau the GPU's chipset picks it: NVK from Turing on, none before.
+ * For virtio_gpu the host picks it: Venus when the host offers it, none with virgl only.
  */
 #pragma once
 #include <stddef.h>
@@ -68,14 +69,22 @@ static inline const char *nouveau_vulkan_driver_for(uint16_t chipset)
 	return chipset >= NOUVEAU_CHIPSET_TURING ? "vulkan.nouveau.so" : NULL;
 }
 
+/* Venus needs the host's Vulkan: has_venus is 1 when the host offers its capset (vulkan_gpu.h). Without it
+ * vulkan.virtio.so loads and finds no GPU, and apps saw Vulkan features with no device behind them. */
+static inline const char *virtio_vulkan_driver_for(uint16_t has_venus)
+{
+	return has_venus ? "vulkan.virtio.so" : NULL;
+}
+
 /* Kernel drivers whose Vulkan driver depends on the GPU: the id is the PCI device id on i915, the
- * chipset on nouveau (vulkan_pc.c reads the one each needs). */
+ * chipset on nouveau, Venus or not on virtio_gpu (vulkan_gpu.h reads the one each needs). */
 static const struct {
 	const char *kernel;
 	const char *(*vulkan_for)(uint16_t gpu_id);
 } VULKAN_DRIVERS_BY_GPU[] = {
 	{ "i915", intel_vulkan_driver_for },
 	{ "nouveau", nouveau_vulkan_driver_for },
+	{ "virtio_gpu", virtio_vulkan_driver_for },
 };
 
 static const struct {
@@ -84,8 +93,34 @@ static const struct {
 } VULKAN_DRIVERS[] = {
 	{ "amdgpu", "vulkan.radeon.so" },
 	{ "xe", "vulkan.intel.so" },
-	{ "virtio_gpu", "vulkan.virtio.so" },
 };
+
+/*
+ * The Vulkan 1.x each driver reports on Android, for the version feature file pc-drivers.sh leaves in place.
+ * Mesa is built with android-strict (its default), which holds RADV and hasvk at 1.1 there (radv_instance.h,
+ * hasvk's anv_device.c); anv reports 1.3 from API level 33 (anv_api_version.h) and NVK 1.4 from Turing. Venus
+ * reports the host's version up to 1.4; 1.1 is the least it starts with (VN_MIN_RENDERER_VERSION). No driver
+ * here reports 1.0.
+ */
+static const struct {
+	const char *vulkan;
+	int minor_version;
+} VULKAN_VERSIONS[] = {
+	{ "vulkan.radeon.so", 1 },
+	{ "vulkan.intel.so", 3 },
+	{ "vulkan.intel_hasvk.so", 1 },
+	{ "vulkan.nouveau.so", 4 },
+	{ "vulkan.virtio.so", 1 },
+};
+
+/* 1 (Vulkan 1.1, what every driver above reports at least) for a driver not in the list. */
+static inline int vulkan_minor_version_of(const char *vulkan)
+{
+	for (size_t i = 0; i < sizeof VULKAN_VERSIONS / sizeof *VULKAN_VERSIONS; i++)
+		if (!strcmp(vulkan, VULKAN_VERSIONS[i].vulkan))
+			return VULKAN_VERSIONS[i].minor_version;
+	return 1;
+}
 
 static inline const char *vulkan_driver_for(const char *kernel_driver, uint16_t gpu_id)
 {
