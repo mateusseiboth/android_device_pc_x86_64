@@ -1360,9 +1360,13 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   BCM4356A2 (USB `0a5c:6420`, #322) needs `BCM4356A2-0a5c-6420.hcd` (build 0293). Broadcom's WIDCOMM license lets the
   file be used only with Broadcom products and does not allow redistribution, so it is not in the image or in any repo:
   the PC downloads it itself, as it does Apple's camera firmware. `rootdir/pc-bt-firmware.sh` has a table (USB id, name,
-  URL, sha256); the only entry is [winterheart/broadcom-bt-firmware](https://github.com/winterheart/broadcom-bt-firmware)
-  at commit `f326999656515a0749258dfefb7cc6731e9933d5`, 41531 bytes, sha256
-  `1de8298472cc7fa7b794b51fb639d309bbcaf0082c6fa1fea3fa62713098f65a`. When the controller is on the USB bus and the system
+  URL, sha256); the entries come from [winterheart/broadcom-bt-firmware](https://github.com/winterheart/broadcom-bt-firmware)
+  at commit `f326999656515a0749258dfefb7cc6731e9933d5`: this one is 41531 bytes, sha256
+  `1de8298472cc7fa7b794b51fb639d309bbcaf0082c6fa1fea3fa62713098f65a`. The HP 250 G4's BCM43142A0 (USB `0a5c:216d`,
+  #516) takes `BCM43142A0-0a5c-216d.hcd` (build 0329, 29618 bytes, sha256
+  `9ac1e0fac850eec21cda47977858039ffc774d0cfffc6688093a722efc5a3ec0`). On its ROM code the kernel times out on Read
+  Local Supported Features (`Opcode 0x1003 failed: -110`), hci0 never leaves its setup, the HAL keeps waiting for it and
+  the Bluetooth switch stays greyed out. When the controller is on the USB bus and the system
   is up (`boot_completed`), the script waits for a network that is not metered, downloads the file (7 tries, 30 s doubling
   up to 10 min), checks the sha256 (a mismatch installs nothing and is logged) and keeps it in
   `/metadata/pc-firmware/btfw`. The kernel only looks in the read-only `/vendor/firmware`, so the image carries an empty
@@ -1803,6 +1807,7 @@ device yet (it may only be in the next ISO) | ❌ does not work | n/a the PC has
 | Dell Latitude 7320 Detachable (Tiger Lake) | · | · | · | · | · | ✅ | · | · | · | · | · | · | · | · | [#162](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/162) |
 | Dell Chromebook 11 3180 (Celeron N3060, 4 GB) | ✅ | · | · | · | · | ⚠️ | · | · | · | · | · | · | · | · | [#395](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/395) |
 | Dell Latitude 7410 Chromebook Enterprise (drallion360, Intel ISH sensors) | ✅ | · | · | · | · | · | · | · | · | ✅ | ⚠️ | · | · | · | [#448](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/448) |
+| HP 250 G4 (Broadcom BCM43142 Wi-Fi and Bluetooth) | ✅ | · | · | ✅ | 🔧 | · | · | · | · | · | · | · | · | · | [#516](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/516) |
 | HP 255 15.6 G10 (Ryzen 5 7520U, Radeon 610M) | 🔧 | ✅ | · | ❌ | 🔧 | · | · | · | · | · | · | · | · | · | [#12](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/12) |
 | HP 255 G7 (AMD A4-9125, Radeon R3 Stoney Ridge, Realtek RTL8821CE Wi-Fi and Bluetooth) | ✅ | ✅ | · | ⚠️ | ✅ | ❌ | ❌ | ✅ | · | ✅ | · | · | · | · | [#234](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/234) |
 | HP 14s (14s-cf3062tu) | ✅ | ✅ | · | · | · | · | 🔧 | 🔧 | · | ⚠️ | · | · | · | · | [PcDiagnostics#1](https://github.com/mateusseiboth/android_packages_apps_PcDiagnostics/issues/1) |
