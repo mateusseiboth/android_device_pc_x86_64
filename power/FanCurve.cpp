@@ -1,6 +1,8 @@
 #include "FanCurve.h"
 
+#include <algorithm>
 #include <array>
+#include <optional>
 
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
@@ -22,9 +24,14 @@ constexpr char kAppleMinProp[] = "vendor.pc.power.fan_min_original";
 // Cool raises the floor this far from the firmware's minimum towards the fan's maximum.
 constexpr int kAppleCoolPercent = 30;
 constexpr int kPoints = 8;
-// asus-wmi: 1 runs the custom curve, 2 puts the firmware's curve of the current profile back.
+// asus-wmi: 1 runs the custom curve, 2 puts the firmware's curve of the current profile back, 3 does the
+// same and also loads that curve into the pwmN_auto_point files.
 constexpr char kCustom[] = "1";
 constexpr char kFirmware[] = "2";
+constexpr char kFactory[] = "3";
+// The least duty a fan runs at when the firmware's curve does not tell (it failed to load, or has no point
+// above zero): 30%, a speed every laptop fan keeps turning at.
+constexpr int kFallbackRunningDuty = 77;
 
 struct CurveValues {
     FanCurve curve;
@@ -34,10 +41,17 @@ struct CurveValues {
     std::array<int, kPoints> duty;
 };
 
+// Eight points as a fan's pwmN_auto_point files hold them.
+struct FanPointsOf {
+    std::array<int, kPoints> temps;
+    std::array<int, kPoints> duty;
+};
+
 const std::array<CurveValues, 3>& curveTable() {
     static const std::array<CurveValues, 3> table = {{
             {FanCurve::kAuto, "auto", {}, {}},
-            // Quiet: fans off up to 45 degrees, slow until 70, full only near the limit.
+            // Quiet: fans off up to 45 degrees (where the firmware lets them stop), slow until 70, full only near
+            // the limit. writeCurve() lifts every point to at least the fan's slowest running speed.
             {FanCurve::kQuiet, "quiet", {35, 45, 55, 62, 70, 78, 86, 95}, {0, 0, 40, 64, 90, 128, 180, 255}},
             // Cool: fans early and fast, for long loads.
             {FanCurve::kCool, "cool", {30, 40, 50, 58, 65, 72, 80, 90}, {50, 70, 100, 128, 160, 200, 235, 255}},
@@ -118,13 +132,73 @@ std::vector<std::string> fans(const std::string& device) {
     return found;
 }
 
-void writeCurve(const std::string& pwm, const CurveValues& values) {
+std::string pointPrefix(const std::string& pwm, int point) {
+    return pwm + "_auto_point" + std::to_string(point + 1);
+}
+
+// The firmware's own curve of this fan in the current profile; nothing when the driver cannot load it.
+std::optional<FanPointsOf> readFirmwareCurve(const std::string& pwm) {
+    if (!writeValue(pwm + "_enable", kFactory)) return std::nullopt;
+    FanPointsOf curve;
     for (int point = 0; point < kPoints; point++) {
-        const std::string prefix = pwm + "_auto_point" + std::to_string(point + 1);
-        writeValue(prefix + "_temp", std::to_string(values.temps[point]));
-        writeValue(prefix + "_pwm", std::to_string(values.duty[point]));
+        const std::string prefix = pointPrefix(pwm, point);
+        const bool isRead = android::base::ParseInt(readValue(prefix + "_temp"), &curve.temps[point]) &&
+                            android::base::ParseInt(readValue(prefix + "_pwm"), &curve.duty[point]);
+        if (!isRead) return std::nullopt;
+    }
+    return curve;
+}
+
+// The firmware's duty at a temperature: the last of its points the temperature has reached.
+int firmwareDutyAt(const FanPointsOf& firmware, int celsius) {
+    int duty = firmware.duty[0];
+    for (int point = 0; point < kPoints; point++) {
+        if (celsius >= firmware.temps[point]) duty = firmware.duty[point];
+    }
+    return duty;
+}
+
+// The slowest speed the firmware itself runs this fan at: below it the fan stalls and the EC kicks it back
+// to life again and again, which is loud (#486: Quiet asked for 0 to 15% around the 49 degrees a ROG Flow
+// Z13 idles at).
+int runningDutyOf(const std::optional<FanPointsOf>& firmware) {
+    if (!firmware) return kFallbackRunningDuty;
+    int least = 0;
+    for (int duty : firmware->duty) {
+        if (duty > 0 && (least == 0 || duty < least)) least = duty;
+    }
+    // asus-wmi rounds down both ways (percent to duty when it loads the curve, duty to percent when it sends
+    // ours): one more keeps the firmware's own percentage instead of one under it.
+    return least > 0 ? std::min(least + 1, 255) : kFallbackRunningDuty;
+}
+
+// Our curve made safe for this fan: never between stopped and the fan's slowest running speed, and stopped
+// only where the firmware's own curve stops it too, so the fan does not stop and start where it idles.
+FanPointsOf fitToFan(const CurveValues& values, const std::optional<FanPointsOf>& firmware) {
+    const int running = runningDutyOf(firmware);
+    FanPointsOf fitted{values.temps, values.duty};
+    int previous = 0;
+    for (int point = 0; point < kPoints; point++) {
+        const int celsius = values.temps[point];
+        const bool isStopped = values.duty[point] == 0 && firmware && firmwareDutyAt(*firmware, celsius) == 0;
+        const int duty = isStopped ? 0 : std::max(values.duty[point], running);
+        previous = std::max(previous, duty);
+        fitted.duty[point] = previous;
+    }
+    return fitted;
+}
+
+void writeCurve(const std::string& pwm, const CurveValues& values) {
+    const FanPointsOf fitted = fitToFan(values, readFirmwareCurve(pwm));
+    std::vector<std::string> duties;
+    for (int point = 0; point < kPoints; point++) {
+        const std::string prefix = pointPrefix(pwm, point);
+        writeValue(prefix + "_temp", std::to_string(fitted.temps[point]));
+        writeValue(prefix + "_pwm", std::to_string(fitted.duty[point]));
+        duties.push_back(std::to_string(fitted.duty[point]));
     }
     writeValue(pwm + "_enable", kCustom);
+    LOG(INFO) << "fan curve " << values.name << " on " << pwm << ": " << android::base::Join(duties, ",");
 }
 
 }  // namespace
