@@ -2630,7 +2630,172 @@ static size_t format_kmsg(const char *record, size_t len, char *out, size_t cap)
 #define FAST_SYNC_SECONDS 60
 #define SLOW_SYNC_SECONDS 10
 
-static void copy_kmsg(int kmsg, int out)
+/* A module whose init never returns holds ueventd's coldboot: no device nodes are made, apexd-bootstrap gives up on
+ * /dev/loop-control and the PC restarts about 20 s later. amdgpu on a Lenovo E41-25 (#435) did that on 4 starts out
+ * of 5, and from then on every other module ueventd loaded never returned either (mac80211, btusb, ath10k_core),
+ * with nothing in the log about where they waited: this kernel has no hung task detector, and its 120 s would come
+ * after the restart anyway. When a module ueventd started loading has not returned after STUCK_LOAD_SECONDS, the
+ * kernel log gets, once per boot, the kernel stack of every ueventd thread (where each finit_module waits), the tasks
+ * blocked in D state (SysRq w) and what each CPU is running (SysRq l). The files are opened while pc-init is still in
+ * the initramfs; /proc/sysrq-trigger takes the keys whatever kernel.sysrq allows. */
+#define STUCK_LOAD_SECONDS 10
+#define WATCHED_LOADS 16
+
+struct load_watch {
+	char path[WATCHED_LOADS][128];
+	time_t since[WATCHED_LOADS];
+	int proc;
+	int sysrq;
+	int kmsg;
+	int dumped;
+};
+
+static time_t monotonic_seconds(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec;
+}
+
+static void read_file_at(int dir, const char *path, char *out, size_t len)
+{
+	int fd = openat(dir, path, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd >= 0 ? read(fd, out, len - 1) : -1;
+	out[n > 0 ? n : 0] = 0;
+	if (fd >= 0)
+		close(fd);
+}
+
+/* The text after marker in line, up to the first character of stop; 0 when marker is not there. */
+static int text_after(const char *line, const char *marker, const char *stop, char *out, size_t cap)
+{
+	const char *p = strstr(line, marker);
+	if (!p)
+		return 0;
+	p += strlen(marker);
+	size_t n = strcspn(p, stop);
+	if (!n || n >= cap)
+		return 0;
+	memcpy(out, p, n);
+	out[n] = 0;
+	return 1;
+}
+
+static void watch_load_started(struct load_watch *w, const char *path)
+{
+	for (int i = 0; i < WATCHED_LOADS; i++) {
+		if (w->path[i][0])
+			continue;
+		snprintf(w->path[i], sizeof w->path[i], "%s", path);
+		w->since[i] = monotonic_seconds();
+		return;
+	}
+}
+
+static void watch_load_ended(struct load_watch *w, const char *path)
+{
+	for (int i = 0; i < WATCHED_LOADS; i++)
+		if (!strcmp(w->path[i], path))
+			w->path[i][0] = 0;
+}
+
+/* ueventd's own lines (libmodprobe): "Loading module PATH with args", then "Loaded kernel module PATH" or
+ * "Failed to insmod 'PATH'". */
+static void watch_kmsg_line(struct load_watch *w, const char *line)
+{
+	char path[128];
+	if (text_after(line, "ueventd: Loading module ", " \n", path, sizeof path)) {
+		watch_load_started(w, path);
+		return;
+	}
+	if (text_after(line, "ueventd: Loaded kernel module ", " \n", path, sizeof path) ||
+	    text_after(line, "ueventd: Failed to insmod '", "'", path, sizeof path))
+		watch_load_ended(w, path);
+}
+
+static const char *stuck_load(const struct load_watch *w)
+{
+	time_t now = monotonic_seconds();
+	for (int i = 0; i < WATCHED_LOADS; i++)
+		if (w->path[i][0] && now - w->since[i] >= STUCK_LOAD_SECONDS)
+			return w->path[i];
+	return NULL;
+}
+
+/* Each line of a thread's kernel stack as a kernel log line, after its state (D waits uninterruptibly). */
+static void log_thread_stack(const struct load_watch *w, const char *pid, const char *tid)
+{
+	char path[PATH_MAX], stat[512], stack[4096];
+	snprintf(path, sizeof path, "%s/task/%s/stat", pid, tid);
+	read_file_at(w->proc, path, stat, sizeof stat);
+	const char *state = strrchr(stat, ')');
+	dprintf(w->kmsg, "<4>pc-init: ueventd thread %s, state %c:\n", tid, state && state[1] && state[2] ? state[2] : '?');
+	snprintf(path, sizeof path, "%s/task/%s/stack", pid, tid);
+	read_file_at(w->proc, path, stack, sizeof stack);
+	for (char *frame = strtok(stack, "\n"); frame; frame = strtok(NULL, "\n"))
+		dprintf(w->kmsg, "<4>pc-init:   %s\n", frame);
+}
+
+static DIR *open_dir_at(int dir, const char *path)
+{
+	int fd = openat(dir, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
+	if (fd >= 0 && !d)
+		close(fd);
+	return d;
+}
+
+static void log_process_stacks(const struct load_watch *w, const char *pid)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "%s/task", pid);
+	DIR *threads = open_dir_at(w->proc, path);
+	if (!threads)
+		return;
+	for (struct dirent *e; (e = readdir(threads));)
+		if (e->d_name[0] != '.')
+			log_thread_stack(w, pid, e->d_name);
+	closedir(threads);
+}
+
+static int is_ueventd(const struct load_watch *w, const char *pid)
+{
+	char path[PATH_MAX], comm[32];
+	snprintf(path, sizeof path, "%s/comm", pid);
+	read_file_at(w->proc, path, comm, sizeof comm);
+	return !strcmp(comm, "ueventd\n");
+}
+
+static void log_ueventd_stacks(const struct load_watch *w)
+{
+	DIR *procs = open_dir_at(w->proc, ".");
+	if (!procs)
+		return;
+	for (struct dirent *e; (e = readdir(procs));)
+		if (e->d_name[0] >= '1' && e->d_name[0] <= '9' && is_ueventd(w, e->d_name))
+			log_process_stacks(w, e->d_name);
+	closedir(procs);
+}
+
+static void press_sysrq(const struct load_watch *w, char key)
+{
+	if (write(w->sysrq, &key, 1) != 1)
+		dprintf(w->kmsg, "<4>pc-init: no SysRq %c: %s\n", key, strerror(errno));
+}
+
+static void log_stuck_load(struct load_watch *w)
+{
+	const char *path = w->dumped ? NULL : stuck_load(w);
+	if (!path)
+		return;
+	w->dumped = 1;
+	dprintf(w->kmsg, "<4>pc-init: %s still loading after %d s, kernel stacks follow\n", path, STUCK_LOAD_SECONDS);
+	log_ueventd_stacks(w);
+	press_sysrq(w, 'w');
+	press_sysrq(w, 'l');
+}
+
+static void copy_kmsg(int kmsg, int out, struct load_watch *watch)
 {
 	char record[8192], line[8400];
 	size_t written = 0;
@@ -2645,7 +2810,10 @@ static void copy_kmsg(int kmsg, int out)
 			size_t len = n > 0 ? format_kmsg(record, (size_t)n, line, sizeof line) : 0;
 			if (len && write(out, line, len) == (ssize_t)len)
 				written += len;
+			if (len)
+				watch_kmsg_line(watch, line);
 		}
+		log_stuck_load(watch);
 		time_t now = time(NULL);
 		time_t every = now - started < FAST_SYNC_SECONDS ? 1 : SLOW_SYNC_SECONDS;
 		if (now - synced >= every) {
@@ -2669,16 +2837,21 @@ static void start_kernel_log(void)
 	}
 	int kmsg = open("/dev/kmsg", O_RDONLY | O_CLOEXEC);
 	int out = open(BOOT_LOGS "/boot-1/kernel.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	struct load_watch watch = {
+		.proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
+		.sysrq = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC),
+		.kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC),
+	};
 	if (kmsg < 0 || out < 0) {
 		say("no kernel log on disk: %s", strerror(errno));
 	} else if (fork() == 0) {
-		copy_kmsg(kmsg, out);
+		copy_kmsg(kmsg, out, &watch);
 		_exit(0);
 	}
-	if (kmsg >= 0)
-		close(kmsg);
-	if (out >= 0)
-		close(out);
+	int fds[] = { kmsg, out, watch.proc, watch.sysrq, watch.kmsg };
+	for (size_t i = 0; i < sizeof fds / sizeof *fds; i++)
+		if (fds[i] >= 0)
+			close(fds[i]);
 }
 
 /* KernelSU's module from the system being started (kernel/build_kernelsu.sh), loaded on every start unless pc.ksu=0
