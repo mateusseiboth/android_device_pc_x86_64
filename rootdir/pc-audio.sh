@@ -142,13 +142,24 @@ move_to_card0() {
 
 # An HD Audio controller asks for its codec's driver by name while it probes. During coldboot nothing
 # dynamic runs yet (the runtime APEX mounts meanwhile), so the request fails and the controller gives up
-# without a card: probe those again, now that the module loader works.
+# without a card—or registers a card with only HDMI/DP while the analog codec shows "Invalid AFG subtree"
+# (e.g. Dell Latitude 5175, Realtek ALC3266 10ec:0298): probe those again, now that the module loader works.
+has_invalid_codec() {
+    for card in "$1"/sound/card[0-9]*; do
+        [ -d "$card" ] || continue
+        grep -qs '^Invalid AFG subtree' /proc/asound/"${card##*/}"/codec#* && return 0
+    done
+    return 1
+}
+
 probe_again() {
     driver=/sys/bus/pci/drivers/snd_hda_intel
     again=
     for device in "$driver"/0000:*; do
         [ -e "$device" ] || continue
-        ls -d "$device"/sound/card* >/dev/null 2>&1 && continue
+        if ls -d "$device"/sound/card* >/dev/null 2>&1; then
+            has_invalid_codec "$device" || continue
+        fi
         echo "${device##*/}" > "$driver/unbind"
         echo "${device##*/}" > "$driver/bind"
         again="$again ${device##*/}"
