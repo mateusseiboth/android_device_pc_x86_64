@@ -815,6 +815,14 @@ The kernel patch `0070` also gives `sof_es8336` the dummy codec for its HDMI lin
 `sof_pcm512x` already does, so the card still comes up (speaker, headphones, microphone, no HDMI audio) if the codec is
 ever missing.
 
+The same race hit legacy HD Audio (`snd_hda_intel`) once that HDMI codec driver loaded early: on a Dell Precision 3560
+(Tiger Lake, Realtek ALC3204, #506) i915 bound the controller while apexd-bootstrap was still running (it took 2.3 s on
+the first starts after an update), the HDMI codec bound, the Realtek codec's request failed, and the kernel kept the
+card with HDMI alone ("hdaudioC0D0: Unable to configure, disabling"). The audio HAL then failed to open PCM 0 ("cannot
+open device (0) for card (0)") and nothing played. `pc-audio.sh` already probed a controller again when it had no card;
+it now also does when its card lost a codec (the codec file is still in `/proc/asound/cardN`, its `hdaudioCNDM` device
+under the controller is gone), so the Realtek codec binds once the module loader works.
+
 AMD laptops (Ryzen with the ACP, such as the Lenovo IdeaPad 5 14ALC05 #303 and the ASUS Vivobook Go 15 #292) have the
 speakers on the HD Audio card and the built-in digital microphone on a card of its own (`acp`, `acp6x`, `acp63`) with a
 capture PCM only, named `DMIC capture dmic-hifi-0`. The audio HAL opened card 0's analog capture (the jack's), which
