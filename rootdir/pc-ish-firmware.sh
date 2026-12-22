@@ -11,7 +11,8 @@
 #
 # Runs at post-fs (init.pc.rc: binds a file already stored, nothing else) and with "download" once the system is up
 # (service pc-ish-firmware, boot_completed). The file to get is the one of this board (its DMI board name, the same
-# board the ACPI "firmware-name" is made for) when the PC has an ISH, so any other PC is left alone. The kernel's
+# board the ACPI "firmware-name" is made for) when the PC has an ISH, so any other PC is left alone. A stored file is
+# bound for the board alone, before the ISH is on its driver if need be. The kernel's
 # "Direct firmware load for intel/..." line was the test before: by boot_completed the audit messages had pushed it
 # out of the kernel log, and the download never started (#448).
 # The download waits for an unmetered network, retries with a growing delay (30 s up to 10 min) and gives up until the
@@ -35,7 +36,9 @@ Drallion drallion_ish.bin https://download.capivapp.com.br/firmware/ish/drallion
 note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/null; }
 
 is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
-is_bound() { grep -qF " $target/$1 " /proc/mounts; }
+# /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here): looked up by the
+# /vendor path the bound file never showed as bound, and every run bound it once more over the last one.
+is_bound() { grep -qF " $(readlink -f "$target/$1") " /proc/mounts; }
 
 # The network is there and not metered (Wi-Fi or Ethernet the person did not mark as metered).
 is_unmetered() {
@@ -47,9 +50,12 @@ is_unmetered() {
 LOADER_CLIENT='{C804D06A-55BD-4EA7-ADED-1E31228C76DC}'
 ISHTP=/sys/bus/ishtp/devices
 
-# Is this the board $1, with an ISH on its driver?
-is_needed() {
-    [ "$(cat /sys/class/dmi/id/board_name 2> /dev/null)" = "$1" ] || return 1
+# Is this the board $1?
+is_board() { [ "$(cat /sys/class/dmi/id/board_name 2> /dev/null)" = "$1" ]; }
+
+# Is the ISH on its driver? At post-fs it can still be probing (intel_ish_ipc takes about a second), and then it reads
+# the file the run below already bound when its loader asks for it.
+has_ish() {
     for device in "$DRIVER"/0000:*; do [ -e "$device" ] && return 0; done
     return 1
 }
@@ -94,12 +100,16 @@ download() {
     return 1
 }
 
-# Binds the stored file $1 over the placeholder, then binds the ISH to its driver again, once per boot, if the kernel
-# asked for the file before it was there.
+# Binds the stored file $1 over the placeholder, then binds the ISH to its driver again, once per boot, if it runs no
+# firmware (its loader asked for the file before it was there). An ISH not on its driver yet is left to its own probe.
 install() {
-    is_bound "$1" || mount -o bind,ro "$store/$1" "$target/$1" || { note "cannot bind $1"; return 1; }
+    if ! is_bound "$1"; then
+        mount -o bind,ro "$store/$1" "$target/$1" || { note "cannot bind $1"; return 1; }
+        note "$1 bound ($mode)"
+    fi
     marker=/dev/pc-ish-firmware-done
     [ -e "$marker" ] && return 0
+    has_ish || { note "$1 in place, the ISH is not on its driver yet"; return 0; }
     is_running && return 0
     : > "$marker"
     for device in "$DRIVER"/0000:*; do
@@ -113,10 +123,10 @@ install() {
 
 while read -r board name url zip_sha file_sha; do
     [ -n "$name" ] || continue
-    is_needed "$board" || continue
+    is_board "$board" || continue
     is_valid "$store/$name" "$file_sha" || rm -f "$store/$name"
     if [ ! -f "$store/$name" ]; then
-        [ "$mode" = download ] || continue
+        [ "$mode" = download ] && has_ish || continue
         for tool in curl sha256sum mktemp cut unzip; do
             command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
         done

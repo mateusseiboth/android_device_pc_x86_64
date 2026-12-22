@@ -37,6 +37,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -90,7 +91,21 @@ bool hasFile(const std::string& path) {
     return access(path.c_str(), F_OK) == 0;
 }
 
-/** The channel's own scale and offset first (in_accel_x_scale), then the type's (in_accel_scale). */
+/**
+ * A number of the channel (in_accel_x_scale), else of its type (in_accel_scale), else of the whole
+ * device (scale, an attribute IIO shares by all channels): the ChromeOS EC's sensors (cros-ec-accel,
+ * cros-ec-gyro, cros-ec-mag) have only the device's, and without it an accelerometer gave raw
+ * counts, about 8350 for 1 g, and the screen never turned (#448).
+ */
+std::optional<double> readChannelNumber(const std::string& dir, const std::string& base,
+                                        const std::string& typeBase, const std::string& what) {
+    for (const std::string& path : {base + "_" + what, typeBase + "_" + what, dir + "/" + what}) {
+        if (auto number = readNumber(path)) return number;
+    }
+    return std::nullopt;
+}
+
+/** The channel's own scale and offset first, then the type's, then the device's. */
 std::optional<Channel> findChannel(const std::string& dir, const std::string& type,
                                    const std::string& axis) {
     std::string name = axis.empty() ? type : type + "_" + axis;
@@ -99,9 +114,8 @@ std::optional<Channel> findChannel(const std::string& dir, const std::string& ty
     if (hasFile(base + "_input")) return Channel{base + "_input"};
     if (!hasFile(base + "_raw")) return std::nullopt;
     Channel channel{base + "_raw"};
-    channel.scale = readNumber(base + "_scale").value_or(readNumber(typeBase + "_scale").value_or(1));
-    channel.offset =
-            readNumber(base + "_offset").value_or(readNumber(typeBase + "_offset").value_or(0));
+    channel.scale = readChannelNumber(dir, base, typeBase, "scale").value_or(1);
+    channel.offset = readChannelNumber(dir, base, typeBase, "offset").value_or(0);
     return channel;
 }
 
@@ -556,42 +570,70 @@ constexpr const char* kPlatformDevices = "/sys/bus/platform/devices";
 constexpr const char* kIshtpDevices = "/sys/bus/ishtp/devices";
 constexpr const char* kCrosEcIshtpClient = "{7B7154D0-56F4-4BDC-B0D8-9E7CDAE0D6A0}";
 
-bool isHidSensorHubUp() {
+/**
+ * Whether an entry of dir matches. A folder that cannot be read has none, and one that changes while
+ * it is read (devices coming and going at boot) ends the walk instead of aborting the HAL: the
+ * range-for's increment throws, and with exceptions off a throw is an abort.
+ */
+bool hasEntry(const std::string& dir,
+              const std::function<bool(const std::filesystem::directory_entry&)>& match) {
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(kPlatformDevices, error)) {
-        const std::string name = entry.path().filename().string();
-        for (const char* prefix : {"HID-SENSOR-", "cros-ec-accel", "cros-ec-gyro", "cros-ec-mag"}) {
-            if (name.rfind(prefix, 0) == 0) return true;
-        }
-    }
-    return hasFile(std::string(kIshtpDevices) + "/" + kCrosEcIshtpClient);
-}
-
-// The ISH firmware of a ChromeOS laptop is not on the PC at first: pc-ish-firmware.sh downloads it and, on the
-// next starts, binds it over its empty placeholder in /vendor/firmware/intel and binds the ISH to its driver again
-// at post-fs (#448). The hub then boots its firmware and the EC's sensors come a few seconds later, after this HAL
-// started, and the framework only reads the sensor list once: wait for them when such a file is in place.
-constexpr const char* kIshFirmwareDir = "/vendor/firmware/intel";
-
-bool hasIshFirmware() {
-    std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(kIshFirmwareDir, error)) {
-        const std::string name = entry.path().filename().string();
-        if (name.size() > 8 && name.compare(name.size() - 8, 8, "_ish.bin") == 0 &&
-            entry.file_size(error) > 0 && !error) {
-            return true;
-        }
+    std::filesystem::directory_iterator entry(dir, error);
+    for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        if (match(*entry)) return true;
     }
     return false;
 }
 
+std::string nameOf(const std::filesystem::directory_entry& entry) {
+    return entry.path().filename().string();
+}
+
+bool isHidSensorHubUp() {
+    const bool hasHubDevice = hasEntry(kPlatformDevices, [](const auto& entry) {
+        const std::string name = nameOf(entry);
+        for (const char* prefix : {"HID-SENSOR-", "cros-ec-accel", "cros-ec-gyro", "cros-ec-mag"}) {
+            if (name.rfind(prefix, 0) == 0) return true;
+        }
+        return false;
+    });
+    return hasHubDevice || hasFile(std::string(kIshtpDevices) + "/" + kCrosEcIshtpClient);
+}
+
+// The ISH firmware of a ChromeOS laptop is not on the PC at first: pc-ish-firmware.sh downloads it and, on the
+// next starts, binds it over its empty placeholder in /vendor/firmware/intel at post-fs and binds the ISH to its
+// driver again (#448). The hub then boots its firmware and the EC's sensors come a few seconds later, after this
+// HAL started, and the framework only reads the sensor list once: wait for them when such a file is in place.
+constexpr const char* kIshFirmwareDir = "/vendor/firmware/intel";
+
+bool hasIshFirmware() {
+    return hasEntry(kIshFirmwareDir, [](const auto& entry) {
+        const std::string name = nameOf(entry);
+        std::error_code error;
+        return ::android::base::EndsWith(name, "_ish.bin") && entry.file_size(error) > 0 && !error;
+    });
+}
+
 size_t countIioDevices() {
     size_t count = 0;
-    std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(kIioDevices, error)) {
-        if (entry.path().filename().string().rfind("iio:device", 0) == 0) count++;
-    }
+    hasEntry(kIioDevices, [&count](const auto& entry) {
+        if (nameOf(entry).rfind("iio:device", 0) == 0) count++;
+        return false;
+    });
     return count;
+}
+
+// What the wait below found, for the logs: logcat's lines from the first seconds are gone by the
+// time the logs are saved, the properties are not (getprop.txt).
+constexpr const char* kWaitProperty = "vendor.pc.sensors.iio_wait";
+
+void noteWait(const char* hub, size_t count, std::chrono::steady_clock::duration took,
+              const char* end) {
+    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(took).count();
+    const std::string note = std::string(hub) + ": " + std::to_string(count) + " IIO devices, " +
+                             end + " after " + std::to_string(ms) + " ms";
+    ALOGI("%s", note.c_str());
+    ::android::base::SetProperty(kWaitProperty, note);
 }
 
 // The HAL starts long before vendor modules such as hid-sensor-accel-3d load and bind (the #174 laptop
@@ -603,9 +645,11 @@ void waitForIioDevices() {
     // A hub whose firmware was just given to it boots it first (the ISH of a ChromeOS laptop).
     constexpr auto kIshTimeout = std::chrono::seconds(20);
     constexpr int kStableSteps = 6;
+    const auto start = std::chrono::steady_clock::now();
     const bool isIshStarting = !isHidSensorHubUp() && hasIshFirmware();
     if (!isHidSensorHubUp() && !isIshStarting) return;
-    auto deadline = std::chrono::steady_clock::now() + (isIshStarting ? kIshTimeout : kTimeout);
+    const char* hub = isIshStarting ? "ISH starting" : "hub up";
+    const auto deadline = start + (isIshStarting ? kIshTimeout : kTimeout);
     size_t last = 0;
     int stable = 0;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -613,12 +657,15 @@ void waitForIioDevices() {
         // While the ISH boots, other IIO devices of the PC can already be there and stay the same.
         const bool isHubUp = !isIshStarting || isHidSensorHubUp();
         stable = (isHubUp && count > 0 && count == last) ? stable + 1 : 0;
-        if (stable >= kStableSteps) return;
+        if (stable >= kStableSteps) {
+            noteWait(hub, count, std::chrono::steady_clock::now() - start, "settled");
+            return;
+        }
         last = count;
         std::this_thread::sleep_for(kStep);
     }
-    ALOGW("IIO devices still changing after %lld s",
-          static_cast<long long>((isIshStarting ? kIshTimeout : kTimeout).count()));
+    noteWait(hub, countIioDevices(), std::chrono::steady_clock::now() - start,
+             isHidSensorHubUp() ? "still changing" : "no hub");
 }
 
 using NextHandle = std::function<int32_t()>;
