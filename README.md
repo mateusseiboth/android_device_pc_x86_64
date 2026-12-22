@@ -1564,6 +1564,11 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   (the board data names the clock consumers), `0084` (ipu-bridge's `INT3477`, 360 MHz) and `0085` (the ACPI ID
   of ov8858) are his patches, and `0086` makes ov8858 wait for the endpoint ipu-bridge adds. libcamera already has
   the helpers and properties of both sensors; they take `uncalibrated.yaml`.
+  The Dell Latitude 5290 2-in-1 (#517, not tested yet) has the same module on its PMIC `INT3472:05`. Its board data
+  (`0090`) takes the 5175's values plus the VCM supply of the rear DW9714 lens driver (`vcc` of
+  `i2c-INT3477:00-VCM`), as [Vitalii Tytskyi's 5290 kernel](https://github.com/vitovt/dell-5290-camera-kernel)
+  (tested there with both cameras) does. `0088` is Thierry's quirk for the 5285's I2C4 (`INT3446`), whose MMIO
+  the firmware also gives to another device (`-EBUSY`), and `0089` adds the 5290 to it, as that kernel does.
 - **FaceTime HD camera (MacBooks)**: the Broadcom 1570 PCIe camera (`14e4:1570`) of 2012 to 2017 MacBooks has no USB
   or UVC side, so it needs [patjak's `facetimehd`](https://github.com/patjak/facetimehd) (GPL-2.0, our fork [mateusseiboth/facetimehd](https://github.com/mateusseiboth/facetimehd)), built out of tree
   by `kernel/build_facetimehd.sh` (the commit is pinned in the script; it compiles unchanged against 7.2) and

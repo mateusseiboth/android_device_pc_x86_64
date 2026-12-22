@@ -1,0 +1,108 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Tue, 22 Dec 2026 19:30:00 -0400
+Subject: [PATCH] platform/x86: int3472: tps68470: board data for the Dell
+ Latitude 5290 2-in-1
+
+The Dell Latitude 5290 2-in-1 shows no camera (#517): its PMIC
+(INT3472:05) has no board data, so neither sensor gets power, clock or
+its control lines. Its front OV5670 (INT3479) and rear OV8858 (INT3477,
+behind the TPS68470's secondary I2C port, with a DW9714 lens driver) are
+the camera module of the Latitude 5285, whose values Thierry Chatard
+posted and tested (v6 3/5, https://lkml.iu.edu/2604.3/02096.html) and
+0087 already carries for the Latitude 5175. The 5290 takes the same
+supplies, clock consumers and GPIOs, under INT3472:05.
+
+One addition: VCM (2.8152 V) feeds the DW9714 (vcc of
+i2c-INT3477:00-VCM, the client ipu-bridge adds for the lens). Vitalii
+Tytskyi's 5290 kernel, tested there with both cameras, maps it so
+(https://github.com/vitovt/dell-5290-camera-kernel, patch 0102); without
+it the lens driver runs on a dummy supply and its I2C writes failed there.
+
+Left out of his kernel: the write of C0TP, L0CL and L1CL into the
+firmware's GNVS (the static clock consumers of 0083 cover the clock, as
+on the 5285), the vsio supply of the OV8858 (VSIO is its dovdd here, as
+in Thierry's data) and his suspend and hibernate changes.
+
+Reported-by: bernardramsey (Dell Latitude 5290 2-in-1, #517)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/517
+---
+ .../x86/intel/int3472/tps68470_board_data.c        | 52 ++++++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/drivers/platform/x86/intel/int3472/tps68470_board_data.c b/drivers/platform/x86/intel/int3472/tps68470_board_data.c
+index ed20ae2..0f44096 100644
+--- a/drivers/platform/x86/intel/int3472/tps68470_board_data.c
++++ b/drivers/platform/x86/intel/int3472/tps68470_board_data.c
+@@ -349,6 +349,39 @@ static const struct tps68470_regulator_platform_data dell_5175_tps68470_pdata =
+ 	},
+ };
+ 
++/*
++ * Settings for the Dell Latitude 5290 2-in-1: the 5175's camera module (the
++ * Latitude 5285's), so the same supplies, clock and GPIOs. Only VCM differs:
++ * it feeds the rear camera's DW9714 lens driver, which ipu-bridge adds as
++ * i2c-INT3477:00-VCM.
++ */
++static struct regulator_consumer_supply dell_5290_int3477_vcm_consumer_supplies[] = {
++	REGULATOR_SUPPLY("vcc", "i2c-INT3477:00-VCM"),
++};
++
++static const struct regulator_init_data dell_5290_tps68470_vcm_reg_init_data = {
++	.constraints = {
++		.min_uV = 2815200,
++		.max_uV = 2815200,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5290_int3477_vcm_consumer_supplies),
++	.consumer_supplies = dell_5290_int3477_vcm_consumer_supplies,
++};
++
++static const struct tps68470_regulator_platform_data dell_5290_tps68470_pdata = {
++	.reg_init_data = {
++		[TPS68470_CORE] = &dell_5175_tps68470_core_reg_init_data,
++		[TPS68470_ANA]  = &dell_5175_tps68470_ana_reg_init_data,
++		[TPS68470_VCM]  = &dell_5290_tps68470_vcm_reg_init_data,
++		[TPS68470_VIO]  = &dell_5175_tps68470_vio_reg_init_data,
++		[TPS68470_VSIO] = &dell_5175_tps68470_vsio_reg_init_data,
++		[TPS68470_AUX1] = &dell_5175_tps68470_aux1_reg_init_data,
++		[TPS68470_AUX2] = &dell_5175_tps68470_aux2_reg_init_data,
++	},
++};
++
+ /* Settings for MSI Prestige 14 AI+ Evo C2VMG laptop. */
+ static struct regulator_consumer_supply ovti5675_avdd_consumer_supplies[] = {
+ 	REGULATOR_SUPPLY("avdd", "i2c-OVTI5675:00"),
+@@ -683,6 +716,18 @@ static const struct int3472_tps68470_board_data dell_5175_tps68470_board_data =
+ 	},
+ };
+ 
++static const struct int3472_tps68470_board_data dell_5290_tps68470_board_data = {
++	.dev_name = "i2c-INT3472:05",
++	.tps68470_regulator_pdata = &dell_5290_tps68470_pdata,
++	.n_clk_consumers = ARRAY_SIZE(dell_5175_clk_consumers),
++	.clk_consumers = dell_5175_clk_consumers,
++	.n_gpiod_lookups = 2,
++	.tps68470_gpio_lookup_tables = {
++		&dell_5175_int3477_gpios,
++		&dell_5175_int3479_gpios,
++	},
++};
++
+ static const struct int3472_tps68470_board_data msi_prestige_ai_evo_tps68470_board_data = {
+ 	.dev_name = "i2c-INT3472:06",
+ 	.tps68470_regulator_pdata = &msi_prestige_ai_evo_tps68470_pdata,
+@@ -760,6 +805,13 @@ static const struct dmi_system_id int3472_tps68470_board_data_table[] = {
+ 		},
+ 		.driver_data = (void *)&dell_5175_tps68470_board_data,
+ 	},
++	{
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Latitude 5290 2-in-1"),
++		},
++		.driver_data = (void *)&dell_5290_tps68470_board_data,
++	},
+ 	{
+ 		.matches = {
+ 			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Micro-Star International Co., Ltd."),
