@@ -1092,7 +1092,7 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   channel it is on by then, and says so in dmesg (`reset after timeout done`, or `failed` with the error).
   On a GTX 660 the first timeout still comes after about 4 s with the GPU stopped while it switches away from
   SurfaceFlinger's channel, with PGRAPH in a context switch and the outgoing channel not yet saved: the step of
-  nouveau's own context switch firmware that never ends is not in that dump. `kernel/patches/0080` adds it:
+  nouveau's own context switch firmware that never ends is not in that dump. `kernel/patches/0082` adds it:
   `ctxsw timeout: fecs0 trace ... [ ... ]` (and one line per GPC) decodes the firmware's own trace word (`auto`,
   `save`, `load`, `chan`, `mmctx`, `strwait`, `wait`...) with the done bit it waits on, and `ctxsw timeout: fecs
   fuc` the registers each step polls (diagnostic only, same rate limit).
