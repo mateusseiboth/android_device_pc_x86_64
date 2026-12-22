@@ -1,0 +1,16 @@
+# LineageOS for PCs: keyboard hwdb records for machines systemd's 60-keyboard.hwdb does not list yet.
+# Same format as systemd's file (KEYBOARD_KEY_<scan code>=<key name>); pc-keymap reads this file after systemd's,
+# and a record here wins for the same code. Records proven here are worth sending to systemd.
+#
+# The scan code is what evtest or getevent shows as MSC_SCAN for the key.
+
+###########################################################
+# Google
+###########################################################
+
+# Dell Latitude 7410 Chromebook Enterprise (Drallion, Drallion360; #448). The Wilco EC's keyboard sends the display
+# brightness keys as E0 15 and E0 11, which atkbd does not know.
+evdev:atkbd:dmi:bvn*:bvr*:bd*:svnGOOGLE:pnDrallion*:*
+evdev:atkbd:dmi:bvn*:bvr*:bd*:svnGoogle:pnDrallion*:*
+ KEYBOARD_KEY_95=brightnessdown
+ KEYBOARD_KEY_91=brightnessup

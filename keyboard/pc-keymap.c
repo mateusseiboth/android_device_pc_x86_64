@@ -1,6 +1,6 @@
 /*
- * pc-keymap [HWDB]: names for the laptop keys the AT keyboard sends as codes the kernel does not know (pc-drivers.sh,
- * at boot).
+ * pc-keymap [HWDB...]: names for the laptop keys the AT keyboard sends as codes the kernel does not know
+ * (pc-drivers.sh, at boot).
  *
  * atkbd knows the keys of a standard keyboard. The extra keys of a laptop (brightness, microphone mute, display switch)
  * are codes each maker picks, and atkbd reports them as "Unknown key pressed": the Fn brightness keys of an HP ZBook
@@ -11,7 +11,9 @@
  *
  * The lookups are udev's (60-evdev.rules), in its order, and a later one wins for the same code: "evdev:" + the input
  * device's modalias, "evdev:atkbd:" + the DMI modalias, "evdev:name:<name>:" + the DMI modalias, and
- * "evdev:name:<name>:phys:<phys>:ev:<ev>:" + the DMI modalias. Within the file the later line wins, as in the hwdb.
+ * "evdev:name:<name>:phys:<phys>:ev:<ev>:" + the DMI modalias. Within a lookup the later file and, within the file,
+ * the later line wins, as in the hwdb. The files are systemd's and then ours (61-pc-keyboard.hwdb), for machines
+ * systemd's does not list yet.
  */
 #include <dirent.h>
 #include <fcntl.h>
@@ -138,7 +140,12 @@ static void add_force_release(const char *event) {
         close(fd);
 }
 
-static void map_keyboard(FILE *hwdb, const char *event, const char *dmi) {
+static void apply_lookup_files(FILE **hwdbs, int nhwdbs, const char *lookup) {
+    for (int i = 0; i < nhwdbs; i++)
+        apply_lookup(hwdbs[i], lookup);
+}
+
+static void map_keyboard(FILE **hwdbs, int nhwdbs, const char *event, const char *dmi) {
     char path[PATH_MAX], modalias[4096], name[256], phys[256], ev[64], lookup[8192];
     snprintf(path, sizeof(path), "/sys/class/input/%s/device/modalias", event);
     read_attr(path, modalias, sizeof(modalias));
@@ -151,13 +158,13 @@ static void map_keyboard(FILE *hwdb, const char *event, const char *dmi) {
 
     nmaps = 0;
     snprintf(lookup, sizeof(lookup), "evdev:%s", modalias);
-    apply_lookup(hwdb, lookup);
+    apply_lookup_files(hwdbs, nhwdbs, lookup);
     snprintf(lookup, sizeof(lookup), "evdev:atkbd:%s", dmi);
-    apply_lookup(hwdb, lookup);
+    apply_lookup_files(hwdbs, nhwdbs, lookup);
     snprintf(lookup, sizeof(lookup), "evdev:name:%s:%s", name, dmi);
-    apply_lookup(hwdb, lookup);
+    apply_lookup_files(hwdbs, nhwdbs, lookup);
     snprintf(lookup, sizeof(lookup), "evdev:name:%s:phys:%s:ev:%s:%s", name, phys, ev, dmi);
-    apply_lookup(hwdb, lookup);
+    apply_lookup_files(hwdbs, nhwdbs, lookup);
     if (!nmaps)
         return;
 
@@ -193,21 +200,31 @@ static int is_atkbd(const char *event) {
 }
 
 int main(int argc, char **argv) {
-    const char *path = argc > 1 ? argv[1] : "/vendor/etc/hwdb/60-keyboard.hwdb";
-    FILE *hwdb = fopen(path, "re");
-    if (!hwdb) {
-        LOG("cannot open %s", path);
-        return 1;
+    static const char *const default_paths[] = {"/vendor/etc/hwdb/60-keyboard.hwdb",
+                                                "/vendor/etc/hwdb/61-pc-keyboard.hwdb"};
+    const char *const *paths = argc > 1 ? (const char *const *)argv + 1 : default_paths;
+    int npaths = argc > 1 ? argc - 1 : (int)(sizeof(default_paths) / sizeof(default_paths[0]));
+    FILE *hwdbs[8];
+    int nhwdbs = 0;
+    for (int i = 0; i < npaths && nhwdbs < (int)(sizeof(hwdbs) / sizeof(hwdbs[0])); i++) {
+        FILE *hwdb = fopen(paths[i], "re");
+        if (hwdb)
+            hwdbs[nhwdbs++] = hwdb;
+        else
+            LOG("cannot open %s", paths[i]);
     }
+    if (!nhwdbs)
+        return 1;
     char dmi[1024];
     read_attr("/sys/class/dmi/id/modalias", dmi, sizeof(dmi));
     DIR *dir = opendir("/sys/class/input");
     struct dirent *entry;
     while (dir && (entry = readdir(dir)))
         if (!strncmp(entry->d_name, "event", 5) && is_atkbd(entry->d_name))
-            map_keyboard(hwdb, entry->d_name, dmi);
+            map_keyboard(hwdbs, nhwdbs, entry->d_name, dmi);
     if (dir)
         closedir(dir);
-    fclose(hwdb);
+    for (int i = 0; i < nhwdbs; i++)
+        fclose(hwdbs[i]);
     return 0;
 }
