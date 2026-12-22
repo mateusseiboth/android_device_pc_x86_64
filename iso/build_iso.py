@@ -96,7 +96,9 @@ BOOT_ENTRIES = (
     ('LineageOS', f'pc.live=1 pc.id={LIVE_ID} quiet'),
     # Apps, settings and files kept on the stick in LineageOS/userdata.img; the first boot asks its size.
     ('LineageOS (persistent: keep data on the USB stick)', f'pc.live=1 pc.id={LIVE_ID} pc.persist=1 quiet'),
-    ('LineageOS (safe graphics)', f'pc.live=1 pc.id={LIVE_ID} nomodeset'),
+    # nomodeset only stops a GPU driver at its probe; module_blacklist keeps the module from loading at all, so a
+    # driver whose own init hangs (amdgpu on a Stoney APU, #435) does not stop the start either.
+    ('LineageOS (safe graphics)', f'pc.live=1 pc.id={LIVE_ID} nomodeset module_blacklist=amdgpu,radeon,i915,xe,nouveau'),
     # Laptops with an NVIDIA card next to the integrated GPU: NVIDIA is not supported yet, and with
     # nouveau on it the system could start on that card and keep restarting its graphics.
     ('LineageOS (NVIDIA)', f'pc.live=1 pc.id={LIVE_ID} nouveau.modeset=0 quiet'),

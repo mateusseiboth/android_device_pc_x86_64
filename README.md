@@ -2088,7 +2088,8 @@ To add or correct a device, open an issue with the model, the ISO and the logs (
 ### Software graphics
 
 A PC or VM without a 3D GPU draws with Mesa's llvmpipe: safe graphics (`nomodeset`, simpledrm on the
-firmware's framebuffer), Hyper-V (`hyperv_drm`), VirtualBox without 3D, and QEMU or Proxmox without virgl
+firmware's framebuffer; `module_blacklist=amdgpu,radeon,i915,xe,nouveau` keeps the GPU modules from loading at
+all, since `nomodeset` only stops a driver at its probe and amdgpu's own init hung on a Stoney APU, #435), Hyper-V (`hyperv_drm`), VirtualBox without 3D, and QEMU or Proxmox without virgl
 (standard VGA on `bochs-drm`, virtio-gpu without 3D). Nothing chooses this mode; each part falls back on its
 own. llvmpipe compiles shaders to native code with LLVM and draws on every CPU core; softpipe, one thread
 without a compiler, stays as the fallback (`setprop debug.mesa.gallium.driver softpipe`, then restart the
