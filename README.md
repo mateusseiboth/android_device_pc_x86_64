@@ -1200,6 +1200,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   mute. `KEY_SWITCHVIDEOMODE` (227) has no Android key and is dropped. Only the AT keyboard (atkbd) is mapped, once at
   boot; USB and other HID keyboards (hwdb `evdev:input:b0003...` records, HID usage codes) could use the same tool
   later. `logcat -s pc-keymap` lists what was set. To update the hwdb, copy a newer systemd release's file unchanged.
+  Machines systemd's hwdb does not list yet go in our own `keyboard/61-pc-keyboard.hwdb` (same format, installed as
+  `/vendor/etc/hwdb/61-pc-keyboard.hwdb`), which `pc-keymap` reads after systemd's: for each lookup the later file
+  wins, as udev's `hwdb.d` order. It holds the Dell Latitude 7410 Chromebook (#448); a record proven there is worth
+  sending to systemd.
 - **Webcam orientation**: the external camera HAL reports sensor orientation 0. On a portrait-native panel
   (Chuwi MiniBook X, #142) the image came out turned 90°, so `rootdir/pc-camera.sh` (init.pc.rc, post-fs, DMI match)
   binds `camera/external_camera_config_portrait_panel.xml` (`Orientation degree="90"`) over
@@ -1478,6 +1482,11 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     the LED. Our frameworks/base follows the ambient value only once a light sensor gave one, and a new backlight starts
     at `config_keyboardBacklightDefaultBrightness` (127, the middle level): it lights with the first key press, goes off
     after 30 s without input, and the backlight keys change it.
+  - *Display brightness keys.* The Wilco EC's keyboard sends them as `E0 15` and `E0 11`, which atkbd reports only as
+    `MSC_SCAN` `0x95` and `0x91` (getevent), with no key. systemd's keyboard hwdb has no Drallion record, so
+    `keyboard/61-pc-keyboard.hwdb` names them by DMI (`svnGOOGLE:pnDrallion*`, `GOOGLE Drallion360/Drallion` under
+    MrChromebox's firmware, and `svnGoogle` too): `KEYBOARD_KEY_95=brightnessdown`, `KEYBOARD_KEY_91=brightnessup`.
+    `pc-keymap` sets them with `EVIOCSKEYCODE` at boot, and `Generic.kl` turns them into Android's brightness keys.
 
   **Screen and touch orientation of the Flex10A (#294).** The panel is 800x1280 portrait (DSI), mounted in the landscape
   case with its top on the left, so the firmware's screens are sideways. Kernel patch `0054` adds it to
@@ -2804,7 +2813,7 @@ Not started, in rough order:
 | `kernel/build_vd55g0.sh` | clones ST's `vd55g0` driver (the Surface Pro 9 IR camera) from our fork at a pinned commit, builds it against the kernel and installs it, signed, with the in-tree modules |
 | `kernel/build_kernelsu.sh` | builds KernelSU's module from `external/kernelsu` against the kernel and installs it, signed, with the in-tree modules (`KERNEL_KSU=0` leaves it out); `kernel/patches/0069` exports what it calls |
 | `audio/`, `wifi/`, `camera/` | HAL configuration; `wifi/pc-radios.sh` turns Wi-Fi back on when a laptop's Wi-Fi key lifts the radio's hardware block (Android does not follow rfkill); `wifi/pc-radio-keys` sends the airplane mode, Wi-Fi and Bluetooth keys to Android's switches instead of rfkill-input |
-| `keyboard/` | the AT keyboard's IDC, and `pc-keymap`, which names a laptop's extra keys from systemd's keyboard hwdb (`60-keyboard.hwdb`, LGPL-2.1-or-later, `NOTICE.md`) |
+| `keyboard/` | the AT keyboard's IDC, and `pc-keymap`, which names a laptop's extra keys from systemd's keyboard hwdb (`60-keyboard.hwdb`, LGPL-2.1-or-later, `NOTICE.md`) and our own records for machines it does not list (`61-pc-keyboard.hwdb`) |
 | `sepolicy/` | vendor policy, and system_ext policy in `sepolicy/public` and `sepolicy/private` (SELinux is permissive while it is completed) |
 
 Tests: `python3 -m unittest` in `kernel/`, `initrd/`, `iso/`, `secureboot/`, `vulkan/`, `terminal/`, `bootlog/`, `touch/`, `rootdir/` and `addons/`, and `test_local_manifest.py` at the root; `secureboot/sb_boot_test.py` boots an ISO in QEMU.

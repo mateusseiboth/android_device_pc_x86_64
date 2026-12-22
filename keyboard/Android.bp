@@ -6,7 +6,10 @@ cc_binary {
     srcs: ["pc-keymap.c"],
     shared_libs: ["liblog"],
     cflags: ["-Wall", "-Wextra", "-Werror"],
-    required: ["pc-keyboard-hwdb"],
+    required: [
+        "pc-keyboard-hwdb",
+        "pc-keyboard-hwdb-local",
+    ],
 }
 
 // systemd's keyboard hwdb, unchanged (NOTICE.md).
@@ -23,4 +26,13 @@ prebuilt_etc {
     filename: "60-keyboard.hwdb",
     sub_dir: "hwdb",
     licenses: ["device_pc_keyboard_hwdb_license"],
+}
+
+// Our records for machines systemd's hwdb does not list yet (61-pc-keyboard.hwdb), read after it.
+prebuilt_etc {
+    name: "pc-keyboard-hwdb-local",
+    vendor: true,
+    src: "61-pc-keyboard.hwdb",
+    filename: "61-pc-keyboard.hwdb",
+    sub_dir: "hwdb",
 }

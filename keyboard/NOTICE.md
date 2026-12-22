@@ -6,3 +6,6 @@ GNU Lesser General Public License 2.1 or later (`LGPL-2.1.txt`); its header is k
 data file in `/vendor/etc/hwdb` and read by `pc-keymap`; nothing of systemd is linked into our code.
 
 To update it, copy the file of a newer systemd release over it, unchanged, and change the version above.
+
+`61-pc-keyboard.hwdb` is ours, not systemd's: records in the same format for machines systemd's file does not list
+yet, read after it.
