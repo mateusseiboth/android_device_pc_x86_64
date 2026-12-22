@@ -616,6 +616,7 @@ static int is_candidate(const char *name)
 }
 
 static int find_in_isos(const struct options *o, struct plan *p);
+static int mount_source(const char *name, const char *dev);
 
 /* ---- an update waiting for the next boot ------------------------------------------------- */
 
@@ -995,7 +996,7 @@ static int find_install(const struct options *o, struct plan *p)
 			continue;
 		char dev[PATH_MAX];
 		snprintf(dev, sizeof dev, "/dev/%s", e->d_name);
-		if (mount_any(dev, SRC_MOUNT, MS_RDONLY))
+		if (mount_source(e->d_name, dev))
 			continue;
 		found = make_plan(SRC_MOUNT, o, p);
 		if (!found) {
@@ -1170,6 +1171,45 @@ static int find_in_isos(const struct options *o, struct plan *p)
 		umount(ISO_MOUNT);
 	}
 	return -1;
+}
+
+/* Offset of the ISO 9660 primary volume descriptor's "CD001" (sector 16 of 2048 bytes, after its type byte). */
+#define ISO_MAGIC_OFFSET 32769
+#define ISO_MAGIC "CD001"
+
+static int has_iso_magic(const char *dev)
+{
+	char magic[sizeof ISO_MAGIC] = "";
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd >= 0 ? pread(fd, magic, strlen(ISO_MAGIC), ISO_MAGIC_OFFSET) : -1;
+	if (fd >= 0)
+		close(fd);
+	return n == (ssize_t)strlen(ISO_MAGIC) && !memcmp(magic, ISO_MAGIC, strlen(ISO_MAGIC));
+}
+
+static int has_partitions(const char *name)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s", name);
+	DIR *dir = opendir(path);
+	int found = 0;
+	for (struct dirent *e; dir && !found && (e = readdir(dir));)
+		found = !strncmp(e->d_name, name, strlen(name));
+	if (dir)
+		closedir(dir);
+	return found;
+}
+
+/* The live ISO written to a stick is an ISO 9660 file system on the whole disk, and the disk has partitions too (the
+ * ISO's own, and any the owner adds after it). A mount claims its device for itself, and the kernel then refuses every
+ * partition of that disk ("Can't open blockdev"): Android could not mount a FAT32 partition made on the stick next to
+ * the ISO (#510). Through a loop device the mount claims only the loop device, and the partitions stay free. */
+static int mount_source(const char *name, const char *dev)
+{
+	static const char *const ISO_FS[] = { "iso9660" };
+	if (has_partitions(name) && has_iso_magic(dev))
+		return mount_loop(dev, SRC_MOUNT, ISO_FS, 1, MS_RDONLY, ISO_MAX_BLOCK, NULL);
+	return mount_any(dev, SRC_MOUNT, MS_RDONLY);
 }
 
 static int mount_image(const char *file, const char *target, unsigned long flags)
@@ -2052,7 +2092,19 @@ static int is_removable_disk(const char *disk)
 	return value[0] == '1' || (realpath(path, real) && strstr(real, "/usb"));
 }
 
-/* The disk holding the live ISO: the device mounted on SRC_MOUNT. */
+/* The device a loop device reads (mount_source puts a stick written with the ISO behind one): "sda" for a loop device
+ * on /dev/sda. NAME itself for any other device, or a loop device on a file. */
+static void loop_backing_device(char *name, size_t len)
+{
+	char path[PATH_MAX], backing[PATH_MAX] = "";
+	snprintf(path, sizeof path, "/sys/class/block/%s/loop/backing_file", name);
+	read_file(path, backing, sizeof backing);
+	backing[strcspn(backing, "\n")] = 0;
+	if (!strncmp(backing, "/dev/", 5))
+		snprintf(name, len, "%s", backing + 5);
+}
+
+/* The disk holding the live ISO: the device mounted on SRC_MOUNT, or the one behind its loop device. */
 static int find_source_disk(char *disk, size_t len)
 {
 	char mounts[8192];
@@ -2064,7 +2116,10 @@ static int find_source_disk(char *disk, size_t len)
 	if (!line || strncmp(line, "/dev/", 5))
 		return -1;
 	char name[64];
-	return sscanf(line + 5, "%63s", name) == 1 ? disk_of(name, disk, len) : -1;
+	if (sscanf(line + 5, "%63s", name) != 1)
+		return -1;
+	loop_backing_device(name, sizeof name);
+	return disk_of(name, disk, len);
 }
 
 /* A partition with less room than this fills up in one boot (a DD-written ISO's own ESP is sized to
@@ -2224,19 +2279,6 @@ static void describe_log_target(struct log_target *t, const char *name, const ch
 	format_size(size, sizeof size, sectors * 512ULL);
 	snprintf(t->text, sizeof t->text, "%s%s%s, %s, %s%s%s", disk_kind(disk), model[0] ? " " : "", model, size,
 		 fsname, label[0] ? ", " : "", label);
-}
-
-static int has_partitions(const char *name)
-{
-	char path[PATH_MAX];
-	snprintf(path, sizeof path, "/sys/class/block/%s", name);
-	DIR *dir = opendir(path);
-	int found = 0;
-	for (struct dirent *e; dir && !found && (e = readdir(dir));)
-		found = !strncmp(e->d_name, name, strlen(name));
-	if (dir)
-		closedir(dir);
-	return found;
 }
 
 static int by_dev(const void *a, const void *b)
