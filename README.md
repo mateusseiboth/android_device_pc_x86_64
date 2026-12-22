@@ -1221,6 +1221,18 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   second owner of the LED: the keyboard backlight controller kept one state per device, and the touchpad's
   never saw F5/F6, so it rewrote its own level on every key press and the light only flashed.
   `patches/frameworks/native/0002` attaches the extra lights of an IDC file to devices with keys only.
+- **Keyboard backlight set by the laptop's own key** (#512): on a Lenovo IdeaPad 5 14ALC05 Fn+Space is handled by the
+  EC, which changes `platform::kbd_backlight` (ideapad-laptop, off, low, high) itself. Android's
+  `KeyboardBacklightController` owns that LED (it is under the "Ideapad extra buttons" device, and the AT keyboard's
+  IDC points at it too) and wrote its own level at the next key press or touchpad touch, so the light went off.
+  ideapad-laptop, like asus-wmi, dell-laptop and thinkpad_acpi, reports such a change in the LED's
+  `brightness_hw_changed` (`CONFIG_LEDS_BRIGHTNESS_HW_CHANGED`). Our frameworks/native reads it
+  (`EventHub::getLightBrightnessHwChanged`, `InputReader::getLightHwChangedBrightness`) and our frameworks/base reads
+  it before every write: a new value there is the user's choice, 0 (off) included, kept on user input and restored
+  after the 30 s timeout until a backlight key picks a level. A backlight the firmware left lit at boot keeps that
+  brightness. A keyboard backlight with fewer than 10 steps and no `keyboard.backlight.brightnessLevels` in its IDC
+  gets one level per step (0, 127 and 255 for the IdeaPad's 0 to 2), instead of 10 levels of which several wrote
+  the same step. An LED without `brightness_hw_changed` (the Wilco EC's, #448) works as before.
 - **Touchpad taps**: tap to click and tap dragging (tap, then touch again and move, to drag a window or select
   text) are both on by default. Android left tap dragging off (`touchpad_tap_dragging` read as 0); our
   `frameworks/base` reads it as 1 in `InputSettings.useTouchpadTapDragging`, which turns on libgestures'
