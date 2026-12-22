@@ -1132,12 +1132,14 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   The IIO devices are taken in number order (`iio:device2` before `iio:device10`), and on a convertible with an
   accelerometer in the lid and one in the base, the display's (`label` `accel-display`, or `location` `lid`)
   comes first, so it is the one that turns the screen; the base's (`accel-base`, `base`) comes last.
-  The accelerometer of a HID sensor hub (Intel ISH, AMD SFH, a Surface's hub) is read through its IIO buffer
-  (`/dev/iio:deviceN`, `IioBuffer.cpp`): every sysfs read asks the hub for a report of its own, so x, y and z
-  read one after the other came from three reports and moved unevenly (#479); a buffer scan holds all three
-  from one report. Until the first scan arrives the sysfs files give the values; after it, no new scan
-  means the hub has nothing new. `ueventd.rc` gives the HAL (user `system`) the node, `buffer/enable`,
-  `scan_elements/*_en` and `sampling_frequency`. `setprop persist.vendor.pc.sensors.iio_buffer 0` goes back
+  The accelerometer, gyroscope and magnetometer of a HID sensor hub (Intel ISH, AMD SFH, a Surface's hub) are
+  read through their IIO buffers (`/dev/iio:deviceN`, `IioBuffer.cpp`): every sysfs read asks the hub for a
+  report of its own, so x, y and z read one after the other came from three reports and moved unevenly (#479);
+  a buffer scan holds all three from one report. Until the first scan arrives the sysfs files give the values;
+  after it, no new scan means the hub has nothing new. The HAL writes the listeners' rate to each one's
+  `in_<type>_sampling_frequency`, and a buffered gyroscope goes up to 100 Hz (the others, and anything read
+  through sysfs, stay at 20 Hz). `ueventd.rc` gives the HAL (user `system`) the node, `buffer/enable`,
+  `scan_elements/*_en`, `sampling_frequency` and the three `in_<type>_sampling_frequency` files. `setprop persist.vendor.pc.sensors.iio_buffer 0` goes back
   to the sysfs reads. AMD SFH 1.1 (PCI `1022:164a`, the Legion Go) gave the accelerometer ten times too
   small (0.93 m/s² at rest), so Android dropped every sample as free fall; kernel patch `0077` divides the
   firmware value by 10 instead of 100, the 0.01 g its report descriptor declares.

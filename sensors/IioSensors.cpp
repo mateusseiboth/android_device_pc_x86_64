@@ -189,6 +189,58 @@ Matrix readMountMatrix(const std::string& dir, const std::string& type) {
     return kIdentity;
 }
 
+// HID sensor hubs answer each sysfs read with a report of their own: 20 reads a second is plenty
+// for the screen's rotation and keeps the hub quiet.
+constexpr int32_t kHubMinDelayUs = 50 * 1000;
+
+/**
+ * The three axes of a HID sensor read through its IIO buffer (IioBuffer.h): every scan holds the
+ * three axes of one report, where the sysfs files ask the hub for one report per axis (#479). Until
+ * the first scan comes, and when the buffer cannot be turned on, the sensor reads the sysfs files.
+ */
+class BufferedAxes {
+  public:
+    enum class Scan { kNone, kSame, kNew };
+
+    BufferedAxes(const std::string& dir, const std::string& type)
+        : mBuffer(dir, std::array<std::string, 3>{"in_" + type + "_x", "in_" + type + "_y",
+                                                  "in_" + type + "_z"}) {}
+
+    void setOn(bool on) {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (on == mWanted) return;
+        mWanted = on;
+        mHaveScan = false;
+        if (on) {
+            mOn = mBuffer.start();
+        } else {
+            mBuffer.stop();
+            mOn = false;
+        }
+    }
+
+    // kNew with the newest scan's raw values; kSame when no new scan came after the first (the hub
+    // has nothing new, the last values stay); kNone before the first scan or with the buffer off.
+    Scan read(std::array<int64_t, 3>& raw) {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (!mOn) return Scan::kNone;
+        auto newest = mBuffer.readNewest();
+        if (!newest) return mHaveScan ? Scan::kSame : Scan::kNone;
+        raw = *newest;
+        mHaveScan = true;
+        return Scan::kNew;
+    }
+
+  private:
+    // Taken by the run thread (inside mRunMutex) and by activate(), which never holds mRunMutex
+    // then.
+    std::mutex mMutex;
+    IioBuffer mBuffer;
+    bool mWanted = false;
+    bool mOn = false;
+    bool mHaveScan = false;
+};
+
 class IioAccelerometer : public Sensor {
   public:
     IioAccelerometer(int32_t handle, ISensorsEventCallback* callback, const std::string& iioName,
@@ -199,25 +251,20 @@ class IioAccelerometer : public Sensor {
           mMount(mount),
           mDir(std::move(dir)),
           mTraits(traits) {
-        if (buffered) {
-            mBuffer = std::make_unique<IioBuffer>(
-                    mDir, std::array<std::string, 3>{"in_accel_x", "in_accel_y", "in_accel_z"});
-        }
+        if (buffered) mBuffer = std::make_unique<BufferedAxes>(mDir, "accel");
         fillInfo(mSensorInfo, handle, SensorType::ACCELEROMETER, "Accelerometer (" + iioName + ")",
                  kVendor);
         mSensorInfo.maxRange = 4 * kStandardGravity;
         mSensorInfo.resolution = static_cast<float>(mAxes[0].scale);
-        // HID sensor hubs answer each read with a report of their own: 20 reads a second is plenty
-        // for the screen's rotation and keeps the hub quiet.
-        mSensorInfo.minDelayUs = 50 * 1000;
+        mSensorInfo.minDelayUs = kHubMinDelayUs;
         mSensorInfo.flags = 0;
     }
 
     // The buffer goes on before the sensor does and off after it, so its first sample finds it.
     void activate(bool enable) override {
-        if (enable) setBufferOn(true);
+        if (enable && mBuffer) mBuffer->setOn(true);
         Sensor::activate(enable);
-        if (!enable) setBufferOn(false);
+        if (!enable && mBuffer) mBuffer->setOn(false);
         if (!enable && mTraits.needsRate && !mDir.empty()) writeSamplingFrequency(mDir, "accel", 0);
     }
 
@@ -296,35 +343,21 @@ class IioAccelerometer : public Sensor {
     // The newest scan of the buffer, if it is on. Until its first scan comes, the sysfs files give the
     // values; after it, no new scan means the hub has nothing new and the last values stay.
     bool readBuffer(std::array<float, 3>& in) {
-        std::lock_guard<std::mutex> lock(mBufferMutex);
-        if (!mBufferOn) return false;
-        auto raw = mBuffer->readNewest();
-        if (!raw) {
+        if (!mBuffer) return false;
+        std::array<int64_t, 3> raw;
+        const auto scan = mBuffer->read(raw);
+        if (scan == BufferedAxes::Scan::kNone) return false;
+        if (scan == BufferedAxes::Scan::kSame) {
             // The last scan's values stay; the log says no new one came.
-            if (mHaveScan) mLastSource = "buffer (no new scan)";
-            return mHaveScan;
+            mLastSource = "buffer (no new scan)";
+            return true;
         }
         mLastSource = "buffer";
         for (size_t i = 0; i < in.size(); i++) {
-            mLastRaw[i] = static_cast<double>((*raw)[i]);
+            mLastRaw[i] = static_cast<double>(raw[i]);
             in[i] = static_cast<float>((mLastRaw[i] + mAxes[i].offset) * mAxes[i].scale);
         }
-        mHaveScan = true;
         return true;
-    }
-
-    void setBufferOn(bool on) {
-        if (!mBuffer) return;
-        std::lock_guard<std::mutex> lock(mBufferMutex);
-        if (on == mBufferWanted) return;
-        mBufferWanted = on;
-        mHaveScan = false;
-        if (on) {
-            mBufferOn = mBuffer->start();
-        } else {
-            mBuffer->stop();
-            mBufferOn = false;
-        }
     }
 
     std::array<Channel, 3> mAxes;
@@ -341,12 +374,7 @@ class IioAccelerometer : public Sensor {
     const char* mLastSource = "none";
     bool mOddLogged = false;
     std::chrono::steady_clock::time_point mLastOddLog;
-    // Taken by the run thread (inside mRunMutex) and by activate(), which never holds mRunMutex then.
-    std::mutex mBufferMutex;
-    std::unique_ptr<IioBuffer> mBuffer;
-    bool mBufferWanted = false;
-    bool mBufferOn = false;
-    bool mHaveScan = false;
+    std::unique_ptr<BufferedAxes> mBuffer;
 };
 
 /**
@@ -359,7 +387,8 @@ class IioVector3 : public Sensor {
     IioVector3(int32_t handle, ISensorsEventCallback* callback, Sensor::SensorType type,
                const std::string& label, const std::string& iioName, std::array<Channel, 3> axes,
                Matrix mount, float unitFactor, float maxRange, std::string dir = "",
-               std::string iioType = "", DriverTraits traits = {})
+               std::string iioType = "", DriverTraits traits = {}, bool buffered = false,
+               int32_t minDelayUs = kHubMinDelayUs)
         : Sensor(callback),
           mAxes(std::move(axes)),
           mMount(mount),
@@ -367,33 +396,36 @@ class IioVector3 : public Sensor {
           mDir(std::move(dir)),
           mIioType(std::move(iioType)),
           mTraits(traits) {
+        if (buffered) mBuffer = std::make_unique<BufferedAxes>(mDir, mIioType);
         fillInfo(mSensorInfo, handle, type, label + " (" + iioName + ")", kVendor);
         mSensorInfo.maxRange = maxRange;
         mSensorInfo.resolution = static_cast<float>(mAxes[0].scale * unitFactor);
-        // Same HID hub as the accelerometer: 20 reads a second.
-        mSensorInfo.minDelayUs = 50 * 1000;
+        mSensorInfo.minDelayUs = minDelayUs;
         mSensorInfo.flags = 0;
     }
 
-    // A sensor that only runs at a set rate (the ChromeOS EC's) gets the one the listeners asked
-    // for, and 0 when the last one goes.
+    // As the accelerometer: the buffer goes on before the sensor and off after it. A sensor that
+    // only runs at a set rate (the ChromeOS EC's) gets 0 when the last listener goes.
     void activate(bool enable) override {
+        if (enable && mBuffer) mBuffer->setOn(true);
         Sensor::activate(enable);
+        if (!enable && mBuffer) mBuffer->setOn(false);
         if (!enable && mTraits.needsRate && !mDir.empty()) writeSamplingFrequency(mDir, mIioType, 0);
     }
 
   protected:
+    // The rate the listeners asked for: a HID hub streams at its own otherwise, and the ChromeOS EC
+    // makes no data without one. A driver without the file, or one the HAL may not write, is left
+    // alone.
     void onSamplingPeriod(int64_t samplingPeriodNs) override {
-        if (!mTraits.needsRate || mDir.empty() || samplingPeriodNs <= 0) return;
+        if (mDir.empty() || samplingPeriodNs <= 0) return;
         const long hertz = std::max(1L, std::lround(1e9 / static_cast<double>(samplingPeriodNs)));
         writeSamplingFrequency(mDir, mIioType, hertz);
     }
 
     void readEventPayload(EventPayload& payload) override {
         std::array<float, 3> in = mLast;
-        for (size_t i = 0; i < in.size(); i++) {
-            if (auto value = mAxes[i].read()) in[i] = static_cast<float>(*value * mUnitFactor);
-        }
+        if (!readBuffer(in)) readChannels(in);
         std::array<float, 3> out;
         for (size_t row = 0; row < 3; row++) {
             out[row] = mMount[row * 3] * in[0] + mMount[row * 3 + 1] * in[1] +
@@ -409,6 +441,26 @@ class IioVector3 : public Sensor {
     }
 
   private:
+    void readChannels(std::array<float, 3>& in) const {
+        for (size_t i = 0; i < in.size(); i++) {
+            if (auto value = mAxes[i].read()) in[i] = static_cast<float>(*value * mUnitFactor);
+        }
+    }
+
+    // The newest scan, or the last one's values (in already holds them) when no new one came.
+    bool readBuffer(std::array<float, 3>& in) {
+        if (!mBuffer) return false;
+        std::array<int64_t, 3> raw;
+        const auto scan = mBuffer->read(raw);
+        if (scan == BufferedAxes::Scan::kNone) return false;
+        if (scan == BufferedAxes::Scan::kSame) return true;
+        for (size_t i = 0; i < in.size(); i++) {
+            in[i] = static_cast<float>((static_cast<double>(raw[i]) + mAxes[i].offset) *
+                                       mAxes[i].scale * mUnitFactor);
+        }
+        return true;
+    }
+
     std::array<Channel, 3> mAxes;
     Matrix mMount;
     float mUnitFactor;
@@ -416,6 +468,7 @@ class IioVector3 : public Sensor {
     std::string mIioType;
     DriverTraits mTraits;
     std::array<float, 3> mLast = {0, 0, 0};
+    std::unique_ptr<BufferedAxes> mBuffer;
 };
 
 /**
@@ -585,6 +638,13 @@ bool isBufferedHidSensor(const std::string& dir) {
            hasFile(dir + "/buffer/enable") && hasFile(dir + "/scan_elements");
 }
 
+/** Whether the channels are raw ones, which a buffer scan has; processed ones (_input) are not. */
+bool areRaw(const std::array<Channel, 3>& axes) {
+    return std::all_of(axes.begin(), axes.end(), [](const Channel& channel) {
+        return ::android::base::EndsWith(channel.path, "_raw");
+    });
+}
+
 // A factory takes a handle only for a sensor it makes, so handles stay 1, 2, 3...
 std::shared_ptr<Sensor> makeAccelerometer(const std::string& dir, const std::string& name,
                                           const NextHandle& nextHandle,
@@ -597,13 +657,9 @@ std::shared_ptr<Sensor> makeAccelerometer(const std::string& dir, const std::str
     ALOGI("%s (%s): accelerometer mount matrix [%g %g %g; %g %g %g; %g %g %g]", dir.c_str(),
           name.c_str(), mount[0], mount[1], mount[2], mount[3], mount[4], mount[5], mount[6],
           mount[7], mount[8]);
-    // Processed values (_input) have no raw scan to go with them.
-    const bool raw = ::android::base::EndsWith(x->path, "_raw") &&
-                     ::android::base::EndsWith(y->path, "_raw") &&
-                     ::android::base::EndsWith(z->path, "_raw");
-    return std::make_shared<IioAccelerometer>(nextHandle(), callback, name,
-                                              std::array<Channel, 3>{*x, *y, *z}, mount, dir,
-                                              raw && isBufferedHidSensor(dir),
+    const std::array<Channel, 3> axes{*x, *y, *z};
+    return std::make_shared<IioAccelerometer>(nextHandle(), callback, name, axes, mount, dir,
+                                              areRaw(axes) && isBufferedHidSensor(dir),
                                               readDriverTraits(name));
 }
 
@@ -614,26 +670,35 @@ std::shared_ptr<Sensor> makeLight(const std::string& dir, const std::string& nam
     return std::make_shared<IioLight>(nextHandle(), callback, name, *channel);
 }
 
+// bufferedMinDelayUs: the shortest period when the buffer gives the samples. Through sysfs every
+// sample is three reports asked of the hub, so it stays at kHubMinDelayUs.
 std::shared_ptr<Sensor> makeVector3(const std::string& dir, const std::string& name,
                                     const NextHandle& nextHandle, ISensorsEventCallback* callback,
                                     const std::string& type, Sensor::SensorType sensorType,
-                                    const std::string& label, float unitFactor, float maxRange) {
+                                    const std::string& label, float unitFactor, float maxRange,
+                                    int32_t bufferedMinDelayUs = kHubMinDelayUs) {
     auto x = findChannel(dir, type, "x");
     auto y = findChannel(dir, type, "y");
     auto z = findChannel(dir, type, "z");
     if (!x || !y || !z) return nullptr;
-    return std::make_shared<IioVector3>(nextHandle(), callback, sensorType, label, name,
-                                        std::array<Channel, 3>{*x, *y, *z},
+    const std::array<Channel, 3> axes{*x, *y, *z};
+    const bool buffered = areRaw(axes) && isBufferedHidSensor(dir);
+    return std::make_shared<IioVector3>(nextHandle(), callback, sensorType, label, name, axes,
                                         readMountMatrix(dir, type), unitFactor, maxRange, dir, type,
-                                        readDriverTraits(name));
+                                        readDriverTraits(name), buffered,
+                                        buffered ? bufferedMinDelayUs : kHubMinDelayUs);
 }
 
-// rad/s both in IIO and in Android. HID gyroscopes reach 2000 degrees per second.
+// rad/s both in IIO and in Android. HID gyroscopes reach 2000 degrees per second. Read through the
+// buffer it goes up to 100 Hz: at 20 a gyroscope test, a game's aim or the fusion sensors move in
+// steps (#479), and the hub sends reports at the listeners' rate only while one is on.
+constexpr int32_t kBufferedGyroMinDelayUs = 10 * 1000;
+
 std::shared_ptr<Sensor> makeGyroscope(const std::string& dir, const std::string& name,
                                       const NextHandle& nextHandle,
                                       ISensorsEventCallback* callback) {
     return makeVector3(dir, name, nextHandle, callback, "anglvel", Sensor::SensorType::GYROSCOPE,
-                       "Gyroscope", 1.0f, 34.9f);
+                       "Gyroscope", 1.0f, 34.9f, kBufferedGyroMinDelayUs);
 }
 
 // IIO reports gauss, Android microtesla: 1 gauss = 100 uT.
