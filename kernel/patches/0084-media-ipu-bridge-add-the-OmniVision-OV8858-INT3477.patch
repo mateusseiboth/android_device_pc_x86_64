@@ -1,0 +1,30 @@
+From: Thierry Chatard <tchatard@gmail.com>
+Date: Sat, 25 Apr 2026 12:31:47 -0400
+Subject: [PATCH] media: ipu-bridge: add sensor configuration for OV8858
+ (INT3477)
+
+The Omnivision OV8858 is used as the rear camera in several Intel
+IPU3-based devices (e.g. Dell Latitude 5285 2-in-1). Its ACPI HID is
+INT3477. Add a sensor configuration entry with a link frequency of
+360 MHz to allow ipu_bridge to create the firmware node for this sensor.
+
+Signed-off-by: Thierry Chatard <tchatard@gmail.com>
+Link: https://lkml.iu.edu/2604.3/02097.html
+[LineageOS for PCs: v6 4/5 as posted. Needed by the Dell Latitude 5175 (#510).]
+---
+ drivers/media/pci/intel/ipu-bridge.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/media/pci/intel/ipu-bridge.c b/drivers/media/pci/intel/ipu-bridge.c
+index 38a5c86..ac9cab8 100644
+--- a/drivers/media/pci/intel/ipu-bridge.c
++++ b/drivers/media/pci/intel/ipu-bridge.c
+@@ -66,6 +66,8 @@ static const struct ipu_sensor_config ipu_supported_sensors[] = {
+ 	IPU_SENSOR_CONFIG("INT33F0", 1, 384000000),
+ 	/* Omnivision OV2740 */
+ 	IPU_SENSOR_CONFIG("INT3474", 1, 180000000),
++	/* Omnivision OV8858 */
++	IPU_SENSOR_CONFIG("INT3477", 1, 360000000),
+ 	/* Omnivision OV5670 */
+ 	IPU_SENSOR_CONFIG("INT3479", 1, 422400000),
+ 	/* Omnivision OV8865 */

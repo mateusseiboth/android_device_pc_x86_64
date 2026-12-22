@@ -1,0 +1,230 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Tue, 22 Dec 2026 14:20:14 -0400
+Subject: [PATCH] platform/x86: int3472: tps68470: board data for the Dell
+ Latitude 5175
+
+The cameras of the Dell Latitude 5175 2-in-1 stayed off:
+intel_skl_int3472_tps68470 stopped with "No board-data found for this
+model" on its PMIC (INT3472:04), so neither sensor got power, clock or
+its control lines (#510). Its front OV5670 (INT3479) and rear OV8858
+(INT3477, behind the TPS68470's secondary I2C port) are the module of
+the Latitude 5285, whose board data Thierry Chatard posted and tested
+with both cameras working (v6 3/5, https://lkml.iu.edu/2604.3/02096.html).
+The same values for the 5175:
+
+  CORE 1.2 V     dvdd  of the OV8858
+  ANA  2.8152 V  avdd  of the OV8858
+  VSIO 1.8006 V  dovdd of the OV8858 (opens the secondary I2C port),
+                 avdd  of the OV5670
+  AUX1 1.2132 V  dvdd  of the OV5670
+  AUX2 1.8006 V  dovdd of the OV5670
+  VIO  1.8006 V  always on, no consumers
+  VCM  2.8152 V  no consumers (the lens driver is not bound)
+  GPIO 9, 7      reset and powerdown of the OV8858 (s_resetn, s_enable)
+  GPIO 3, 4      reset and powerdown of the OV5670
+  both active low; the clock goes to both sensors by name, whatever
+  their ACPI _DEP says.
+
+The 5285's own entry (dev_name INT3472:05) is left to the upstream
+series; this one takes the 5175's INT3472:04.
+
+Reported-by: Miolonixc (Dell Latitude 5175, #510)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/510
+---
+ .../x86/intel/int3472/tps68470_board_data.c   | 162 ++++++++++++++++++
+ 1 file changed, 162 insertions(+)
+
+diff --git a/drivers/platform/x86/intel/int3472/tps68470_board_data.c b/drivers/platform/x86/intel/int3472/tps68470_board_data.c
+index d4eb875..ed20ae2 100644
+--- a/drivers/platform/x86/intel/int3472/tps68470_board_data.c
++++ b/drivers/platform/x86/intel/int3472/tps68470_board_data.c
+@@ -225,6 +225,130 @@ static const struct tps68470_regulator_platform_data dell_7212_tps68470_pdata =
+ 	},
+ };
+ 
++/*
++ * Settings for the Dell Latitude 5175 2-in-1: front OV5670 (INT3479), rear
++ * OV8858 (INT3477) behind the TPS68470's secondary I2C port. Its camera module
++ * is the Latitude 5285's; these values are Thierry Chatard's for that model.
++ */
++
++/* Both sensors by name: the clock goes to them whatever their ACPI _DEP says. */
++static const struct tps68470_clk_consumer dell_5175_clk_consumers[] = {
++	{ .consumer_dev_name = "i2c-INT3477:00" },	/* OV8858, rear */
++	{ .consumer_dev_name = "i2c-INT3479:00" },	/* OV5670, front */
++};
++
++static struct regulator_consumer_supply dell_5175_int3477_core_consumer_supplies[] = {
++	REGULATOR_SUPPLY("dvdd", "i2c-INT3477:00"),
++};
++
++static struct regulator_consumer_supply dell_5175_int3477_ana_consumer_supplies[] = {
++	REGULATOR_SUPPLY("avdd", "i2c-INT3477:00"),
++};
++
++/*
++ * VSIO also opens the secondary I2C port (S_I2C_CTL), the OV8858's path, so
++ * the sensor's dovdd brings it up before any transfer. It is the OV5670's
++ * analog supply too.
++ */
++static struct regulator_consumer_supply dell_5175_vsio_consumer_supplies[] = {
++	REGULATOR_SUPPLY("dovdd", "i2c-INT3477:00"),
++	REGULATOR_SUPPLY("avdd", "i2c-INT3479:00"),
++};
++
++static struct regulator_consumer_supply dell_5175_int3479_aux1_consumer_supplies[] = {
++	REGULATOR_SUPPLY("dvdd", "i2c-INT3479:00"),
++};
++
++static struct regulator_consumer_supply dell_5175_int3479_aux2_consumer_supplies[] = {
++	REGULATOR_SUPPLY("dovdd", "i2c-INT3479:00"),
++};
++
++static const struct regulator_init_data dell_5175_tps68470_core_reg_init_data = {
++	.constraints = {
++		.min_uV = 1200000,
++		.max_uV = 1200000,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5175_int3477_core_consumer_supplies),
++	.consumer_supplies = dell_5175_int3477_core_consumer_supplies,
++};
++
++static const struct regulator_init_data dell_5175_tps68470_ana_reg_init_data = {
++	.constraints = {
++		.min_uV = 2815200,
++		.max_uV = 2815200,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5175_int3477_ana_consumer_supplies),
++	.consumer_supplies = dell_5175_int3477_ana_consumer_supplies,
++};
++
++static const struct regulator_init_data dell_5175_tps68470_vcm_reg_init_data = {
++	.constraints = {
++		.min_uV = 2815200,
++		.max_uV = 2815200,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++};
++
++/* Always on, at the voltage of VSIO, with no consumers of its own. */
++static const struct regulator_init_data dell_5175_tps68470_vio_reg_init_data = {
++	.constraints = {
++		.min_uV = 1800600,
++		.max_uV = 1800600,
++		.apply_uV = 1,
++		.always_on = true,
++	},
++};
++
++static const struct regulator_init_data dell_5175_tps68470_vsio_reg_init_data = {
++	.constraints = {
++		.min_uV = 1800600,
++		.max_uV = 1800600,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5175_vsio_consumer_supplies),
++	.consumer_supplies = dell_5175_vsio_consumer_supplies,
++};
++
++static const struct regulator_init_data dell_5175_tps68470_aux1_reg_init_data = {
++	.constraints = {
++		.min_uV = 1213200,
++		.max_uV = 1213200,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5175_int3479_aux1_consumer_supplies),
++	.consumer_supplies = dell_5175_int3479_aux1_consumer_supplies,
++};
++
++static const struct regulator_init_data dell_5175_tps68470_aux2_reg_init_data = {
++	.constraints = {
++		.min_uV = 1800600,
++		.max_uV = 1800600,
++		.apply_uV = 1,
++		.valid_ops_mask = REGULATOR_CHANGE_STATUS,
++	},
++	.num_consumer_supplies = ARRAY_SIZE(dell_5175_int3479_aux2_consumer_supplies),
++	.consumer_supplies = dell_5175_int3479_aux2_consumer_supplies,
++};
++
++static const struct tps68470_regulator_platform_data dell_5175_tps68470_pdata = {
++	.reg_init_data = {
++		[TPS68470_CORE] = &dell_5175_tps68470_core_reg_init_data,
++		[TPS68470_ANA]  = &dell_5175_tps68470_ana_reg_init_data,
++		[TPS68470_VCM]  = &dell_5175_tps68470_vcm_reg_init_data,
++		[TPS68470_VIO]  = &dell_5175_tps68470_vio_reg_init_data,
++		[TPS68470_VSIO] = &dell_5175_tps68470_vsio_reg_init_data,
++		[TPS68470_AUX1] = &dell_5175_tps68470_aux1_reg_init_data,
++		[TPS68470_AUX2] = &dell_5175_tps68470_aux2_reg_init_data,
++	},
++};
++
+ /* Settings for MSI Prestige 14 AI+ Evo C2VMG laptop. */
+ static struct regulator_consumer_supply ovti5675_avdd_consumer_supplies[] = {
+ 	REGULATOR_SUPPLY("avdd", "i2c-OVTI5675:00"),
+@@ -395,6 +519,25 @@ static struct gpiod_lookup_table dell_7212_int3479_gpios = {
+ 	}
+ };
+ 
++/* The OV8858's reset and enable are the secondary port's s_resetn and s_enable. */
++static struct gpiod_lookup_table dell_5175_int3477_gpios = {
++	.dev_id = "i2c-INT3477:00",
++	.table = {
++		GPIO_LOOKUP("tps68470-gpio", 9, "reset", GPIO_ACTIVE_LOW),
++		GPIO_LOOKUP("tps68470-gpio", 7, "powerdown", GPIO_ACTIVE_LOW),
++		{ }
++	}
++};
++
++static struct gpiod_lookup_table dell_5175_int3479_gpios = {
++	.dev_id = "i2c-INT3479:00",
++	.table = {
++		GPIO_LOOKUP("tps68470-gpio", 3, "reset", GPIO_ACTIVE_LOW),
++		GPIO_LOOKUP("tps68470-gpio", 4, "powerdown", GPIO_ACTIVE_LOW),
++		{ }
++	}
++};
++
+ static struct gpiod_lookup_table msi_prestige_ai_evo_ovti5675_gpios = {
+ 	.dev_id = "i2c-OVTI5675:00",
+ 	.table = {
+@@ -528,6 +671,18 @@ static const struct int3472_tps68470_board_data dell_7212_tps68470_board_data =
+ 	},
+ };
+ 
++static const struct int3472_tps68470_board_data dell_5175_tps68470_board_data = {
++	.dev_name = "i2c-INT3472:04",
++	.tps68470_regulator_pdata = &dell_5175_tps68470_pdata,
++	.n_clk_consumers = ARRAY_SIZE(dell_5175_clk_consumers),
++	.clk_consumers = dell_5175_clk_consumers,
++	.n_gpiod_lookups = 2,
++	.tps68470_gpio_lookup_tables = {
++		&dell_5175_int3477_gpios,
++		&dell_5175_int3479_gpios,
++	},
++};
++
+ static const struct int3472_tps68470_board_data msi_prestige_ai_evo_tps68470_board_data = {
+ 	.dev_name = "i2c-INT3472:06",
+ 	.tps68470_regulator_pdata = &msi_prestige_ai_evo_tps68470_pdata,
+@@ -598,6 +753,13 @@ static const struct dmi_system_id int3472_tps68470_board_data_table[] = {
+ 		},
+ 		.driver_data = (void *)&dell_7212_tps68470_board_data,
+ 	},
++	{
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Latitude 5175"),
++		},
++		.driver_data = (void *)&dell_5175_tps68470_board_data,
++	},
+ 	{
+ 		.matches = {
+ 			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Micro-Star International Co., Ltd."),

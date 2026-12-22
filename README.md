@@ -1585,6 +1585,12 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   every 60 frames, the white balance's counted zones, their means and its gains, and the black level once per stream
   (tags `IPU3Awb` and `IPU3Blc` in the camera provider's log), to tell a white balance that never converges from a
   black level that takes too much.
+  The Dell Latitude 5175 (#510, not tested yet) has a front OmniVision OV5670 (`INT3479`) and a rear OV8858
+  (`INT3477`) behind a TPS68470. Its board data (`kernel/patches/0087`) is the Latitude 5285's, from
+  [Thierry Chatard's series](https://lkml.iu.edu/2604.3/02094.html) (v6, tested there with both cameras); `0083`
+  (the board data names the clock consumers), `0084` (ipu-bridge's `INT3477`, 360 MHz) and `0085` (the ACPI ID
+  of ov8858) are his patches, and `0086` makes ov8858 wait for the endpoint ipu-bridge adds. libcamera already has
+  the helpers and properties of both sensors; they take `uncalibrated.yaml`.
 - **FaceTime HD camera (MacBooks)**: the Broadcom 1570 PCIe camera (`14e4:1570`) of 2012 to 2017 MacBooks has no USB
   or UVC side, so it needs [patjak's `facetimehd`](https://github.com/patjak/facetimehd) (GPL-2.0, our fork [mateusseiboth/facetimehd](https://github.com/mateusseiboth/facetimehd)), built out of tree
   by `kernel/build_facetimehd.sh` (the commit is pinned in the script; it compiles unchanged against 7.2) and
