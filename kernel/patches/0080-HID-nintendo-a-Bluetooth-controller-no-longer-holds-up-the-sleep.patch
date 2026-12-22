@@ -1,0 +1,129 @@
+From: LineageOS for PCs (issue #479)
+Subject: [PATCH] HID: nintendo: a Bluetooth controller no longer holds up the sleep
+
+With a Pro Controller paired over Bluetooth, a ThinkPad X380 Yoga took about 13 s in the device
+suspend phase, and a wake event in that time aborted the sleep:
+
+  nintendo 0005:057E:2009.000A: timeout waiting for input report      (x25, every 256 ms)
+  nintendo 0005:057E:2009.000A: joycon_enforce_subcmd_rate: exceeded max attempts
+  nintendo 0005:057E:2009.000A: timeout waiting for input report      (x25 again)
+  nintendo 0005:057E:2009.000A: joycon_enforce_subcmd_rate: exceeded max attempts
+  leds 0005:057E:2009.000A:blue:player-5: Setting an LED's brightness failed (-110)
+  PM: active wakeup source: [timerfd]
+  PM: Some devices failed to suspend, or early wake event detected
+
+The LEDs are registered with LED_CORE_SUSPENDRESUME, so the LED core sets them on suspend and
+resume, and each set is a subcommand that waits for the controller's input reports. Over Bluetooth
+those come through uhid (the Bluetooth stack in user space, frozen by then) or hidp (link dropped by
+the Bluetooth core before the sleep), and neither transport calls nintendo_hid_suspend(), whose
+JOYCON_CTLR_STATE_SUSPENDED exists to stop exactly these waits. It would come after the LEDs anyway,
+which are its children.
+
+A Bluetooth controller now registers a PM notifier: it is set to JOYCON_CTLR_STATE_SUSPENDED before
+the tasks freeze and back to JOYCON_CTLR_STATE_READ after they are thawed, and the LED callbacks
+change nothing while it is suspended (the controller keeps its LEDs). USB controllers keep the
+transport's suspend and resume.
+
+---
+--- a/drivers/hid/hid-nintendo.c
++++ b/drivers/hid/hid-nintendo.c
+@@ -41,6 +41,7 @@
+ #include <linux/module.h>
+ #include <linux/power_supply.h>
+ #include <linux/spinlock.h>
++#include <linux/suspend.h>
+ 
+ /*
+  * Reference the url below for the following HID report defines:
+@@ -592,6 +593,7 @@
+ 	struct led_classdev home_led;
+ 	enum joycon_ctlr_state ctlr_state;
+ 	spinlock_t lock;
++	struct notifier_block pm_notifier; /* Bluetooth only, see joycon_pm_notify() */
+ 	u8 mac_addr[6];
+ 	char *mac_addr_str;
+ 	enum joycon_ctlr_type ctlr_type;
+@@ -2226,6 +2228,9 @@
+ 		hid_err(hdev, "No controller data\n");
+ 		return -ENODEV;
+ 	}
++	/* Asleep: the controller keeps its LEDs, see joycon_pm_notify(). */
++	if (ctlr->ctlr_state == JOYCON_CTLR_STATE_SUSPENDED)
++		return 0;
+ 
+ 	for (i = 0; i < JC_NUM_LEDS; i++)
+ 		val |= ctlr->leds[i].brightness << i;
+@@ -2250,6 +2255,9 @@
+ 		hid_err(hdev, "No controller data\n");
+ 		return -ENODEV;
+ 	}
++	/* Asleep: the controller keeps its LEDs, see joycon_pm_notify(). */
++	if (ctlr->ctlr_state == JOYCON_CTLR_STATE_SUSPENDED)
++		return 0;
+ 	mutex_lock(&ctlr->output_mutex);
+ 	ret = joycon_set_home_led(ctlr, brightness);
+ 	mutex_unlock(&ctlr->output_mutex);
+@@ -2677,6 +2685,40 @@
+ 	return joycon_ctlr_handle_event(ctlr, raw_data, size);
+ }
+ 
++/*
++ * A Bluetooth controller's reports come through a transport that stops for a system sleep: uhid's
++ * reader is the Bluetooth stack in user space, frozen by then, and hidp drops the link. Neither
++ * calls nintendo_hid_suspend(), and the LED core turns the LEDs off before it would run anyway
++ * (LED_CORE_SUSPENDRESUME). Each LED's subcommand then waited for input reports that could not
++ * come: joycon_enforce_subcmd_rate() ran out of its 25 attempts twice, about 13 s for one LED, and
++ * a wake event in that time aborted the sleep. The controller is set apart before the tasks freeze
++ * and taken back once they run again; LED changes in between are left out.
++ */
++static int joycon_pm_notify(struct notifier_block *nb, unsigned long action,
++			    void *data)
++{
++	struct joycon_ctlr *ctlr = container_of(nb, struct joycon_ctlr,
++						pm_notifier);
++	unsigned long flags;
++
++	spin_lock_irqsave(&ctlr->lock, flags);
++	switch (action) {
++	case PM_HIBERNATION_PREPARE:
++	case PM_SUSPEND_PREPARE:
++		if (ctlr->ctlr_state == JOYCON_CTLR_STATE_READ)
++			ctlr->ctlr_state = JOYCON_CTLR_STATE_SUSPENDED;
++		break;
++	case PM_POST_HIBERNATION:
++	case PM_POST_SUSPEND:
++		if (ctlr->ctlr_state == JOYCON_CTLR_STATE_SUSPENDED)
++			ctlr->ctlr_state = JOYCON_CTLR_STATE_READ;
++		break;
++	}
++	spin_unlock_irqrestore(&ctlr->lock, flags);
++
++	return NOTIFY_DONE;
++}
++
+ static int nintendo_hid_probe(struct hid_device *hdev,
+ 			    const struct hid_device_id *id)
+ {
+@@ -2765,6 +2807,12 @@
+ 
+ 	ctlr->ctlr_state = JOYCON_CTLR_STATE_READ;
+ 
++	/* A USB controller sleeps with its transport: nintendo_hid_suspend(). */
++	if (!joycon_using_usb(ctlr)) {
++		ctlr->pm_notifier.notifier_call = joycon_pm_notify;
++		register_pm_notifier(&ctlr->pm_notifier);
++	}
++
+ 	hid_dbg(hdev, "probe - success\n");
+ 	return 0;
+ 
+@@ -2789,6 +2837,9 @@
+ 
+ 	hid_dbg(hdev, "remove\n");
+ 
++	if (ctlr->pm_notifier.notifier_call)
++		unregister_pm_notifier(&ctlr->pm_notifier);
++
+ 	/* Prevent further attempts at sending subcommands. */
+ 	spin_lock_irqsave(&ctlr->lock, flags);
+ 	ctlr->ctlr_state = JOYCON_CTLR_STATE_REMOVED;
