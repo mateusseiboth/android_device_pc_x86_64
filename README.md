@@ -3258,6 +3258,14 @@ phone, a tablet or a Googlebook. The system and the other apps keep seeing this 
   A person who had one of them chosen is back on "This PC".
 - "This PC" (no profile) and a Googlebook profile keep `type.pc` and add `com.google.desktop.gms`, so the Play offers the
   desktop Chrome; a phone profile hides the PC features.
+- **Device details** (#511): under the device list, every field the chosen profile sets (brand, manufacturer, model,
+  device, product, fingerprint, build ID, hardware, bootloader, security patch) can be edited one by one. A value is
+  checked before it is saved: not empty, 91 characters at most, no spaces in brand, device, product, build ID,
+  hardware and bootloader, printable ASCII in manufacturer and model, the fingerprint in its
+  `brand/product/device:release/id/incremental:type/tags` format and the security patch a real date. A refused value
+  is not written and the previous values stay. Reset brings back the shipped profile exactly, and choosing another
+  device drops the edits. Only the fields that differ are stored (`pc_device_profile_edits`); a person who never edits
+  gets the shipped profile unchanged. The rules are in `frameworks/base` `DeviceProfileEdit`.
 - `pc-mobile-mode-selinux-enforce` is the one-byte file the zygote mounts over `/sys/fs/selinux/enforce` for a marked
   app.
 
