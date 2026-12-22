@@ -1071,6 +1071,12 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   engine was left as it was, the hang came back every few seconds on other apps until SurfaceFlinger lost its
   channel, and the session restarted (#340). `kernel/patches/0061` resets an engine that timed out whatever
   channel it is on by then, and says so in dmesg (`reset after timeout done`, or `failed` with the error).
+  On a GTX 660 the first timeout still comes after about 4 s with the GPU stopped while it switches away from
+  SurfaceFlinger's channel, with PGRAPH in a context switch and the outgoing channel not yet saved: the step of
+  nouveau's own context switch firmware that never ends is not in that dump. `kernel/patches/0080` adds it:
+  `ctxsw timeout: fecs0 trace ... [ ... ]` (and one line per GPC) decodes the firmware's own trace word (`auto`,
+  `save`, `load`, `chan`, `mmctx`, `strwait`, `wait`...) with the done bit it waits on, and `ctxsw timeout: fecs
+  fuc` the registers each step polls (diagnostic only, same rate limit).
   nouveau maps a buffer in video memory for the CPU through a copy with rows as wide as the picture
   (6720 bytes for 1680 pixels) while the buffer's rows are 6912 bytes, and the software video encoder read the
   screen recording with the buffer's stride: diagonal streaks (#340). minigbm now hands a lock rows laid out with
