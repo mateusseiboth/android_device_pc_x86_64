@@ -1,0 +1,56 @@
+From: LineageOS for PCs (issue #458)
+Subject: [PATCH] ASoC: Intel: sof_es8336: turn the speakers back on when a stream restarts
+
+The speaker amplifier GPIO is driven from two places. The "Speaker
+Power" supply widget turns it on 70 ms after POST_PMU and off at
+PRE_PMD, and the machine trigger turns it off at STOP, PAUSE_PUSH and
+SUSPEND so the amplifier does not pop when playback stops. Nothing
+turns it back on at START, PAUSE_RELEASE or RESUME.
+
+When a playback stream closes, DAPM keeps the codec path powered for
+the card's pmdown_time (5 s). A stream that starts again inside that
+window finds the Speaker Power widget still up, gets no POST_PMU event,
+and plays with the amplifier off. The PCM runs, the codec outputs, the
+speakers stay silent until a later stop is long enough for DAPM to
+power the path down and up again.
+
+Android's audio HAL puts its output in standby (closes the PCM) as
+soon as the last track goes and reopens it for the next one, so this
+happens on every track or video change, on a pause and play, and when
+the output is rerouted between the speakers and the headphone jack.
+On a Bmax Y11 Plus (Jasper Lake, ES8336) the speakers went silent
+after a PCM close and reopen 0.5 s and 1.7 s apart, and came back
+after one 7 s apart.
+
+Queue the pop work again at START, PAUSE_RELEASE and RESUME of a
+playback stream while the speaker path is powered (speaker_en is false
+from POST_PMU to PRE_PMD), with the same 70 ms delay. When the widget
+has just been powered up the work is already pending and this does
+nothing; a stop within the delay cancels it as before.
+
+Fixes: 89cdb224f2ab ("ASoC: sof_es8336: reduce pop noise on speaker")
+
+---
+ sound/soc/intel/boards/sof_es8336.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/sound/soc/intel/boards/sof_es8336.c b/sound/soc/intel/boards/sof_es8336.c
+--- a/sound/soc/intel/boards/sof_es8336.c
++++ b/sound/soc/intel/boards/sof_es8336.c
+@@ -137,6 +137,16 @@ static int sof_8336_trigger(struct snd_pcm_substream *substream, int cmd)
+ 	case SNDRV_PCM_TRIGGER_START:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
+ 	case SNDRV_PCM_TRIGGER_RESUME:
++		/*
++		 * A stop turns the speakers off below, but the Speaker Power
++		 * widget stays powered for the card's pmdown_time. A stream
++		 * started again before that gets no POST_PMU event, so turn
++		 * the speakers back on here.
++		 */
++		if (!priv->speaker_en &&
++		    substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
++			queue_delayed_work(system_dfl_wq, &priv->pcm_pop_work,
++					   msecs_to_jiffies(70));
+ 		break;
+ 
+ 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
