@@ -140,15 +140,31 @@ move_to_card0() {
     done
 }
 
+# A card that kept only some of its controller's codecs. When one codec's driver was already loaded (ueventd loads
+# the HDMI codec's before Intel SOF's front-ends, kernel/modules.options, #458) and another's request failed, the
+# kernel keeps the card with the codec that bound and drops the other ("hdaudioC0D0: Unable to configure,
+# disabling"): a Dell Precision 3560 came up with HDMI audio only and no speakers (#506). The dropped codec keeps
+# its codec file in /proc/asound and loses its hdaudioC<card>D<address> device under the controller.
+has_dropped_codec() {
+    for card in "$1"/sound/card*; do
+        for codec in "/proc/asound/${card##*/}"/codec#*; do
+            [ -f "$codec" ] || continue
+            ls -d "$1"/hdaudioC*D"${codec##*#}" >/dev/null 2>&1 || return 0
+        done
+    done
+    return 1
+}
+
 # An HD Audio controller asks for its codec's driver by name while it probes. During coldboot nothing
 # dynamic runs yet (the runtime APEX mounts meanwhile), so the request fails and the controller gives up
-# without a card: probe those again, now that the module loader works.
+# without a card, or keeps a card without the codec whose request failed: probe those again, now that the
+# module loader works.
 probe_again() {
     driver=/sys/bus/pci/drivers/snd_hda_intel
     again=
     for device in "$driver"/0000:*; do
         [ -e "$device" ] || continue
-        ls -d "$device"/sound/card* >/dev/null 2>&1 && continue
+        ls -d "$device"/sound/card* >/dev/null 2>&1 && ! has_dropped_codec "$device" && continue
         echo "${device##*/}" > "$driver/unbind"
         echo "${device##*/}" > "$driver/bind"
         again="$again ${device##*/}"
