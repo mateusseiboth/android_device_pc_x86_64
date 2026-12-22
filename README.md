@@ -816,6 +816,13 @@ The kernel patch `0070` also gives `sof_es8336` the dummy codec for its HDMI lin
 `sof_pcm512x` already does, so the card still comes up (speaker, headphones, microphone, no HDMI audio) if the codec is
 ever missing.
 
+On the same board the speakers went silent whenever a stream stopped and a new one started within a few seconds: a track
+or video change, a pause and play, a window over the player, the switch back from the headphone jack. `sof_es8336` turns
+the speaker amplifier off when playback stops and back on only when DAPM powers the speaker path up, but DAPM keeps that
+path powered for 5 s after the PCM closes, and the audio HAL closes it as soon as the last track goes. A stream reopened
+in those 5 s played with the amplifier off. The kernel patch `0081` turns it back on when playback starts while the path
+is still powered, after the same 70 ms the driver waits on power up.
+
 AMD laptops (Ryzen with the ACP, such as the Lenovo IdeaPad 5 14ALC05 #303 and the ASUS Vivobook Go 15 #292) have the
 speakers on the HD Audio card and the built-in digital microphone on a card of its own (`acp`, `acp6x`, `acp63`) with a
 capture PCM only, named `DMIC capture dmic-hifi-0`. The audio HAL opened card 0's analog capture (the jack's), which
