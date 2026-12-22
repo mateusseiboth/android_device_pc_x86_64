@@ -45,6 +45,9 @@ vendor.audio.speaker.alsa u:object_r:vendor_pc_audio_prop:s0 exact string
 # Set by hand (sensors/): the accelerometer's mount matrix ("x1, y1, z1; x2, y2, z2; x3, y3, z3"),
 # read by the sensors HAL before the one in sysfs.
 persist.vendor.pc.sensors.accel_mount_matrix u:object_r:vendor_pc_sensors_prop:s0 exact string
+# Set by the sensors HAL (sensors/): what its wait for a sensor hub's IIO devices found at the first sensor list
+# ("ISH starting: 5 IIO devices, settled after 3400 ms"), for the logs (#448).
+vendor.pc.sensors.iio_wait u:object_r:vendor_pc_sensors_state_prop:s0 exact string
 
 # Set by pc-modemd (modem/): the modem's state, the connection and the GPS state.
 vendor.pc.modem.present u:object_r:vendor_pc_modem_prop:s0 exact bool

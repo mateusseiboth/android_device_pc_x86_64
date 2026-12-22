@@ -17,6 +17,10 @@ get_prop(hal_audio_default, vendor_pc_audio_prop)
 vendor_internal_prop(vendor_pc_sensors_prop)
 get_prop(hal_sensors_pc, vendor_pc_sensors_prop)
 
+# What the sensors HAL's wait for a sensor hub found (vendor.pc.sensors.iio_wait), for the logs.
+vendor_restricted_prop(vendor_pc_sensors_state_prop)
+set_prop(hal_sensors_pc, vendor_pc_sensors_state_prop)
+
 # What pc-modemd (modem/) found and does: the modem's state, the connection's addresses and the GPS state.
 # PcModem (the app that gives Android the network) and Settings read it.
 vendor_restricted_prop(vendor_pc_modem_prop)

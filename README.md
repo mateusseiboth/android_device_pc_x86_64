@@ -1397,7 +1397,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     sha256 of the package and of the file) and, once the system is up and the network is not metered, downloads the file of
     the board (`/sys/class/dmi/id/board_name`, `Drallion`) when the PC has an ISH (the package the reporter published on
     #448, checked against both sums), keeps it in `/metadata/pc-firmware/ish`, and binds it over the empty placeholder
-    `/vendor/firmware/intel/drallion_ish.bin` (`ish/firmware/placeholder/`, `device.mk`; at post-fs on later boots). The
+    `/vendor/firmware/intel/drallion_ish.bin` (`ish/firmware/placeholder/`, `device.mk`; at post-fs on later boots, for
+    the board alone, so an ISH still probing then finds the file when its loader asks; each bind is logged). Whether the
+    file is already bound is looked up by its real path in `/proc/mounts` (`/vendor` is a link to `/system/vendor`): by
+    the `/vendor` path it never looked bound, and every run bound it again over the last one. The
     kernel's "Direct firmware load" line was the test at first: by the time the system was up the audit messages had pushed
     it out of the 256 KiB kernel log, and nothing was downloaded. If the ISH runs no firmware once the file is in place
     (only the loader's ishtp client, `{C804D06A-...}`, is on the bus), it is bound to `intel_ish_ipc` again once per boot
@@ -1406,8 +1409,11 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     off; log: `logcat -s pc-ish-firmware`.
   - *Sensors.* `cros_ec_ishtp` and the ChromeOS EC's IIO drivers (`cros-ec-accel` with the labels `accel-display` and
     `accel-base`, `cros-ec-gyro`, `cros-ec-mag`, `cros-ec-lid-angle`) make the devices, and the sensors HAL
-    (`sensors/IioSensors.cpp`) takes them by their channels as any IIO device (`in_accel_x_raw` with the shared
-    `in_accel_scale`, in m/s², rad/s and gauss). Three things are particular to the EC: its accelerometer reports the force
+    (`sensors/IioSensors.cpp`) takes them by their channels as any IIO device (`in_accel_x_raw`, in m/s², rad/s and
+    gauss). The EC's devices give one `scale` (and no `offset`) for the whole device, not `in_accel_x_scale` or
+    `in_accel_scale`, so a channel's scale and offset are read from the channel, then its type, then the device; with
+    only the channel's and the type's files the accelerometer gave raw counts (|a| about 8350 m/s² at rest) and the
+    screen never turned. Three things are particular to the EC: its accelerometer reports the force
     that holds the device up, as Android does, where a HID one reports the opposite, so the HAL keeps its sign
     (`DriverTraits`, by the device name `cros-ec-`); a sensor of the EC produces nothing until `sampling_frequency` is set
     and 0 turns it off, so the HAL writes the listeners' rate on activation and 0 when the last one goes (accelerometer,
@@ -1415,8 +1421,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     or by `cros-ec-accel`, `cros-ec-gyro` and `cros-ec-mag` platform devices, so the HAL waits for the IIO devices as it
     does for HID hubs (SensorService reads the list once, at boot). At post-fs the ISH is only starting to boot its
     firmware, so neither is there yet when the HAL starts: with a non-empty `/vendor/firmware/intel/*_ish.bin` in place the
-    HAL waits up to 20 s for the EC's client before it counts the IIO devices. Restarting the HAL later does not help, since
-    SensorService keeps the list it read at boot. The display's accelerometer is listed first and turns
+    HAL waits up to 20 s for the EC's client before it counts the IIO devices. What that wait found goes to
+    `vendor.pc.sensors.iio_wait` (`ISH starting: 5 IIO devices, settled after 3400 ms`, in the logs' `getprop.txt`).
+    Restarting the HAL later does not help, since SensorService keeps the list it read at boot: on the boot that
+    downloads the file the sensors come after that list, and they are in Android from the next start. The display's accelerometer is listed first and turns
     the screen; the EC's standard frame of the lid sensor is Android's, so no mount matrix is needed. The base's
     accelerometer, gyroscope and magnetometer sit in the keyboard, so their axes are the base's, not the screen's.
   - *Keyboard backlight.* It is not on the ISH's EC but on the Wilco EC of the main board (ACPI `GOOG000C`): `CONFIG_WILCO_EC`
@@ -1426,7 +1434,13 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     `keyboard/Vendor_0001_Product_0001_Version_ab83.idc` (the untranslated i8042 keyboard; it repeats the orientation line of
     `Vendor_0001_Product_0001.idc`, which a version-specific file replaces) points the keyboard at that LED, and
     `rootdir/ueventd.rc` makes its `brightness` writable by `system`, so the backlight keys go through Android's own
-    controller. Needs the kernel with `WILCO_EC` and patch `0079`; not checked on the laptop yet.
+    controller. That controller (`KeyboardBacklightController`, frameworks/base) owns the LED from then on: it writes its
+    level at every user input and 0 after `config_keyboardBacklightTimeoutMs` (30 s) and with the screen off; the EC
+    never changes the level by itself. A new backlight started in ambient mode, where the level is the ambient light's
+    value, and with no light sensor that value stayed 0: a key press turned the backlight off, whatever was written to
+    the LED. Our frameworks/base follows the ambient value only once a light sensor gave one, and a new backlight starts
+    at `config_keyboardBacklightDefaultBrightness` (127, the middle level): it lights with the first key press, goes off
+    after 30 s without input, and the backlight keys change it.
 
   **Screen and touch orientation of the Flex10A (#294).** The panel is 800x1280 portrait (DSI), mounted in the landscape
   case with its top on the left, so the firmware's screens are sideways. Kernel patch `0054` adds it to
