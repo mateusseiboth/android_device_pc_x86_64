@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 07:44:54 -0400
+Subject: [PATCH] CameraRepository: the first camera of each facing is a main
+ camera
+
+Only cameras 0 and 1 counted as main cameras, and every other internal
+camera was an auxiliary camera, left out unless the device enables
+them. A camera HAL can number its cameras from elsewhere: the external
+camera HAL starts at 100 and reports a laptop's built-in webcam as the
+front camera, so Aperture found no camera at all while other apps used
+the webcam.
+
+The camera with the lowest ID of each facing is now a main camera as
+well. Devices whose main cameras are 0 and 1 keep the same cameras.
+
+Change-Id: Ice2149f5f6580327e9f08477ddafa89d3f8af2bc
+---
+ .../aperture/repositories/CameraRepository.kt | 36 ++++++++++++++++---
+ 1 file changed, 31 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/main/java/org/lineageos/aperture/repositories/CameraRepository.kt b/app/src/main/java/org/lineageos/aperture/repositories/CameraRepository.kt
+index e47ac48..4156822 100644
+--- a/app/src/main/java/org/lineageos/aperture/repositories/CameraRepository.kt
++++ b/app/src/main/java/org/lineageos/aperture/repositories/CameraRepository.kt
+@@ -54,10 +54,28 @@ class CameraRepository(
+      * List of internal cameras. These should never change.
+      */
+     private val internalCameras by lazy {
+-        cameraProvider.availableCameraInfos
++        val internalCameraInfos = cameraProvider.availableCameraInfos.filter { cameraXCameraInfo ->
++            cameraXCameraInfo.lensFacing != CameraSelector.LENS_FACING_EXTERNAL
++        }
++
++        // The camera with the lowest ID of each facing is that facing's main camera, whatever
++        // the ID: a camera HAL may number its cameras from elsewhere than 0 and 1 (the external
++        // camera HAL starts at 100 and reports a laptop's built-in webcam as the front camera)
++        val firstCameraIds = internalCameraInfos
++            .groupBy { cameraXCameraInfo -> cameraXCameraInfo.lensFacing }
++            .values
++            .mapNotNull { cameraXCameraInfos ->
++                cameraXCameraInfos
++                    .map { cameraXCameraInfo ->
++                        Camera2CameraInfo.from(cameraXCameraInfo).cameraId
++                    }
++                    .minWithOrNull(cameraIdComparator)
++            }
++            .toSet()
++
++        internalCameraInfos
+             .filter { cameraXCameraInfo ->
+-                cameraXCameraInfo.lensFacing != CameraSelector.LENS_FACING_EXTERNAL
+-                        && cameraXCameraInfo.isInternalCameraAllowed()
++                cameraXCameraInfo.isInternalCameraAllowed(firstCameraIds)
+             }
+             .mapToCamera()
+     }
+@@ -112,11 +130,11 @@ class CameraRepository(
+         camera.cameraSelector, mode
+     )
+ 
+-    private fun CameraInfo.isInternalCameraAllowed(): Boolean {
++    private fun CameraInfo.isInternalCameraAllowed(firstCameraIds: Set<String>): Boolean {
+         val camera2CameraInfo = Camera2CameraInfo.from(this)
+ 
+         return when (camera2CameraInfo.cameraId) {
+-            in mainCameraIds -> true
++            in mainCameraIds, in firstCameraIds -> true
+ 
+             else -> {
+                 val isIgnoredAuxCamera = overlaysRepository.ignoredAuxCameraIds.contains(
+@@ -152,5 +170,13 @@ class CameraRepository(
+             "0",
+             "1",
+         )
++
++        /**
++         * Orders camera IDs by number, then the IDs that are not numbers by name.
++         */
++        private val cameraIdComparator = compareBy<String>(
++            { it.toIntOrNull() ?: Int.MAX_VALUE },
++            { it },
++        )
+     }
+ }
+-- 
+2.56.1
+
