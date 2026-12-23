@@ -2909,17 +2909,22 @@ the file's first one with its CPU number, and the file's header and footer kept;
 over the originals, before zygote starts. Both are installed only when `vendor/pc-ndk-local` is there. To check on
 a running system: `adb shell grep -c ^processor /system/etc/berberis/cpuinfo.arm64.txt` gives the PC's CPU count.
 
-**Fixes to libndk_translation 37.2 r08** (`ndk-translation-fixes/`). Two bugs in the translator crashed
-WordCraft at start, and the folder holds the byte patches for both:
+**Fixes to libndk_translation 37.2 r08** (`ndk-translation-fixes/`). The folder holds byte patches for three
+bugs in the translator. The first two crashed WordCraft at start, the third aborted Where Winds Meet after
+hours of play (#526):
 
 1. The JNI and proxy trampolines leave the old `JNIEnv*` in the high bits of `x0` after a `jboolean`, `jbyte`,
    `jchar` or `jshort` result. Rust's `jni` crate then panics with `Expected an exception after ExceptionCheck`.
 2. The heavy optimizer folds a 32-bit `lsr`/`ubfx` of a constant without truncating the constant first.
    `mov x9, #0xffffffff00000000; lsr w0, w9, #5` gives `0xf8000000`.
+3. A child made by arm64 `vfork()` (`popen`, `posix_spawn`) stays in the guest thread table after its `execve`.
+   When the kernel reuses its pid for a new thread of the app, the app aborts with
+   `guest_thread_map.cc:48: CHECK failed: result.second`.
 
 `python3 ndk-translation-fixes/apply_ndk_fixes.py vendor/pc-ndk-local` patches the local folder:
 
 - it only acts on the original 37.2 r08 files and does nothing when they are already patched;
+- a library patched by an older table is patched again from its kept original;
 - it keeps the originals as `<library>.orig-37.2r08` outside `system/`.
 
 Its README lists every patched offset with its old and new bytes.

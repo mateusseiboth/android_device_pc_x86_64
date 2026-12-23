@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds fixes.json: the byte patches for two bugs in libndk_translation 37.2 r08.
+"""Builds fixes.json: the byte patches for three bugs in libndk_translation 37.2 r08.
 
 Run it on the untouched binaries (it needs objdump):
 
@@ -14,6 +14,11 @@ padding is within reach of a rel8 jump, a rel32 detour also carries the instruct
 
 Fix 2, shrl-fold: x86_64::InsnFolding::NewInsnFromTwoImmediatesOperation folds a 32-bit SHRL of two
 constants as uint32(imm1 >> n) instead of uint32(imm1) >> n. One 64-bit shr becomes a 32-bit one.
+
+Fix 3, vfork-thread-map: CloneGuestThread leaves a guest vfork() child (popen, posix_spawn) in
+GuestThreadMap after its execve, and a new thread that later gets the same pid aborts in
+GuestThreadMap::InsertThread. After clone() returns for a CLONE_VFORK clone, a cave removes the
+child's entry and destroys its GuestThread (build_vfork_thread_map).
 """
 import hashlib
 import json
@@ -52,6 +57,21 @@ NORETURN = ('__stack_chk_fail', 'abort', '__android_log_assert')
 SHRL_FOLD = dict(offset=0x45945f, old='48d3ea', new='d3ea90',
                  what='InsnFolding::NewInsnFromTwoImmediatesOperation, case Shrl: shr %cl,%rdx -> shr %cl,%edx')
 SHRL_FOLD_CONTEXT = (0x45945c, '80e11f48d3ea')  # and $0x1f,%cl; shr %cl,%rdx
+
+# Fix 3, vfork-thread-map. In CloneGuestThread (CLONE_VM branch), right after clone@plt returns in
+# the parent: mov %rax,%rbx; cmp $-1,%eax; je <clone failed>. %ebx still holds the clone flags
+# before the mov, and the child's GuestThread* is info.thread at -0x50(%rbp).
+VFORK_CLONE_CALL = 0x3c8dd5                   # call clone@plt
+VFORK_HOOK = 0x3c8dda
+VFORK_HOOK_OLD = '4889c383f8ff'               # mov %rax,%rbx; cmp $0xffffffff,%eax
+VFORK_RESUME = 0x3c8de0                       # je 3c8e50 (clone failed), keeps its flags test
+VFORK_RESUME_OLD = '746e'
+VFORK_INFO_THREAD = (0x3c8ce7, '488945b0')    # mov %rax,-0x50(%rbp) after GuestThread::CreateClone
+VFORK_PLT = {'GetInstance': '_ZN8berberis14GuestThreadMap11GetInstanceEv',
+             'FindThread': '_ZN8berberis14GuestThreadMap10FindThreadEi',
+             'RemoveThread': '_ZN8berberis14GuestThreadMap12RemoveThreadEi',
+             'Destroy': '_ZN8berberis11GuestThread7DestroyEPS0_',
+             'clone': 'clone'}
 
 
 def disassemble(path):
@@ -285,6 +305,124 @@ def build_shrl_fold(data):
     return [dict(fix='shrl-fold', **SHRL_FOLD)]
 
 
+def find_plt(insns, symbol):
+    for _, _, text in insns:
+        match = re.fullmatch(r'call ([0-9a-f]+) <%s@plt>' % re.escape(symbol), text)
+        if match:
+            return int(match.group(1), 16)
+    raise SystemExit('%s: no call to %s@plt' % (BRIDGE, symbol))
+
+
+def find_free_padding(insns, data, original):
+    """Padding gaps, minus the bytes an earlier fix already turned into caves."""
+    gaps = []
+    for start, end in find_padding(insns):
+        free = start
+        for offset in range(start, end):
+            if data[offset] != original[offset]:
+                free = offset + 1
+        if end - free >= 8:
+            gaps.append([free, end])
+    return gaps
+
+
+def place_chain(gaps, near, code):
+    """Lays out code over the padding gaps nearest to `near`, the pieces linked by jmp rel32.
+
+    `code` holds (bytes, target) pairs, where target is None or the destination of the instruction's
+    trailing rel32 (an address or a label name), and ('label', name) entries. Returns the
+    (address, bytes) pieces; the first one is the entry."""
+    # Every gap must take the longest instruction plus the jmp to the next piece.
+    room = max(len(insn) for insn, _ in code if insn != 'label') + 5
+    nearest = sorted((gap for gap in gaps if gap[1] - gap[0] >= room), key=lambda gap: abs(gap[0] - near))
+    pieces, labels, fixups, pending = [], {}, [], []
+    gap_index, cave, blob = 0, nearest[0][0], bytearray()
+    for index, (insn, target) in enumerate(code):
+        if insn == 'label':
+            pending.append(target)
+            continue
+        last = index == len(code) - 1
+        need = len(insn) + (0 if last else 5)
+        if nearest[gap_index][1] - (cave + len(blob)) < need:
+            gap_index += 1
+            fixups.append((cave + len(blob) + 1, nearest[gap_index][0]))
+            blob += b'\xe9\0\0\0\0'
+            pieces.append((cave, blob))
+            cave, blob = nearest[gap_index][0], bytearray()
+        for label in pending:
+            labels[label] = cave + len(blob)
+        pending = []
+        if target is not None:
+            fixups.append((cave + len(blob) + len(insn) - 4, target))
+        blob += insn
+    pieces.append((cave, blob))
+    image = {}
+    for start, piece in pieces:
+        for i, byte in enumerate(piece):
+            image[start + i] = byte
+    for field, target in fixups:
+        address = labels[target] if isinstance(target, str) else target
+        for i, byte in enumerate((address - (field + 4)).to_bytes(4, 'little', signed=True)):
+            image[field + i] = byte
+    return [(start, bytes(image[start + i] for i in range(len(piece)))) for start, piece in pieces]
+
+
+def build_vfork_thread_map(path, data, original):
+    """CloneGuestThread inserts a CLONE_VM child into the shared GuestThreadMap, and only the child's
+    exit syscall removes it. A guest vfork() child (bionic arm64: clone(CLONE_VM|CLONE_VFORK|SIGCHLD)
+    with a NULL stack, used by popen and posix_spawn) ends in execve or exit_group instead, so its pid
+    stays in the parent's map. When the kernel hands that pid out again to a new guest thread of the
+    app, InsertThread aborts with "CHECK failed: result.second".
+
+    With CLONE_VFORK, clone() returns in the parent only after the child released the address space
+    (execve or exit). The parent then removes the child's entry if it still maps to the GuestThread it
+    created for the child, and destroys that GuestThread, as the failed-clone path already does."""
+    insns = disassemble(path)
+    insns_at = {address: (size, text) for address, size, text in insns}
+    plt = {name: find_plt(insns, symbol) for name, symbol in VFORK_PLT.items()}
+    if insns_at.get(VFORK_CLONE_CALL, (0, ''))[1] != 'call %x <clone@plt>' % plt['clone']:
+        raise SystemExit('%s: clone@plt is not called where 37.2 r08 calls it' % BRIDGE)
+    for offset, old in ((VFORK_HOOK, VFORK_HOOK_OLD), (VFORK_RESUME, VFORK_RESUME_OLD), VFORK_INFO_THREAD):
+        if original[offset:offset + len(old) // 2].hex() != old:
+            raise SystemExit('%s %#x: CloneGuestThread is not what 37.2 r08 has' % (BRIDGE, offset))
+    if any(VFORK_HOOK < target < VFORK_RESUME for target in find_branch_targets(insns)):
+        raise SystemExit('%s: a branch lands inside the CloneGuestThread hook' % BRIDGE)
+
+    def call(name):
+        return b'\xe8\0\0\0\0', plt[name]
+
+    code = [(bytes.fromhex('f7c300400000'), None),   # test $0x4000,%ebx (CLONE_VFORK)
+            (bytes.fromhex('4889c3'), None),         # mov %rax,%rbx (pid or -1)
+            (b'\x0f\x84\0\0\0\0', 'done'),           # jz done
+            call('GetInstance'),
+            (bytes.fromhex('4889c7'), None),         # mov %rax,%rdi
+            (bytes.fromhex('89de'), None),           # mov %ebx,%esi
+            call('FindThread'),                      # FindThread(-1) is NULL as well
+            (bytes.fromhex('483b45b0'), None),       # cmp -0x50(%rbp),%rax (info.thread)
+            (b'\x0f\x85\0\0\0\0', 'done'),           # jne done (an exited child removed itself)
+            call('GetInstance'),
+            (bytes.fromhex('4889c7'), None),         # mov %rax,%rdi
+            (bytes.fromhex('89de'), None),           # mov %ebx,%esi
+            call('RemoveThread'),
+            (bytes.fromhex('4889c7'), None),         # mov %rax,%rdi
+            call('Destroy'),
+            ('label', 'done'),
+            (bytes.fromhex('83fbff'), None),         # cmp $0xffffffff,%ebx (for the je)
+            (b'\xe9\0\0\0\0', VFORK_RESUME)]         # back to the original je
+    caves = place_chain(find_free_padding(insns, data, original), VFORK_HOOK, code)
+    hook = b'\xe9' + (caves[0][0] - (VFORK_HOOK + 5)).to_bytes(4, 'little', signed=True) + b'\x90'
+    patches = []
+    for offset, blob in caves + [(VFORK_HOOK, hook)]:
+        if offset != VFORK_HOOK and data[offset:offset + len(blob)] != b'\xcc' * len(blob):
+            raise SystemExit('%s %#x: cave is not free padding' % (BRIDGE, offset))
+        data[offset:offset + len(blob)] = blob
+        what = ('CloneGuestThread: after clone@plt, drop a CLONE_VFORK child from GuestThreadMap'
+                if offset == VFORK_HOOK else 'cave for the CloneGuestThread vfork child cleanup')
+        patches.append(dict(fix='vfork-thread-map', offset=offset, old=original[offset:offset + len(blob)].hex(),
+                            new=blob.hex(), what=what))
+    return patches
+
+
 def main():
     folder = Path(sys.argv[1])
     table = {}
@@ -294,6 +432,7 @@ def main():
         patches = build_narrow_returns(path, data)
         if path.name == BRIDGE:
             patches += build_shrl_fold(data)
+            patches += build_vfork_thread_map(path, data, original)
         if not patches:
             continue
         table[path.name] = dict(sha256_in=hashlib.sha256(original).hexdigest(),

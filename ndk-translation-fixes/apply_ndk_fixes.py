@@ -4,8 +4,9 @@
     apply_ndk_fixes.py vendor/pc-ndk-local
 
 For each library in fixes.json, the file in <folder>/system/lib64 must have either the
-original sha256 (it is patched) or the patched sha256 (nothing to do). Any other content
-stops the run before a single byte is written. The original is kept once as
+original sha256 (it is patched) or the patched sha256 (nothing to do). A file patched by an
+older table is patched again from its kept original. Any other content stops the run before
+a single byte is written. The original is kept once as
 <folder>/<library>.orig-37.2r08, outside system/ so the build never installs it.
 """
 import hashlib
@@ -62,7 +63,11 @@ def plan_library(folder, name, entry):
     if current == entry['sha256_out']:
         return None
     if current != entry['sha256_in']:
-        raise SystemExit('%s: unknown sha256 %s (this table is for 37.2 r08)' % (path, current))
+        # Patched by an older table: start again from the kept original.
+        backup = folder / (name + BACKUP_SUFFIX)
+        if not backup.exists() or sha256(backup.read_bytes()) != entry['sha256_in']:
+            raise SystemExit('%s: unknown sha256 %s (this table is for 37.2 r08)' % (path, current))
+        data = backup.read_bytes()
     return path, data, build_patched(name, data, entry)
 
 

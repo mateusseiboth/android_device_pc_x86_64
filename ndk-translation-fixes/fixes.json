@@ -1,7 +1,7 @@
 {
  "libndk_translation.so": {
   "sha256_in": "0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24",
-  "sha256_out": "2e5dfe7f2fe59a48523a92cfbb66c7ca17ed00e95d6cc5fcd090e45e2f7dbe90",
+  "sha256_out": "484373e8d7a6c8e5ee9b44d786907bc12e436f83616365bf2a4ac10c88b70af1",
   "patches": [
    {
     "fix": "narrow-return",
@@ -933,6 +933,97 @@
     "old": "cccccccccccccccccccccccccccccc",
     "new": "0fb7c04889034883c408e916a8ffff",
     "what": "cave for GetStaticCharField (z16) store at 0x3b806f"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3965075,
+    "old": "cccccccccccccccc",
+    "new": "83fbffe9450d0000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3967317,
+    "old": "cccccccccccccccccccccc",
+    "new": "0f8538f7ffffe9020c0000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3967732,
+    "old": "cccccccccccccccccccc",
+    "new": "4889c789dee916060000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3968037,
+    "old": "cccccccccccccccccccccc",
+    "new": "f7c300400000e971030000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3968474,
+    "old": "4889c383f8ff",
+    "new": "e946feffff90",
+    "what": "CloneGuestThread: after clone@plt, drop a CLONE_VFORK child from GuestThreadMap"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3968929,
+    "old": "cccccccccccccccccccccccccccc",
+    "new": "4889c30f84e9f0ffffe9c5000000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3969140,
+    "old": "cccccccccccccccccccc",
+    "new": "e807294100e976faffff",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3969300,
+    "old": "cccccccccccccccccccc",
+    "new": "e8a7284100e9a7000000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3969477,
+    "old": "cccccccccccccccccc",
+    "new": "483b45b0e987f7ffff",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3970402,
+    "old": "cccccccccccccccccccccccccc",
+    "new": "e8192441004889c7e9a6030000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3971349,
+    "old": "cccccccccccccc",
+    "new": "89dee918010000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3971636,
+    "old": "cccccccccccccccccccc",
+    "new": "e8971f4100e9d5000000",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
+   },
+   {
+    "fix": "vfork-thread-map",
+    "offset": 3971859,
+    "old": "cccccccccccccccccccccccccc",
+    "new": "4889c7e8751c4100e973e5ffff",
+    "what": "cave for the CloneGuestThread vfork child cleanup"
    },
    {
     "fix": "shrl-fold",
