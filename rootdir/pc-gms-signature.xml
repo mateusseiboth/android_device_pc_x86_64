@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- microG and Google's apps share these package names, and the google-apps add-on switches the system's copy
+     from one to the other. PackageManager keeps an update in /data only when it is signed like the system's copy:
+     without this, the Play Store's updates of Google Play services and of the Play Store stayed in /data after the
+     add-on went away (signed like the copy before, newer than microG), so Google's apps kept running instead of
+     microG. With it, PackageManager deletes those updates at that boot and microG runs again
+     (InstallPackageHelper.needSignatureMatchToSystem). rootdir/pc-google-services-data.sh clears the data they left.
+     Every edition: the copies in /system and their updates are signed alike there. -->
+<config>
+    <require-strict-signature package="com.google.android.gms" />
+    <require-strict-signature package="com.google.android.gsf" />
+    <require-strict-signature package="com.android.vending" />
+</config>
