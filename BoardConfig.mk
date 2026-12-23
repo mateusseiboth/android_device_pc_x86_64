@@ -28,7 +28,6 @@ BOARD_USERDATAIMAGE_PARTITION_SIZE := 4294967296
 BOARD_USES_METADATA_PARTITION := true
 # Base device manifest (/vendor/etc/vintf/manifest.xml); the HALs add their own fragments to it.
 DEVICE_MANIFEST_FILE := device/pc/pc_x86_64/manifest.xml
-DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := device/pc/pc_x86_64/framework_compatibility_matrix.xml
 BOARD_FLASH_BLOCK_SIZE := 512
 
 # Graphics: Mesa built from external/mesa3d by GloDroid's aospext (glodroid/aospext). radeonsi and RADV

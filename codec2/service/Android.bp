@@ -1,8 +1,8 @@
 // Codec2 service of the PC: H.264, HEVC, VP8, VP9 and AV1 decoded on the GPU through libpc_vadec
 // (VA-API), and H.264 encoded through libpc_vaenc. One component for each codec the GPU's driver
 // decodes (c2.pc.avc.decoder, c2.pc.hevc.decoder, c2.pc.vp8.decoder, c2.pc.vp9.decoder,
-// c2.pc.av1.decoder) and one if it encodes H.264 (c2.pc.avc.encoder), in its own store (AIDL
-// IComponentStore/pc).
+// c2.pc.av1.decoder) and one if it encodes H.264 (c2.pc.avc.encoder), in the vendor's store (AIDL
+// IComponentStore/default; the software codecs keep IComponentStore/software).
 cc_binary {
     name: "android.hardware.media.c2-service.pc",
     vendor: true,
