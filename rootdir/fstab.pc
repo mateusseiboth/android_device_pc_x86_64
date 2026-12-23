@@ -2,6 +2,7 @@
 # which removable disks to mount as public volumes: USB sticks and drives, and memory card readers, and
 # with what encryption /data holds its files. The /data line is never mounted from here: vold reads its
 # fileencryption options when pc-crypto.sh says /data is encrypted (ro.crypto.type=file).
+# The /misc line at the end is the bootloader message, for the factory reset (#531).
 # Internal SATA/NVMe disks are not listed. An internal eMMC sits under mmc_host too: our system/vold patch
 # (patches/system/vold) skips every MMC disk that is not an SD card, and the disk of the running install.
 
@@ -12,3 +13,9 @@
 # No metadata_encryption: the kernel has no dm-default-key (it is only in Android's common kernels), so sizes and
 # the directory layout stay readable; contents and names do not.
 /dev/block/by-name/userdata   /data   ext4   noatime,nosuid,nodev   fileencryption=aes-256-xts:aes-256-cts:v2
+
+# The bootloader message (BCB) that Settings > System > Reset options > Erase all data, `adb reboot recovery` and the
+# other reboots into recovery write through uncrypt and init. There is no misc partition: pc-init attaches misc.img
+# from the install folder (LineageOS/misc.img on a persistent live stick, a file in RAM on the live ISO) to a loop
+# device, makes this node for it, and on the next boot does the wipe the message asks for (initrd/pc_init.c, #531).
+/dev/block/by-name/misc   /misc   emmc   defaults   defaults

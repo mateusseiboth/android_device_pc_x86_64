@@ -6,6 +6,7 @@
  * folder) as the Android root, mounts the user data (data.img, the userdata/ folder, or RAM for the
  * live ISO) on its /data and the install folder's metadata (metadata.img or the metadata/ folder) on its /metadata,
  * switch_roots into it, prepares what Android's first stage would and runs `init selinux_setup`.
+ * Before it mounts the user data it does the wipe Settings' Erase all data asked for in misc.img ("factory reset").
  *
  * Kernel command line:
  *   pc.src=DIR      install folder, relative to the partition root (default: lineage)
@@ -58,6 +59,7 @@
 #include <sys/mman.h>
 #include <grp.h>
 #include <sys/mount.h>
+#include <sys/reboot.h>
 #include <sys/sysmacros.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -1632,14 +1634,15 @@ static int create_persist_image(void)
 	return -1;
 }
 
-/* The image may be larger than its file system: on the first boot, or after one cut short. */
-static void grow_persist_data(void)
+/* The image mounted on /data may be larger than its file system: the persistent live data on its first boot or after
+ * one cut short, and a data image a factory reset formatted. Growing to the size it has is a no-op. */
+static void grow_data_image(const char *image)
 {
 	struct stat st;
 	int fd = open(ANDROID_ROOT "/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	uint64_t blocks = !stat(PERSIST_IMAGE, &st) ? (uint64_t)st.st_size / EXT4_BLOCK : 0;
+	uint64_t blocks = !stat(image, &st) ? (uint64_t)st.st_size / EXT4_BLOCK : 0;
 	if (fd >= 0 && blocks && ioctl(fd, EXT4_IOC_RESIZE_FS, &blocks))
-		say("cannot grow the saved data to %llu blocks: %s", (unsigned long long)blocks, strerror(errno));
+		say("cannot grow %s to %llu blocks: %s", image, (unsigned long long)blocks, strerror(errno));
 	if (fd >= 0)
 		close(fd);
 }
@@ -1656,7 +1659,7 @@ static int prepare_persist_data(struct plan *p)
 		tell("Could not open the saved data in %s/userdata.img. This boot keeps it in RAM.", PERSIST_DIR);
 		return -1;
 	}
-	grow_persist_data();
+	grow_data_image(PERSIST_IMAGE);
 	snprintf(p->data, sizeof p->data, "%s/userdata.img (stick)", PERSIST_DIR);
 	p->data_kind = "img";
 	return 0;
@@ -1806,6 +1809,411 @@ static void mount_metadata(const struct options *o, struct plan *p)
 		say("cannot mount /metadata");
 	if (!o->live && strcmp(p->metadata_kind, "dir"))
 		keep_pieces_in_folder(o, p);
+}
+
+/* ---- factory reset: the bootloader message ------------------------------------------------- */
+
+/* Settings > System > Reset options > Erase all data ends in RecoverySystem.rebootWipeUserData: system_server has
+ * uncrypt write the bootloader message (BCB) "boot-recovery" with "--wipe_data" at the start of the misc partition
+ * (fstab's /misc), then restarts into recovery, which formats /data and /metadata. This system has neither: without
+ * /misc uncrypt failed and system_server stopped at "failed to setup BCB", so the button did nothing (#531).
+ *
+ * misc is now a file: misc.img in the install folder, LineageOS/misc.img on a persistent live stick, and a file in RAM
+ * on the live ISO (its data is in RAM, gone with the restart anyway). pc-init makes it when it is missing, attaches it
+ * to a loop device and makes /dev/block/by-name/misc for it before Android starts. On the next boot it reads the
+ * message before anything mounts the data and does what recovery would: --wipe_data (and --wipe_ab) formats the user
+ * data and /metadata; the system, the add-ons, the patches, the boot logs, the firmware downloaded on this PC, the
+ * choice to encrypt and the install id stay. The message is cleared once the new data is mounted, so a power cut in
+ * the middle starts the wipe again. Every other message (`adb reboot recovery` or bootloader, --prompt_and_wipe_data
+ * from RescueParty or a failed encryption setup, which asks the person first) is logged and cleared: there is no
+ * recovery to run it, and nothing is erased without the person's request. */
+#define MISC_IMAGE "misc.img"
+#define MISC_RAM_IMAGE "/misc.img"
+#define MISC_BYTES MIB
+#define MISC_NODE_DIR "/dev/block/by-name"
+#define MISC_NODE MISC_NODE_DIR "/misc"
+#define BCB_RECOVERY "boot-recovery"
+
+/* bootable/recovery/bootloader_message: at offset 0 of misc. */
+struct bootloader_message {
+	char command[32];
+	char status[32];
+	char recovery[768];
+	char stage[32];
+	char reserved[1184];
+};
+
+struct reset_request {
+	int pending;  /* the message holds a command */
+	int wipe;     /* --wipe_data, --wipe_ab */
+	int prompt;   /* --prompt_and_wipe_data: recovery would ask first */
+	int shutdown; /* --shutdown_after: power off once done */
+};
+
+static void ask_wipe(struct reset_request *r) { r->wipe = 1; }
+static void ask_prompt(struct reset_request *r) { r->prompt = 1; }
+static void ask_shutdown(struct reset_request *r) { r->shutdown = 1; }
+
+static const struct {
+	const char *arg;
+	void (*apply)(struct reset_request *);
+} RECOVERY_ARGS[] = {
+	{ "--wipe_data", ask_wipe },
+	{ "--wipe_ab", ask_wipe },
+	{ "--prompt_and_wipe_data", ask_prompt },
+	{ "--shutdown_after", ask_shutdown },
+};
+
+struct misc {
+	char path[PATH_MAX * 2]; /* empty when there is none */
+	dev_t dev;               /* the loop device Android gets, 0 when none */
+	struct reset_request req;
+};
+
+static int create_misc_image(const char *path)
+{
+	char tmp[PATH_MAX * 3];
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	int ok = fd >= 0 && !ftruncate(fd, (off_t)MISC_BYTES) && !fsync(fd);
+	int err = errno;
+	if (fd >= 0)
+		close(fd);
+	ok = ok && !rename(tmp, path);
+	if (ok) {
+		say("created %s for the bootloader message", path);
+		return 0;
+	}
+	unlink(tmp);
+	say("cannot create %s: %s; Erase all data cannot work on this boot", path, strerror(err));
+	return -1;
+}
+
+static int prepare_misc_image(const char *path)
+{
+	struct stat st;
+	if (stat(path, &st))
+		return create_misc_image(path);
+	if (st.st_size >= (off_t)MISC_BYTES || !truncate(path, (off_t)MISC_BYTES))
+		return 0;
+	say("cannot grow %s: %s", path, strerror(errno));
+	return -1;
+}
+
+/* The persistent live stick keeps it next to its data when the stick takes writes; the live ISO in RAM. */
+static void find_misc(const struct options *o, const struct plan *p, struct misc *m)
+{
+	if (!o->live) {
+		snprintf(m->path, sizeof m->path, "%s/%s/" MISC_IMAGE, p->root, o->src);
+		return;
+	}
+	int on_stick = o->persist && !mount(NULL, SRC_MOUNT, NULL, MS_REMOUNT, NULL) &&
+		       (!mkdir(SRC_MOUNT "/" PERSIST_DIR, 0755) || errno == EEXIST);
+	snprintf(m->path, sizeof m->path, "%s", on_stick ? SRC_MOUNT "/" PERSIST_DIR "/" MISC_IMAGE : MISC_RAM_IMAGE);
+}
+
+/* The message's arguments on one line, for the log. */
+static void flatten_args(const char *args, char *out, size_t len)
+{
+	snprintf(out, len, "%s", args);
+	for (char *c = out; *c; c++)
+		*c = *c == '\n' ? ' ' : *c;
+}
+
+static void read_reset_request(const struct bootloader_message *bcb, struct reset_request *r)
+{
+	char command[sizeof bcb->command + 1], args[sizeof bcb->recovery + 1], line[sizeof args];
+	snprintf(command, sizeof command, "%.*s", (int)sizeof bcb->command, bcb->command);
+	snprintf(args, sizeof args, "%.*s", (int)sizeof bcb->recovery, bcb->recovery);
+	*r = (struct reset_request){ .pending = command[0] != 0 };
+	if (!r->pending)
+		return;
+	flatten_args(args, line, sizeof line);
+	say("bootloader message: \"%s\" %s", command, line);
+	if (strcmp(command, BCB_RECOVERY))
+		return;
+	for (char *save = NULL, *arg = strtok_r(args, "\n", &save); arg; arg = strtok_r(NULL, "\n", &save))
+		for (size_t i = 0; i < sizeof RECOVERY_ARGS / sizeof *RECOVERY_ARGS; i++)
+			if (!strcmp(arg, RECOVERY_ARGS[i].arg))
+				RECOVERY_ARGS[i].apply(r);
+}
+
+static void open_misc(const struct options *o, const struct plan *p, struct misc *m)
+{
+	*m = (struct misc){ 0 };
+	find_misc(o, p, m);
+	if (prepare_misc_image(m->path)) {
+		m->path[0] = 0;
+		return;
+	}
+	struct bootloader_message bcb;
+	int fd = open(m->path, O_RDONLY | O_CLOEXEC);
+	ssize_t n = fd >= 0 ? pread(fd, &bcb, sizeof bcb, 0) : -1;
+	if (fd >= 0)
+		close(fd);
+	if (n != (ssize_t)sizeof bcb) {
+		say("cannot read the bootloader message in %s: %s", m->path, strerror(errno));
+		return;
+	}
+	read_reset_request(&bcb, &m->req);
+}
+
+/* Only the message itself: the rest of misc belongs to misctrl and mtectrl. */
+static void clear_bootloader_message(struct misc *m)
+{
+	static const struct bootloader_message empty;
+	int fd = open(m->path, O_WRONLY | O_CLOEXEC);
+	int ok = fd >= 0 && pwrite(fd, &empty, sizeof empty, 0) == (ssize_t)sizeof empty && !fsync(fd);
+	if (ok)
+		say("bootloader message cleared");
+	else
+		say("cannot clear the bootloader message in %s: %s", m->path, strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	m->req = (struct reset_request){ 0 };
+}
+
+static int read_template_size(const char *template, uint64_t *size)
+{
+	int in = open(template, O_RDONLY | O_CLOEXEC);
+	char magic[4];
+	int ok = in >= 0 && !read_exact(in, magic, sizeof magic) && !memcmp(magic, PERSIST_MAGIC, 4) &&
+		 !read_exact(in, size, sizeof *size);
+	if (in >= 0)
+		close(in);
+	return ok ? 0 : -1;
+}
+
+static int write_zeros(int fd, uint64_t len)
+{
+	static const char zeros[1 << 20];
+	for (uint64_t off = 0; off < len;) {
+		size_t n = len - off < sizeof zeros ? (size_t)(len - off) : sizeof zeros;
+		if (pwrite(fd, zeros, n, (off_t)off) != (ssize_t)n)
+			return -1;
+		off += n;
+	}
+	return 0;
+}
+
+/* A data image is formatted where it is, never deleted and made again: a folder without data.img would boot from a
+ * userdata/ folder after a power cut. Its old blocks are freed where the file system punches holes (ext4, btrfs,
+ * f2fs, as recovery discards a partition); elsewhere (FAT, exFAT, NTFS) the room of the new file system is zeroed
+ * first. Then the empty ext4 of the persistent live data (PERSIST_TEMPLATE: verity and encrypt, like the installer's
+ * data.img) goes at its start, and grows to the whole file once mounted (grow_data_image). Encrypted data needs
+ * nothing more: its keys were in the old file system, and the new one is encrypted again on the first start when the
+ * install asked for it (pc-encrypt, rootdir/pc-crypto.sh). */
+static int format_data_image(const char *image)
+{
+	struct stat st;
+	uint64_t fs_size = 0, written = 0;
+	int fd = open(image, O_RDWR | O_CLOEXEC);
+	if (fd < 0 || fstat(fd, &st) || read_template_size(PERSIST_TEMPLATE, &fs_size)) {
+		say("factory reset: cannot format %s: %s", image, strerror(errno));
+		if (fd >= 0)
+			close(fd);
+		return -1;
+	}
+	uint64_t size = (uint64_t)st.st_size;
+	int punched = size && !fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, (off_t)size);
+	say("factory reset: %s (%llu MB): old blocks %s", image, (unsigned long long)(size / MIB),
+	    punched ? "freed" : "kept, the new file system's room zeroed");
+	int ok = (punched || !write_zeros(fd, fs_size)) && !write_template(PERSIST_TEMPLATE, fd, &written) &&
+		 (size >= fs_size || !ftruncate(fd, (off_t)fs_size)) && !fsync(fd);
+	int err = errno;
+	close(fd);
+	if (ok)
+		say("factory reset: %s formatted", image);
+	else
+		say("factory reset: cannot format %s: %s", image, strerror(err));
+	return ok ? 0 : -1;
+}
+
+static int keep_nothing(const char *name)
+{
+	(void)name;
+	return 0;
+}
+
+/* What stays in the metadata/ folder: PERSISTENT_PIECES and the install's choice to encrypt. */
+static int is_kept_metadata(const char *name)
+{
+	for (size_t i = 0; i < sizeof PERSISTENT_PIECES / sizeof *PERSISTENT_PIECES; i++)
+		if (!strcmp(name, PERSISTENT_PIECES[i]))
+			return 1;
+	return !strcmp(name, ENCRYPT_MARKER);
+}
+
+/* Everything in the folder but what `keep` names; the folder itself stays. Encrypted files go without their keys. */
+static int empty_folder(const char *dir, int (*keep)(const char *))
+{
+	DIR *d = opendir(dir);
+	if (!d)
+		return errno == ENOENT ? 0 : -1;
+	int failed = 0;
+	for (struct dirent *e; (e = readdir(d));) {
+		char path[PATH_MAX * 4];
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || keep(e->d_name))
+			continue;
+		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+		if (remove_tree(path)) {
+			say("factory reset: cannot remove %s: %s", path, strerror(errno));
+			failed = 1;
+		}
+	}
+	closedir(d);
+	return failed ? -1 : 0;
+}
+
+static int empty_data_folder(const char *dir)
+{
+	int failed = empty_folder(dir, keep_nothing);
+	say(failed ? "factory reset: %s not fully emptied" : "factory reset: %s emptied", dir);
+	return failed;
+}
+
+/* metadata.img is made again from its template (as .tmp, then renamed over it). The metadata/ folder loses all but
+ * what is ours: the aconfig flags, apexd's sessions, vold's checkpoint and pc-ksu.off go, as recovery's format of
+ * /metadata would take them. */
+static int remake_metadata_image(const char *image)
+{
+	int failed = create_metadata_image(image);
+	say(failed ? "factory reset: %s kept as it was" : "factory reset: %s made again", image);
+	return failed;
+}
+
+static int empty_metadata_folder(const char *dir)
+{
+	int failed = empty_folder(dir, is_kept_metadata);
+	say(failed ? "factory reset: %s not fully emptied" : "factory reset: %s emptied, logs, firmware and choices kept",
+	    dir);
+	return failed;
+}
+
+static int keep_ram(const char *unused)
+{
+	(void)unused;
+	say("factory reset: this part is in RAM, nothing to erase");
+	return 0;
+}
+
+struct wiper {
+	const char *kind;
+	int (*wipe)(const char *);
+};
+
+static const struct wiper DATA_WIPERS[] = {
+	{ "img", format_data_image },
+	{ "dir", empty_data_folder },
+	{ "tmpfs", keep_ram },
+};
+
+static const struct wiper METADATA_WIPERS[] = {
+	{ "img", remake_metadata_image },
+	{ "dir", empty_metadata_folder },
+	{ "tmpfs", keep_ram },
+};
+
+static int wipe_with(const struct wiper *wipers, size_t count, const char *kind, const char *path)
+{
+	for (size_t i = 0; i < count; i++)
+		if (!strcmp(kind, wipers[i].kind))
+			return wipers[i].wipe(path);
+	say("factory reset: no way to erase %s (%s)", path, kind);
+	return -1;
+}
+
+/* The persistent live stick's data is its own image (none yet before its first boot asked the size). */
+static void find_data_to_wipe(const struct options *o, const struct plan *p, const char **kind, char *path,
+			      size_t len)
+{
+	int persist = o->live && o->persist && is_file(PERSIST_IMAGE);
+	*kind = persist ? "img" : p->data_kind;
+	if (persist)
+		snprintf(path, len, "%s", PERSIST_IMAGE);
+	else
+		snprintf(path, len, "%s/%s", p->root, p->data);
+}
+
+/* Before the data is mounted. 1 when the data was wiped: the message is then cleared once the new data is mounted
+ * (finish_factory_reset); after a failure it stays, and the next start tries again. */
+static int apply_factory_reset(const struct options *o, const struct plan *p, struct misc *m)
+{
+	if (!m->req.pending)
+		return 0;
+	if (!m->req.wipe) {
+		say(m->req.prompt ? "factory reset: Android asked to offer erasing the data; there is no recovery to ask "
+				    "in, so nothing is erased"
+				  : "there is no recovery on this system: the bootloader message is dropped");
+		clear_bootloader_message(m);
+		return 0;
+	}
+	const char *kind;
+	char data[PATH_MAX * 3], metadata[PATH_MAX * 3];
+	find_data_to_wipe(o, p, &kind, data, sizeof data);
+	snprintf(metadata, sizeof metadata, "%s/%s", p->root, p->metadata);
+	say("factory reset: erasing the user data and /metadata, as Settings asked");
+	int failed = wipe_with(DATA_WIPERS, sizeof DATA_WIPERS / sizeof *DATA_WIPERS, kind, data);
+	failed |= wipe_with(METADATA_WIPERS, sizeof METADATA_WIPERS / sizeof *METADATA_WIPERS, p->metadata_kind,
+			    metadata);
+	sync();
+	if (failed)
+		say("factory reset: not finished; the next start tries again");
+	return !failed;
+}
+
+/* After the new data is mounted: an installed data image grows to its file (the persistent live one grows on every
+ * boot, prepare_persist_data), the message goes, and --shutdown_after powers off as recovery would. */
+static void finish_factory_reset(const struct options *o, const struct plan *p, struct misc *m, int wiped)
+{
+	if (!wiped)
+		return;
+	char image[PATH_MAX * 3];
+	snprintf(image, sizeof image, "%s/%s", p->root, p->data);
+	if (!o->live && !strcmp(p->data_kind, "img"))
+		grow_data_image(image);
+	int shutdown = m->req.shutdown;
+	clear_bootloader_message(m);
+	say("factory reset: done, the system starts as new");
+	if (!shutdown)
+		return;
+	say("factory reset: powering off, as asked");
+	sync();
+	reboot(RB_POWER_OFF);
+}
+
+/* Android's /misc: the file through a loop device that stays after pc-init hands over (without autoclear, as nothing
+ * keeps it open); expose_misc makes its node once Android's /dev exists. */
+static void share_misc(struct misc *m)
+{
+	char dev[64];
+	struct loop_info64 info = { 0 };
+	struct stat st;
+	if (!m->path[0])
+		return;
+	int loop = attach_loop(m->path, 0, 0, NULL, dev, sizeof dev);
+	if (loop < 0)
+		return;
+	int ok = !ioctl(loop, LOOP_GET_STATUS64, &info);
+	info.lo_flags &= ~(uint32_t)LO_FLAGS_AUTOCLEAR;
+	ok = ok && !ioctl(loop, LOOP_SET_STATUS64, &info) && !fstat(loop, &st);
+	if (ok)
+		m->dev = st.st_rdev;
+	else
+		say("no %s: cannot keep %s: %s", MISC_NODE, dev, strerror(errno));
+	close(loop);
+}
+
+static void expose_misc(const struct misc *m)
+{
+	if (!m->dev)
+		return;
+	int ok = (!mkdir("/dev/block", 0755) || errno == EEXIST) && (!mkdir(MISC_NODE_DIR, 0755) || errno == EEXIST) &&
+		 !mknod(MISC_NODE, S_IFBLK | 0600, m->dev);
+	if (ok)
+		say("%s is %s (%u:%u)", MISC_NODE, m->path, major(m->dev), minor(m->dev));
+	else
+		say("cannot make %s: %s", MISC_NODE, strerror(errno));
 }
 
 /* ---- APEXes decompressed for another system --------------------------------------------- */
@@ -2994,8 +3402,12 @@ static int stage1(void)
 		halt_with("cannot mount the system");
 	static char layers[64];
 	describe_layers(&p, layers, sizeof layers);
+	struct misc misc;
+	open_misc(&o, &p, &misc);
+	int wiped = apply_factory_reset(&o, &p, &misc);
 	if (mount_data(&o, &p))
 		halt_with("cannot mount the user data");
+	finish_factory_reset(&o, &p, &misc, wiped);
 	drop_stale_decompressed_apexes();
 	recover_decompressed_apexes(&o);
 	mount_metadata(&o, &p);
@@ -3006,6 +3418,7 @@ static int stage1(void)
 		say("cannot open /metadata to system: %s", strerror(errno));
 	keep_live_logs(&p);
 	start_kernel_log();
+	share_misc(&misc);
 	int ksu = load_kernelsu(&o);
 	say("system %s (%s), data %s (%s), metadata %s (%s), %d add-ons; starting Android", p.system, p.system_kind,
 	    p.data, p.data_kind, p.metadata, p.metadata_kind, p.addon_count);
@@ -3019,6 +3432,7 @@ static int stage1(void)
 	for (size_t i = 0; i < sizeof FIRST_STAGE / sizeof *FIRST_STAGE; i++)
 		if (FIRST_STAGE[i].run(&FIRST_STAGE[i]))
 			say("first stage: %s: %s", FIRST_STAGE[i].target, strerror(errno));
+	expose_misc(&misc);
 	write_ramdisk_props(layers, ksu);
 	gid_t groups[] = { AID_READPROC };
 	setgroups(1, groups);

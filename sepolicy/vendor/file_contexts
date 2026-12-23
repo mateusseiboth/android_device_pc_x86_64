@@ -66,3 +66,7 @@
 
 # USB Wi-Fi dongles in driver CD mode (usbmodeswitch/).
 /(vendor|system/vendor)/bin/pc-usb-modeswitch u:object_r:pc_usb_modeswitch_exec:s0
+
+# The bootloader message (fstab.pc's /misc): pc-init makes this node for the loop device of misc.img before Android
+# starts, and init's restorecon of /dev/block labels it, so uncrypt, init and vold reach it as on a phone (#531).
+/dev/block/by-name/misc u:object_r:misc_block_device:s0
