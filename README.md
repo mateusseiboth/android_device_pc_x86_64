@@ -1568,6 +1568,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   needs; CameraX builds 720p and 1080p from it on a webcam that has those sizes. The webcam HAL also lists
   each frame rate as a fixed range (`patches/hardware/interfaces/0004`): CameraX apps such as Aperture only
   offer video at a fixed rate, and crashed in video mode without one (#72).
+  A laptop's built-in webcam (`removable` = `fixed` on its USB device) reports the front camera, a plug-in one
+  the external camera; both keep the HAL's IDs from 100. Aperture took only cameras 0 and 1 as main cameras and
+  left the built-in webcam out as an auxiliary camera, so it found no camera while other apps used it (#520):
+  `patches/packages/apps/Aperture/0002` makes the camera with the lowest ID of each facing a main camera too.
   The HAL locks the frames it fills with `CPU_WRITE_OFTEN` only (`patches/hardware/interfaces/0017`): with the
   consumer's `CPU_READ_OFTEN` in the lock, gralloc read every frame in through a GPU copy on AMD and copied it
   back at unlock, 30 times a second (#351).
@@ -3019,7 +3023,8 @@ desktop Chrome instead of the phone one. The Google apps edition browses with th
 image like the other Google apps, and leaves our Chromium out.
 It also takes Google's desktop Camera (`com.google.android.desktop.camera`, `AL_Camera.apk`) from that image and leaves
 Aperture out (#204); the microG edition keeps Aperture. Aperture does not rebind the camera for a preference change that
-arrives before its first camera configuration (`patches/packages/apps/Aperture`).
+arrives before its first camera configuration, and takes the first camera of each facing as a main camera, so a
+laptop's built-in webcam (front camera 100) shows up (#520, `patches/packages/apps/Aperture`).
 The Googlebook's other own apps replace ours there too (#204, `GOOGLEBOOK_APPS` in `addons/make_addon.py`): Text
 for PcTextEditor, Calculator for ExactCalculator, Clock for DeskClock, Calendar for Etar, Photos for Glimpse, and
 Viewer (`com.google.android.desktop.backpack.client`) for PcViewer and Camelot; the framework overlays of Glimpse
