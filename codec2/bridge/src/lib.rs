@@ -34,7 +34,7 @@ use cros_codecs::libva::{
     VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
 };
 use cros_codecs::video_frame::generic_dma_video_frame::{DmaImportMode, GenericDmaVideoFrame};
-use cros_codecs::video_frame::{ReadMapping, VideoFrame, WriteMapping};
+use cros_codecs::video_frame::{ReadMapping, SurfaceKey, VideoFrame, WriteMapping};
 use cros_codecs::{DecodedFormat, Fourcc, FrameLayout, PlaneLayout, Resolution};
 
 const OK: i32 = 0;
@@ -165,6 +165,11 @@ impl VideoFrame for Frame {
 
     fn to_native_handle(&self, display: &Rc<Display>) -> Result<Self::NativeHandle, String> {
         self.inner.to_native_handle(display)
+    }
+
+    /// The dmabuf's: every frame imported from one buffer of the caller decodes into one surface.
+    fn surface_key(&self) -> Option<SurfaceKey> {
+        self.inner.surface_key()
     }
 }
 

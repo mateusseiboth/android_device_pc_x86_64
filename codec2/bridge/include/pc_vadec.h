@@ -93,7 +93,11 @@ struct pc_vadec_callbacks {
     void *ctx;
     /* A buffer to decode into, or false when there is none now. */
     bool (*alloc)(void *ctx, struct pc_vadec_buffer *out);
-    /* The decoder will not read or write the buffer again (it is no longer a reference). */
+    /*
+     * The decoder will not read or write the buffer again (it is no longer a reference) until alloc
+     * gives it again. It keeps the buffer's VA surface, and so its dmabuf, open for the next time:
+     * until the stream changes or ends, or the buffer is not given for 64 pictures.
+     */
     void (*release)(void *ctx, uint64_t id);
 };
 
