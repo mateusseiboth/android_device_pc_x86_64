@@ -2100,8 +2100,9 @@ static void loop_backing_device(char *name, size_t len)
 	snprintf(path, sizeof path, "/sys/class/block/%s/loop/backing_file", name);
 	read_file(path, backing, sizeof backing);
 	backing[strcspn(backing, "\n")] = 0;
-	if (!strncmp(backing, "/dev/", 5))
-		snprintf(name, len, "%s", backing + 5);
+	const char *device = backing + 5;
+	if (!strncmp(backing, "/dev/", 5) && strlen(device) < len)
+		memcpy(name, device, strlen(device) + 1);
 }
 
 /* The disk holding the live ISO: the device mounted on SRC_MOUNT, or the one behind its loop device. */
@@ -2294,7 +2295,8 @@ static int add_log_target(struct log_target *list, int count, const char *name, 
 		return count;
 	if (!strcmp(disk, name) && has_partitions(name))
 		return count;
-	snprintf(dev, sizeof dev, "/dev/%s", name);
+	if (snprintf(dev, sizeof dev, "/dev/%s", name) >= (int)sizeof dev)
+		return count;
 	if (probe_fs(dev, &fstype, &fsname, label, sizeof label))
 		return count;
 	snprintf(list[count].dev, sizeof list[count].dev, "%s", dev);
