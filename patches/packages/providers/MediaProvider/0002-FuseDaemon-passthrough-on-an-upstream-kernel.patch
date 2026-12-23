@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 08:13:35 -0400
+Subject: [PATCH] FuseDaemon: passthrough on an upstream kernel
+
+The PC kernel is upstream Linux with the Android changes that
+/sys/fs/fuse/features/fuse_passthrough stands for, and upstream rules
+for the rest. Three of them meet the daemon:
+
+- FOPEN_KEEP_CACHE with FOPEN_PASSTHROUGH is refused and the open fails
+  with EIO. A file open in passthrough mode does not use the page cache
+  of the FUSE inode, so it is not asked for there.
+
+- Passthrough is not turned on together with the writeback cache, and
+  the daemon is not told: every backing id would be refused. The
+  writeback cache stays off with upstream passthrough.
+
+- The kernel keeps one backing file per inode. The node's backing id
+  was opened on the file the node had at its first open and kept until
+  the kernel forgot the node, but on a PC the Linux containers write the
+  lower file system directly: a file they replaced (an editor saving
+  over one) went on showing the old file, and a file they deleted kept
+  its space. The backing id now goes with the node's last file open in
+  passthrough mode, and the node remembers the device and inode of its
+  backing file: while the old file is still open in passthrough mode, an
+  open of the new one goes through the daemon.
+
+Change-Id: Ie99f037c23e2659fd49884651360f2436cb336da
+---
+ jni/FuseDaemon.cpp | 68 +++++++++++++++++++++++++++++++++++++---------
+ jni/node-inl.h     | 35 +++++++++++++++++++++++-
+ 2 files changed, 89 insertions(+), 14 deletions(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index cde5f9e..8179454 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -838,6 +838,10 @@ static void pf_init(void* userdata, struct fuse_conn_info* conn) {
+             mask |= FUSE_CAP_PASSTHROUGH_UPSTREAM;
+             disable_splice_write = true;
+             fuse->upstream_passthrough = true;
++            // An upstream kernel does not turn passthrough on together with the writeback cache,
++            // and does not say so: every backing id would then be refused and every open fail.
++            mask &= ~FUSE_CAP_WRITEBACK_CACHE;
++            conn->want &= ~FUSE_CAP_WRITEBACK_CACHE;
+         } else {
+             LOG(WARNING) << "Passthrough feature not supported by the kernel";
+             fuse->passthrough = false;
+@@ -1575,6 +1579,17 @@ static void pf_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t new_parent,
+ }
+ */
+ 
++// Whether an open of |fd| may go in passthrough mode. While the node has files open in passthrough
++// mode, its backing id may show an older file than |fd|, one a Linux container replaced (see
++// node::IsBackingFile). The kernel keeps one backing file per inode, so this open is then served
++// by the daemon.
++static bool is_backing_usable(struct fuse* fuse, node* node, int fd) {
++    if (!fuse->upstream_passthrough || !node->GetBackingId()) return true;
++    struct stat file;
++    if (fstat(fd, &file)) return false;
++    return node->IsBackingFile(file) || node->CountPassthroughHandles() == 0;
++}
++
+ static handle* create_handle_for_node(struct fuse* fuse, const string& path, int fd, uid_t uid,
+                                       uid_t transforms_uid, node* node,
+                                       std::unique_ptr<const RedactionInfo>&& ri,
+@@ -1591,7 +1606,6 @@ static handle* create_handle_for_node(struct fuse* fuse, const string& path, int
+     }
+ 
+     if (fuse->passthrough && allow_passthrough) {
+-        *keep_cache = transforms_complete;
+         // We only enabled passthrough iff these 2 conditions hold
+         // 1. Redaction is not needed
+         // 2. Node transforms are completed, e.g transcoding.
+@@ -1600,7 +1614,11 @@ static handle* create_handle_for_node(struct fuse* fuse, const string& path, int
+         // arbitrary bytes the first time around. However, if we ensure that transforms are
+         // completed, then it's safe to use passthrough. Additionally, transcoded nodes never
+         // require redaction so (2) implies (1)
+-        bool passthrough = !redaction_needed && transforms_complete;
++        bool passthrough =
++                !redaction_needed && transforms_complete && is_backing_usable(fuse, node, fd);
++        // An upstream kernel refuses FOPEN_KEEP_CACHE with FOPEN_PASSTHROUGH (the open fails with
++        // EIO): a file open in passthrough mode does not use the page cache of the FUSE inode.
++        *keep_cache = transforms_complete && !(passthrough && fuse->upstream_passthrough);
+         bool direct_io = open_info_direct_io && !passthrough;
+         handle = new struct handle(fd, std::move(ri), !direct_io /* cached */,
+                                    passthrough /* passthrough */, uid, transforms_uid);
+@@ -1645,19 +1663,29 @@ static bool do_passthrough_enable(fuse_req_t req, struct fuse_file_info* fi, uns
+     struct fuse* fuse = get_fuse(req);
+ 
+     if (fuse->upstream_passthrough) {
+-        int backing_id = node->GetBackingId();
+-        if (!backing_id) {
+-            backing_id = fuse_passthrough_open(req, fd);
+-            if (!backing_id) return false;
+-            // We only ever want one backing id per backed file
+-            if (!node->SetBackingId(backing_id)) {
+-                fuse_passthrough_close(req, backing_id);
+-                backing_id = node->GetBackingId();
+-                if (!backing_id) return false;
++        struct stat file;
++        if (fstat(fd, &file)) return false;
++        int stale_id = 0;
++        {
++            std::lock_guard<std::recursive_mutex> guard(fuse->lock);
++            int backing_id = node->GetBackingId();
++            // create_handle_for_node let this open replace a backing id of an older file only
++            // while no other open was in passthrough mode. If one got in since (it opened the
++            // file before it was replaced), both keep the old backing id: the kernel takes one
++            // backing file per inode.
++            if (backing_id && !node->IsBackingFile(file) && node->CountPassthroughHandles() == 1) {
++                stale_id = node->TakeBackingId();
++                backing_id = 0;
++            }
++            // We only ever want one backing id per backed file: the lock keeps other opens out
++            if (!backing_id) {
++                backing_id = fuse_passthrough_open(req, fd);
++                if (backing_id) node->SetBackingId(backing_id, file);
+             }
++            fi->backing_id = backing_id;
+         }
+-
+-        fi->backing_id = backing_id;
++        if (stale_id) fuse_passthrough_close(req, stale_id);
++        if (!fi->backing_id) return false;
+     } else {
+         int passthrough_fh = fuse_passthrough_enable(req, fd);
+ 
+@@ -1993,6 +2021,19 @@ static void pf_flush(fuse_req_t req,
+     fuse_reply_err(req, 0);
+ }
+ 
++// The backing id goes with the node's last file open in passthrough mode, not with the node: the
++// kernel holds the lower file open through it, and on a PC a file a Linux container deleted kept its
++// space for as long as the kernel kept the node.
++static void release_backing_id(fuse_req_t req, struct fuse* fuse, node* node) {
++    if (!fuse->upstream_passthrough) return;
++    int backing_id = 0;
++    {
++        std::lock_guard<std::recursive_mutex> guard(fuse->lock);
++        if (node->CountPassthroughHandles() == 0) backing_id = node->TakeBackingId();
++    }
++    if (backing_id) fuse_passthrough_close(req, backing_id);
++}
++
+ static void pf_release(fuse_req_t req,
+                        fuse_ino_t ino,
+                        struct fuse_file_info* fi) {
+@@ -2006,6 +2047,7 @@ static void pf_release(fuse_req_t req,
+     fuse->fadviser.Close(h->fd);
+     if (node) {
+         node->DestroyHandle(h);
++        release_backing_id(req, fuse, node);
+     }
+ 
+     fuse_reply_err(req, 0);
+diff --git a/jni/node-inl.h b/jni/node-inl.h
+index 846b00a..48a178e 100644
+--- a/jni/node-inl.h
++++ b/jni/node-inl.h
+@@ -19,7 +19,9 @@
+ 
+ #include <android-base/logging.h>
+ 
++#include <sys/stat.h>
+ #include <sys/types.h>
++#include <algorithm>
+ #include <atomic>
+ #include <cstdint>
+ #include <limits>
+@@ -352,6 +354,13 @@ class node {
+         return false;
+     }
+ 
++    int CountPassthroughHandles() const {
++        std::lock_guard<std::recursive_mutex> guard(*lock_);
++
++        return std::count_if(handles_.begin(), handles_.end(),
++                             [](const auto& handle) { return handle->passthrough; });
++    }
++
+     std::unique_ptr<FdAccessResult> CheckHandleForUid(const uid_t uid) const {
+         std::lock_guard<std::recursive_mutex> guard(*lock_);
+ 
+@@ -417,13 +426,32 @@ class node {
+     }
+ 
+     // A Node should only have one backing id.
+-    bool SetBackingId(int new_id) {
++    bool SetBackingId(int new_id, const struct stat& file) {
+         std::lock_guard<std::recursive_mutex> guard(*lock_);
+         if (backing_id_) return false;
+         backing_id_ = new_id;
++        backing_dev_ = file.st_dev;
++        backing_ino_ = file.st_ino;
+         return true;
+     }
+ 
++    // Whether the backing id was opened on |file|. On a PC the Linux containers write the lower
++    // file system directly and may replace a file (an editor saving over it): the node stays, and
++    // its backing id goes on showing the old file. The kernel holds the backing file open, so its
++    // inode number is not reused meanwhile.
++    bool IsBackingFile(const struct stat& file) const {
++        std::lock_guard<std::recursive_mutex> guard(*lock_);
++        return backing_dev_ == file.st_dev && backing_ino_ == file.st_ino;
++    }
++
++    // Forgets the backing id and returns it, for the caller to close.
++    int TakeBackingId() {
++        std::lock_guard<std::recursive_mutex> guard(*lock_);
++        int id = backing_id_;
++        backing_id_ = 0;
++        return id;
++    }
++
+   private:
+     node(node* parent, const std::string& name, const std::string& io_path,
+          const bool transforms_complete, const int transforms, const int transforms_reason,
+@@ -440,6 +468,8 @@ class node {
+           lock_(lock),
+           ino_(ino),
+           backing_id_(0),
++          backing_dev_(0),
++          backing_ino_(0),
+           tracker_(tracker) {
+         tracker_->NodeCreated(this);
+         Acquire();
+@@ -592,6 +622,9 @@ class node {
+     const ino_t ino_;
+     // Backing identifier for upstream passthrough
+     int backing_id_;
++    // The lower file |backing_id_| was opened on. Guarded by |lock_|.
++    dev_t backing_dev_;
++    ino_t backing_ino_;
+ 
+     NodeTracker* const tracker_;
+ 
+-- 
+2.56.1
+

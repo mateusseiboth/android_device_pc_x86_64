@@ -1,0 +1,458 @@
+From: LineageOS for PCs
+Subject: [PATCH] fuse: let Android's MediaProvider open files in passthrough mode
+
+Android's storage (/sdcard) is a FUSE file system served by MediaProvider.
+It speaks the upstream passthrough API (FUSE_PASSTHROUGH, backing ids), but
+turns it on only where /sys/fs/fuse/features/fuse_passthrough reads
+"supported", the mark of a kernel that allows two things upstream refuses:
+
+- The server is an app without capabilities. vold, which has
+  CAP_SYS_ADMIN, mounts the storage of each user and hands /dev/fuse to
+  it. Backing files are now also allowed on a connection mounted in the
+  initial user namespace: only a CAP_SYS_ADMIN mounter can make one, and it
+  chose the server. Connections mounted in other user namespaces (Linux
+  containers) still need CAP_SYS_ADMIN.
+
+- Files of one inode open both in passthrough mode and through the page
+  cache. MediaProvider removes the location from photos for apps that may
+  not read it, and those reads have to go to the server, while the same
+  photo stays open in passthrough mode for an app that may. Passthrough
+  opens are counted in their own fi->iopassctr instead of a negative
+  fi->iocachectr, cached opens and maps no longer fail with ETXTBSY or
+  ENODEV while one is open, and a negative fi->iocachectr only counts
+  parallel dio writes again. Writes to the backing file reach the page
+  cache of the other opens through the attributes: they invalidate them,
+  and with FUSE_AUTO_INVAL_DATA a changed size or modification time drops
+  the stale pages.
+
+Passthrough with FOPEN_KEEP_CACHE and with the writeback cache stay
+refused; MediaProvider asks for neither.
+---
+ fs/fuse/backing.c |  20 +++++--
+ fs/fuse/file.c    |  11 ++--
+ fs/fuse/fuse_i.h  |  10 ++--
+ fs/fuse/inode.c   |  36 +++++++++++++
+ fs/fuse/iomode.c  | 129 ++++++++++++++++++++++------------------------
+ 5 files changed, 125 insertions(+), 81 deletions(-)
+
+diff --git a/fs/fuse/backing.c b/fs/fuse/backing.c
+index 472b6af..72d52e5 100644
+--- a/fs/fuse/backing.c
++++ b/fs/fuse/backing.c
+@@ -80,6 +80,20 @@ void fuse_backing_files_free(struct fuse_conn *fc)
+ 	idr_destroy(&fc->backing_files_map);
+ }
+ 
++/*
++ * TODO: relax CAP_SYS_ADMIN once backing files are visible to lsof.
++ *
++ * A connection mounted in the initial user namespace was mounted with
++ * CAP_SYS_ADMIN there, and that mounter chose the server it handed /dev/fuse
++ * to: on Android vold mounts the emulated storage of each user and passes it
++ * to MediaProvider, an app without capabilities.
++ */
++static bool fuse_backing_allowed(struct fuse_conn *fc)
++{
++	return fc->passthrough &&
++	       (capable(CAP_SYS_ADMIN) || fc->user_ns == &init_user_ns);
++}
++
+ int fuse_backing_open(struct fuse_conn *fc, struct fuse_backing_map *map)
+ {
+ 	struct file *file;
+@@ -89,9 +103,8 @@ int fuse_backing_open(struct fuse_conn *fc, struct fuse_backing_map *map)
+ 
+ 	pr_debug("%s: fd=%d flags=0x%x\n", __func__, map->fd, map->flags);
+ 
+-	/* TODO: relax CAP_SYS_ADMIN once backing files are visible to lsof */
+ 	res = -EPERM;
+-	if (!fc->passthrough || !capable(CAP_SYS_ADMIN))
++	if (!fuse_backing_allowed(fc))
+ 		goto out;
+ 
+ 	res = -EINVAL;
+@@ -145,9 +158,8 @@ int fuse_backing_close(struct fuse_conn *fc, int backing_id)
+ 
+ 	pr_debug("%s: backing_id=%d\n", __func__, backing_id);
+ 
+-	/* TODO: relax CAP_SYS_ADMIN once backing files are visible to lsof */
+ 	err = -EPERM;
+-	if (!fc->passthrough || !capable(CAP_SYS_ADMIN))
++	if (!fuse_backing_allowed(fc))
+ 		goto out;
+ 
+ 	err = -EINVAL;
+diff --git a/fs/fuse/file.c b/fs/fuse/file.c
+index 5820def..096efdc 100644
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1466,7 +1466,7 @@ static void fuse_dio_lock(struct kiocb *iocb, struct iov_iter *from,
+ 		 * have raced, so check it again.
+ 		 */
+ 		if (fuse_io_past_eof(iocb, from) ||
+-		    fuse_inode_uncached_io_start(fi, NULL) != 0) {
++		    fuse_inode_uncached_io_start(fi) != 0) {
+ 			inode_unlock_shared(inode);
+ 			inode_lock(inode);
+ 			*exclusive = true;
+@@ -2407,14 +2407,12 @@ static int fuse_file_mmap(struct file *file, struct vm_area_struct *vma)
+ 		return fuse_dax_mmap(file, vma);
+ 
+ 	/*
+-	 * If inode is in passthrough io mode, because it has some file open
+-	 * in passthrough mode, either mmap to backing file or fail mmap,
+-	 * because mixing cached mmap and passthrough io mode is not allowed.
++	 * A file open in passthrough mode maps the backing file. Other files
++	 * of the inode map the page cache, also while some are open in
++	 * passthrough mode (see fuse_file_cached_io_open()).
+ 	 */
+ 	if (fuse_file_passthrough(ff))
+ 		return fuse_passthrough_mmap(file, vma);
+-	else if (fuse_inode_backing(get_fuse_inode(inode)))
+-		return -ENODEV;
+ 
+ 	/*
+ 	 * FOPEN_DIRECT_IO handling is special compared to O_DIRECT,
+@@ -3127,6 +3125,7 @@ void fuse_init_file_inode(struct inode *inode, unsigned int flags)
+ 	INIT_LIST_HEAD(&fi->queued_writes);
+ 	fi->writectr = 0;
+ 	fi->iocachectr = 0;
++	fi->iopassctr = 0;
+ 	init_waitqueue_head(&fi->page_waitq);
+ 	init_waitqueue_head(&fi->direct_io_waitq);
+ 
+diff --git a/fs/fuse/fuse_i.h b/fs/fuse/fuse_i.h
+index c8d4c5f..28afd81 100644
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -160,6 +160,9 @@ struct fuse_inode {
+ 			/** @iocachectr: Number of files/maps using page cache */
+ 			int iocachectr;
+ 
++			/** @iopassctr: Number of files open in passthrough mode */
++			int iopassctr;
++
+ 			/** @page_waitq: Waitq for writepage completion */
+ 			wait_queue_head_t page_waitq;
+ 
+@@ -310,8 +313,8 @@ struct fuse_file {
+ 	/** @poll_wait: Wait queue head for poll */
+ 	wait_queue_head_t poll_wait;
+ 
+-	/** @iomode: Does file hold a fi->iocachectr refcount? */
+-	enum { IOM_NONE, IOM_CACHED, IOM_UNCACHED } iomode;
++	/** @iomode: Does file hold a fi->iocachectr or fi->iopassctr refcount? */
++	enum { IOM_NONE, IOM_CACHED, IOM_PASSTHROUGH } iomode;
+ 
+ #ifdef CONFIG_FUSE_PASSTHROUGH
+ 	/** @passthrough: Reference to backing file in passthrough mode */
+@@ -1243,8 +1246,7 @@ int fuse_fileattr_set(struct mnt_idmap *idmap,
+ 
+ /* iomode.c */
+ int fuse_file_cached_io_open(struct inode *inode, struct fuse_file *ff);
+-int fuse_inode_uncached_io_start(struct fuse_inode *fi,
+-				 struct fuse_backing *fb);
++int fuse_inode_uncached_io_start(struct fuse_inode *fi);
+ void fuse_inode_uncached_io_end(struct fuse_inode *fi);
+ 
+ int fuse_file_io_open(struct file *file, struct inode *inode);
+diff --git a/fs/fuse/inode.c b/fs/fuse/inode.c
+index e89e2b0..aad3d9c 100644
+--- a/fs/fuse/inode.c
++++ b/fs/fuse/inode.c
+@@ -179,6 +179,7 @@ static void fuse_evict_inode(struct inode *inode)
+ 	}
+ 	if (S_ISREG(inode->i_mode) && !fuse_is_bad(inode)) {
+ 		WARN_ON(fi->iocachectr != 0);
++		WARN_ON(fi->iopassctr != 0);
+ 		WARN_ON(!list_empty(&fi->write_files));
+ 		WARN_ON(!list_empty(&fi->queued_writes));
+ 	}
+@@ -2108,6 +2109,34 @@ static void fuse_fs_cleanup(void)
+ 
+ static struct kobject *fuse_kobj;
+ 
++#ifdef CONFIG_FUSE_PASSTHROUGH
++/*
++ * Android's MediaProvider uses passthrough only where this file reads
++ * "supported": it opens files of one inode both in passthrough mode and
++ * through the page cache, and its server is an app without CAP_SYS_ADMIN.
++ */
++static ssize_t fuse_passthrough_show(struct kobject *kobj,
++				     struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "supported\n");
++}
++
++static struct kobj_attribute fuse_passthrough_attr =
++	__ATTR_RO(fuse_passthrough);
++#endif
++
++static struct attribute *fuse_features_attrs[] = {
++#ifdef CONFIG_FUSE_PASSTHROUGH
++	&fuse_passthrough_attr.attr,
++#endif
++	NULL,
++};
++
++static const struct attribute_group fuse_features_group = {
++	.name = "features",
++	.attrs = fuse_features_attrs,
++};
++
+ static int fuse_sysfs_init(void)
+ {
+ 	int err;
+@@ -2122,8 +2151,14 @@ static int fuse_sysfs_init(void)
+ 	if (err)
+ 		goto out_fuse_unregister;
+ 
++	err = sysfs_create_group(fuse_kobj, &fuse_features_group);
++	if (err)
++		goto out_remove_mount_point;
++
+ 	return 0;
+ 
++ out_remove_mount_point:
++	sysfs_remove_mount_point(fuse_kobj, "connections");
+  out_fuse_unregister:
+ 	kobject_put(fuse_kobj);
+  out_err:
+@@ -2132,6 +2167,7 @@ static int fuse_sysfs_init(void)
+ 
+ static void fuse_sysfs_cleanup(void)
+ {
++	sysfs_remove_group(fuse_kobj, &fuse_features_group);
+ 	sysfs_remove_mount_point(fuse_kobj, "connections");
+ 	kobject_put(fuse_kobj);
+ }
+diff --git a/fs/fuse/iomode.c b/fs/fuse/iomode.c
+index 3728933..cafa35c 100644
+--- a/fs/fuse/iomode.c
++++ b/fs/fuse/iomode.c
+@@ -14,10 +14,13 @@
+ 
+ /*
+  * Return true if need to wait for new opens in caching mode.
++ *
++ * Files open in passthrough mode are counted apart (fi->iopassctr): a negative
++ * fi->iocachectr only counts parallel dio writes.
+  */
+ static inline bool fuse_is_io_cache_wait(struct fuse_inode *fi)
+ {
+-	return READ_ONCE(fi->iocachectr) < 0 && !fuse_inode_backing(fi);
++	return READ_ONCE(fi->iocachectr) < 0;
+ }
+ 
+ /*
+@@ -48,16 +51,15 @@ int fuse_file_cached_io_open(struct inode *inode, struct fuse_file *ff)
+ 	}
+ 
+ 	/*
+-	 * Check if inode entered passthrough io mode while waiting for parallel
+-	 * dio write completion.
++	 * Files of the inode may be open in passthrough mode: Android's
++	 * MediaProvider opens a photo in passthrough mode for an app that may
++	 * read its location and through the page cache, with the location
++	 * removed by the server, for an app that may not. Writes to the backing
++	 * file reach this page cache through the attributes: they change the
++	 * size and modification time, and with FUSE_AUTO_INVAL_DATA a stale page
++	 * cache is dropped.
+ 	 */
+-	if (fuse_inode_backing(fi)) {
+-		clear_bit(FUSE_I_CACHE_IO_MODE, &fi->state);
+-		spin_unlock(&fi->lock);
+-		return -ETXTBSY;
+-	}
+-
+-	WARN_ON(ff->iomode == IOM_UNCACHED);
++	WARN_ON(ff->iomode == IOM_PASSTHROUGH);
+ 	if (ff->iomode == IOM_NONE) {
+ 		ff->iomode = IOM_CACHED;
+ 		if (fi->iocachectr == 0)
+@@ -81,79 +83,82 @@ static void fuse_file_cached_io_release(struct fuse_file *ff,
+ 	spin_unlock(&fi->lock);
+ }
+ 
+-/* Start strictly uncached io mode where cache access is not allowed */
+-int fuse_inode_uncached_io_start(struct fuse_inode *fi, struct fuse_backing *fb)
++/* Start strictly uncached io mode (parallel dio writes) where cache access is not allowed */
++int fuse_inode_uncached_io_start(struct fuse_inode *fi)
+ {
+-	struct fuse_backing *oldfb;
+ 	int err = 0;
+ 
+ 	spin_lock(&fi->lock);
+-	/* deny conflicting backing files on same fuse inode */
+-	oldfb = fuse_inode_backing(fi);
+-	if (fb && oldfb && oldfb != fb) {
+-		err = -EBUSY;
+-		goto unlock;
+-	}
+ 	if (fi->iocachectr > 0) {
+ 		err = -ETXTBSY;
+ 		goto unlock;
+ 	}
+ 	fi->iocachectr--;
+-
+-	/* fuse inode holds a single refcount of backing file */
+-	if (fb && !oldfb) {
+-		oldfb = fuse_inode_backing_set(fi, fb);
+-		WARN_ON_ONCE(oldfb != NULL);
+-	} else {
+-		fuse_backing_put(fb);
+-	}
+ unlock:
+ 	spin_unlock(&fi->lock);
+ 	return err;
+ }
+ 
+-/* Takes uncached_io inode mode reference to be dropped on file release */
+-static int fuse_file_uncached_io_open(struct inode *inode,
+-				      struct fuse_file *ff,
+-				      struct fuse_backing *fb)
++void fuse_inode_uncached_io_end(struct fuse_inode *fi)
++{
++	spin_lock(&fi->lock);
++	WARN_ON(fi->iocachectr >= 0);
++	fi->iocachectr++;
++	if (!fi->iocachectr)
++		wake_up(&fi->direct_io_waitq);
++	spin_unlock(&fi->lock);
++}
++
++/* Takes passthrough inode mode reference to be dropped on file release */
++static int fuse_file_passthrough_io_open(struct inode *inode,
++					 struct fuse_file *ff,
++					 struct fuse_backing *fb)
+ {
+ 	struct fuse_inode *fi = get_fuse_inode(inode);
+-	int err;
++	struct fuse_backing *oldfb;
++	int err = 0;
+ 
+-	err = fuse_inode_uncached_io_start(fi, fb);
+-	if (err)
+-		return err;
++	spin_lock(&fi->lock);
++	/* deny conflicting backing files on same fuse inode */
++	oldfb = fuse_inode_backing(fi);
++	if (oldfb && oldfb != fb) {
++		err = -EBUSY;
++		goto unlock;
++	}
++	fi->iopassctr++;
++
++	/* fuse inode holds a single refcount of backing file */
++	if (!oldfb)
++		fuse_inode_backing_set(fi, fb);
++	else
++		fuse_backing_put(fb);
+ 
+ 	WARN_ON(ff->iomode != IOM_NONE);
+-	ff->iomode = IOM_UNCACHED;
+-	return 0;
++	ff->iomode = IOM_PASSTHROUGH;
++unlock:
++	spin_unlock(&fi->lock);
++	return err;
+ }
+ 
+-void fuse_inode_uncached_io_end(struct fuse_inode *fi)
++/* Drop passthrough reference; the last one releases the backing file */
++static void fuse_file_passthrough_io_release(struct fuse_file *ff,
++					     struct fuse_inode *fi)
+ {
+ 	struct fuse_backing *oldfb = NULL;
+ 
++	WARN_ON(ff->iomode != IOM_PASSTHROUGH);
++	ff->iomode = IOM_NONE;
++
+ 	spin_lock(&fi->lock);
+-	WARN_ON(fi->iocachectr >= 0);
+-	fi->iocachectr++;
+-	if (!fi->iocachectr) {
+-		wake_up(&fi->direct_io_waitq);
++	WARN_ON(fi->iopassctr <= 0);
++	fi->iopassctr--;
++	if (!fi->iopassctr)
+ 		oldfb = fuse_inode_backing_set(fi, NULL);
+-	}
+ 	spin_unlock(&fi->lock);
+ 	if (oldfb)
+ 		fuse_backing_put(oldfb);
+ }
+ 
+-/* Drop uncached_io reference from passthrough open */
+-static void fuse_file_uncached_io_release(struct fuse_file *ff,
+-					  struct fuse_inode *fi)
+-{
+-	WARN_ON(ff->iomode != IOM_UNCACHED);
+-	ff->iomode = IOM_NONE;
+-	fuse_inode_uncached_io_end(fi);
+-}
+-
+ /*
+  * Open flags that are allowed in combination with FOPEN_PASSTHROUGH.
+  * A combination of FOPEN_PASSTHROUGH and FOPEN_DIRECT_IO means that read/write
+@@ -181,8 +186,7 @@ static int fuse_file_passthrough_open(struct inode *inode, struct file *file)
+ 	if (IS_ERR(fb))
+ 		return PTR_ERR(fb);
+ 
+-	/* First passthrough file open denies caching inode io mode */
+-	err = fuse_file_uncached_io_open(inode, ff, fb);
++	err = fuse_file_passthrough_io_open(inode, ff, fb);
+ 	if (!err)
+ 		return 0;
+ 
+@@ -196,7 +200,6 @@ static int fuse_file_passthrough_open(struct inode *inode, struct file *file)
+ int fuse_file_io_open(struct file *file, struct inode *inode)
+ {
+ 	struct fuse_file *ff = file->private_data;
+-	struct fuse_inode *fi = get_fuse_inode(inode);
+ 	int err;
+ 
+ 	/*
+@@ -206,14 +209,6 @@ int fuse_file_io_open(struct file *file, struct inode *inode)
+ 	if (FUSE_IS_DAX(inode) || !ff->args)
+ 		return 0;
+ 
+-	/*
+-	 * Server is expected to use FOPEN_PASSTHROUGH for all opens of an inode
+-	 * which is already open for passthrough.
+-	 */
+-	err = -EINVAL;
+-	if (fuse_inode_backing(fi) && !(ff->open_flags & FOPEN_PASSTHROUGH))
+-		goto fail;
+-
+ 	/*
+ 	 * FOPEN_PARALLEL_DIRECT_WRITES requires FOPEN_DIRECT_IO.
+ 	 */
+@@ -221,7 +216,7 @@ int fuse_file_io_open(struct file *file, struct inode *inode)
+ 		ff->open_flags &= ~FOPEN_PARALLEL_DIRECT_WRITES;
+ 
+ 	/*
+-	 * First passthrough file open denies caching inode io mode.
++	 * First passthrough file open sets the inode's backing file.
+ 	 * First caching file open enters caching inode io mode.
+ 	 *
+ 	 * Note that if user opens a file open with O_DIRECT, but server did
+@@ -258,15 +253,15 @@ void fuse_file_io_release(struct fuse_file *ff, struct inode *inode)
+ 	struct fuse_inode *fi = get_fuse_inode(inode);
+ 
+ 	/*
+-	 * Last passthrough file close allows caching inode io mode.
++	 * Last passthrough file close releases the backing file.
+ 	 * Last caching file close exits caching inode io mode.
+ 	 */
+ 	switch (ff->iomode) {
+ 	case IOM_NONE:
+ 		/* Nothing to do */
+ 		break;
+-	case IOM_UNCACHED:
+-		fuse_file_uncached_io_release(ff, fi);
++	case IOM_PASSTHROUGH:
++		fuse_file_passthrough_io_release(ff, fi);
+ 		break;
+ 	case IOM_CACHED:
+ 		fuse_file_cached_io_release(ff, fi);

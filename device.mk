@@ -89,6 +89,12 @@ PRODUCT_COPY_FILES += \
 # DCN 2.1 and 3.5 (setprop vendor.hwc.drm.use_overlay_planes panel tries it without a new build).
 PRODUCT_VENDOR_PROPERTIES += ro.vendor.hwc.use_overlay_planes=0
 
+# Apps read and write files of the storage (/sdcard) straight on /data/media, past MediaProvider's FUSE daemon
+# (FUSE passthrough), as Cuttlefish has it. The kernel side is kernel/patches/0093, the daemon's is
+# patches/packages/providers/MediaProvider/0002. Files that need the location removed or a transcode still go
+# through the daemon. To compare: setprop persist.sys.fuse.passthrough.enable false, then reboot.
+PRODUCT_PRODUCT_PROPERTIES += persist.sys.fuse.passthrough.enable=true
+
 # Vulkan features. pc-drivers.sh lays pc-no-vulkan.xml over them without a Vulkan GPU.
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.vulkan.level-1.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.vulkan.level.xml \
