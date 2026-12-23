@@ -1,8 +1,9 @@
 # libndk_translation 37.2 r08 fixes
 
-Byte patches for two bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
+Byte patches for three bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
 BuildId `2ca17db7f675b311f11c4b13525c6b0e`) and in its `libproxy_arm64_to_x86_64_*.so` libraries.
-Together they keep WordCraft (`ai.storyteller.wordcraft.android`, Rust) from crashing at start.
+Fixes 1 and 2 keep WordCraft (`ai.storyteller.wordcraft.android`, Rust) from crashing at start. Fix 3
+keeps apps that run shell commands from arm64 code (Where Winds Meet, #526) from aborting hours later.
 The binaries are proprietary and never go into git: this folder only holds the patcher, its table
 and the generator that made the table.
 
@@ -11,7 +12,8 @@ python3 ndk-translation-fixes/apply_ndk_fixes.py vendor/pc-ndk-local
 ```
 
 - The patcher only touches files whose sha256 is the original 37.2 r08 one, and skips files that are
-  already patched. Any other content stops it before a single byte is written.
+  already patched. A file patched by an older table is patched again from its kept original. Any other
+  content stops it before a single byte is written.
 - Every patch also checks its old bytes, and the result must have the expected sha256.
 - The originals are kept once as `vendor/pc-ndk-local/<library>.orig-37.2r08`, outside `system/`, so the
   build does not install them.
@@ -75,12 +77,45 @@ The patch is one instruction at `0x45945f`: `shr %cl,%rdx` (`48 d3 ea`) becomes 
 (`d3 ea 90`). The 32-bit shift uses the low half of the constant and clears the high half. The `Shll`
 case, which jumps past this instruction, does not change.
 
+## Fix 3: a vfork child stays in the guest thread table (`vfork-thread-map`)
+
+`CloneGuestThread` (open source in `guest_os_primitives/guest_thread_clone.cc`) runs a `CLONE_VM` child
+in `RunClonedGuestThread`, which adds the child's tid to `GuestThreadMap`. Only the child's `exit` syscall
+(`ExitCurrentThread`) takes it out again. arm64 bionic's `vfork()` is `clone(CLONE_VM | CLONE_VFORK |
+SIGCHLD)` with no stack, and `popen()` and `posix_spawn()` use it. Such a child ends in `execve` (or in
+`exit_group` when the exec fails), so its pid stays in the parent's table, with a `GuestThread` and its
+host stack that nothing frees. The kernel later gives that pid to a new thread of the app, and
+`GuestThreadMap::InsertThread` aborts the whole app:
+
+```
+guest_thread_map.cc:48: CHECK failed: result.second
+  InsertThread <- InsertCurrentThread <- RunGuestThread
+```
+
+Where Winds Meet starts `/system/bin/sh` every minute or two from a thread that runs arm64 code, so the
+table collects one dead pid per command. Nothing goes wrong until the kernel pid counter wraps
+(`pid_max` 32768) and a pid comes back: in #526 the abort came after 2 h 15 min, once the counter had gone
+around once. A Java thread that gets such a pid does not abort: it silently takes over the dead child's
+`GuestThread`, whose stack pointer is in the parent's guest stack.
+
+With `CLONE_VFORK`, `clone()` returns in the parent only after the child left the shared address space.
+The patch hooks the instruction after `call clone@plt` in `CloneGuestThread`, where `%ebx` still holds the
+clone flags and `-0x50(%rbp)` the child's `GuestThread*`. For a `CLONE_VFORK` clone it removes the child's
+pid from the table when it still maps to that `GuestThread` (a child that called `exit` already removed
+itself), and destroys the `GuestThread`, as the failed-clone path does. Other clones are not touched.
+
+- **Hook:** `0x3c8dda`, `mov %rax,%rbx; cmp $-1,%eax` becomes `jmp` to the cave and `nop`. The cave ends
+  with `cmp $-1,%ebx` and jumps back to the original `je` at `0x3c8de0`.
+- **Cave:** 12 pieces in the `int3` padding near `CloneGuestThread`, chained by `jmp rel32`. It calls
+  `GuestThreadMap::GetInstance`, `FindThread`, `RemoveThread` and `GuestThread::Destroy` through their
+  PLT entries, with all signals still blocked by the function.
+
 ## Every patch
 
 ### `libndk_translation.so`
 
 In: `0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24`  
-Out: `2e5dfe7f2fe59a48523a92cfbb66c7ca17ed00e95d6cc5fcd090e45e2f7dbe90`
+Out: `484373e8d7a6c8e5ee9b44d786907bc12e436f83616365bf2a4ac10c88b70af1`
 
 | Offset | Old bytes | New bytes | What |
 |---|---|---|---|
@@ -217,6 +252,19 @@ Out: `2e5dfe7f2fe59a48523a92cfbb66c7ca17ed00e95d6cc5fcd090e45e2f7dbe90`
 | `0x3b95dd` | `8803` | `eb07` | ExceptionCheck (z8) store at 0x3b95dd |
 | `0x3b95e6` | `cccccccccccccccc` | `0fb6c0488903ebf1` | cave for ExceptionCheck (z8) store at 0x3b95dd |
 | `0x3bd851` | `cccccccccccccccccccccccccccccc` | `0fb7c04889034883c408e916a8ffff` | cave for GetStaticCharField (z16) store at 0x3b806f |
+| `0x3c8093` | `cccccccccccccccc` | `83fbffe9450d0000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c8955` | `cccccccccccccccccccccc` | `0f8538f7ffffe9020c0000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c8af4` | `cccccccccccccccccccc` | `4889c789dee916060000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c8c25` | `cccccccccccccccccccccc` | `f7c300400000e971030000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c8dda` | `4889c383f8ff` | `e946feffff90` | CloneGuestThread: after clone@plt, drop a CLONE_VFORK child from GuestThreadMap |
+| `0x3c8fa1` | `cccccccccccccccccccccccccccc` | `4889c30f84e9f0ffffe9c5000000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9074` | `cccccccccccccccccccc` | `e807294100e976faffff` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9114` | `cccccccccccccccccccc` | `e8a7284100e9a7000000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c91c5` | `cccccccccccccccccc` | `483b45b0e987f7ffff` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9562` | `cccccccccccccccccccccccccc` | `e8192441004889c7e9a6030000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9915` | `cccccccccccccc` | `89dee918010000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9a34` | `cccccccccccccccccccc` | `e8971f4100e9d5000000` | cave for the CloneGuestThread vfork child cleanup |
+| `0x3c9b13` | `cccccccccccccccccccccccccc` | `4889c7e8751c4100e973e5ffff` | cave for the CloneGuestThread vfork child cleanup |
 | `0x45945f` | `48d3ea` | `d3ea90` | InsnFolding::NewInsnFromTwoImmediatesOperation, case Shrl: shr %cl,%rdx -> shr %cl,%edx |
 
 ### `libproxy_arm64_to_x86_64_libEGL.so`
