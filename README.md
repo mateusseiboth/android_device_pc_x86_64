@@ -1816,6 +1816,13 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   cursor plane draws the pointer badly on this display engine"). To test, as root:
   `setprop vendor.hwc.drm.cursor_plane 0` never uses the cursor plane, `1` always does where the driver has one, and
   `auto` or `""` (the default) follows the DCE 8 rule. It applies from the next frame.
+  **Legacy KMS** (#519): drivers without atomic modesetting, radeon (every AMD GPU before GCN, such as the Radeon HD
+  5000 and 6000 series) and amdgpu with `amdgpu.dc=0`, are driven with `drmModeSetCrtc` and `drmModePageFlip`
+  (`DrmLegacyCommitSink` in our `drm_hwcomposer`). Before, `drm_hwcomposer` dropped such a GPU and the system ran on
+  the 1024x768 headless display with a black screen. Only the primary plane is used: the GPU draws the pointer and
+  every layer into one frame, and a commit returns once its page flip is on the screen. radeon (R600 and newer) and
+  amdgpu's DCE code scan out the RGBA frame as it is; another legacy driver gets it converted to XRGB8888 by the CPU.
+  `logcat -s drmhwc` says "has no atomic modesetting" for such a GPU.
 - **Wake-ups**: `rootdir/pc-wakeup.sh` stops touchpads, touch screens, IIO sensors and the sensor hub behind them
   (light and proximity sensors woke a PC from S3 by themselves), USB devices that are not keyboards and wired network
   cards from waking a sleeping PC; a closed laptop wakes only from the power button or lid.
