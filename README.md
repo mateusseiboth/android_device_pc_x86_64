@@ -61,7 +61,19 @@ the storage: they write `/data/media/<userId>` through their own mount, past FUS
 attributes kept forever and a writeback cache, Files and every other app kept a file's old size, date and contents
 after a Linux app edited it (#486). Lookups and attributes now last one second, a changed size or date drops the
 file's cached pages (`AUTO_INVAL_DATA`) and the writeback cache is off, as on ARC; the cost is a lookup or getattr
-per path and second in use, and writes from Android apps that go to the daemon one by one.
+per path and second in use.
+Apps read and write `/sdcard` files straight on `/data/media` (FUSE passthrough, `persist.sys.fuse.passthrough.enable`
+in `device.mk`), not through the daemon one request at a time. MediaProvider speaks the upstream API (backing
+ids), but turns it on only where `/sys/fs/fuse/features/fuse_passthrough` reads `supported`, a mark of Android's
+kernel changes; `kernel/patches/0093` makes them in our upstream kernel: the file, backing files for a server that
+is an app (allowed on a connection mounted in the initial user namespace, that is by vold; Linux containers still
+need `CAP_SYS_ADMIN`), and one file open in passthrough mode and through the page cache at once (a photo with its
+location removed for an app without `ACCESS_MEDIA_LOCATION` goes through the daemon, while an app with it has it
+open in passthrough mode). The daemon's side (`MediaProvider/0002`) keeps to upstream's rules: no
+`FOPEN_KEEP_CACHE` with passthrough, no writeback cache, and a backing file that goes with the last open of the
+file instead of staying for as long as the kernel keeps the file's node: a file a Linux app replaced (an editor
+saving over it) is not read in its old version, and one it deleted frees its space. Redacted and transcoded
+files still go through the daemon. `setprop persist.sys.fuse.passthrough.enable false` and a reboot compare both.
 The Bluetooth stack also serves every HID service of a Low Energy keyboard or touchpad (before, only the first
 was read, so the Brydge 12.3 Pro+ touchpad was ignored and its keyboard stopped after the first touch): the
 report maps are joined into one descriptor with unique Report IDs, as found in
