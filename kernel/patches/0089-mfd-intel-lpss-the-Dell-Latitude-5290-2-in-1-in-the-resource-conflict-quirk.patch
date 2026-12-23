@@ -1,0 +1,55 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Tue, 22 Dec 2026 19:30:00 -0400
+Subject: [PATCH] mfd: intel-lpss: the Dell Latitude 5290 2-in-1 in the
+ resource conflict quirk
+
+The Latitude 5290 2-in-1 is the 5285's sibling: same IPU3, TPS68470,
+OV5670 and OV8858, and its I2C4 (INT3446) is on in ACPI mode (status 15
+on the reporter's machine), as on the 5285. Vitalii Tytskyi's 5290 kernel,
+tested there with both cameras, carries this same quirk for INT3446
+(https://github.com/vitovt/dell-5290-camera-kernel, patch 0100), so the
+5290 goes in Thierry Chatard's table beside the 5285, as the Latitude
+7275 did in his later revisions.
+
+Reported-by: bernardramsey (Dell Latitude 5290 2-in-1, #517)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/517
+---
+ drivers/mfd/intel-lpss-acpi.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mfd/intel-lpss-acpi.c b/drivers/mfd/intel-lpss-acpi.c
+index f726f64..1deac91 100644
+--- a/drivers/mfd/intel-lpss-acpi.c
++++ b/drivers/mfd/intel-lpss-acpi.c
+@@ -190,6 +190,13 @@ static const struct dmi_system_id dell5285_lpss_dmi[] = {
+ 			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Latitude 5285"),
+ 		},
+ 	},
++	{
++		/* Same BIOS bug: GEXP and I2C4 (INT3446) share SB04. */
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "Dell Inc."),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "Latitude 5290 2-in-1"),
++		},
++	},
+ 	{ }
+ };
+ 
+@@ -204,14 +211,15 @@ static int intel_lpss_acpi_probe(struct platform_device *pdev)
+ 		return -ENODEV;
+ 
+ 	/*
+-	 * Apply IGNORE_RESOURCE_CONFLICTS for I2C4 on Dell Latitude 5285.
++	 * Apply IGNORE_RESOURCE_CONFLICTS for I2C4 on Dell Latitude 5285 and
++	 * 5290 2-in-1.
+ 	 * The ACPI GEXP device conflicts with I2C4 (INT3446) MMIO resources
+ 	 * due to a BIOS bug where both use the same SB04 variable.
+ 	 */
+ 	if (acpi_dev_hid_uid_match(ACPI_COMPANION(&pdev->dev),
+ 				   "INT3446", NULL) &&
+ 	    dmi_check_system(dell5285_lpss_dmi)) {
+-		dev_info(&pdev->dev, "Dell 5285: applying IGNORE_RESOURCE_CONFLICTS for I2C4\n");
++		dev_info(&pdev->dev, "Dell Latitude: applying IGNORE_RESOURCE_CONFLICTS for I2C4\n");
+ 		data = &spt_i2c_info_ignore_conflicts;
+ 	}
+ 
