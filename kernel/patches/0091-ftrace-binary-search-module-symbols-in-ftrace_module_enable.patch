@@ -1,0 +1,263 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 07:48:40 -0400
+Subject: [PATCH] ftrace: binary search module symbols in ftrace_module_enable()
+
+On x86, ftrace_module_enable() checks every mcount record of a module
+that comes up with test_for_valid_rec(), which calls kallsyms_lookup().
+For a module address that ends in find_kallsyms_symbol(), a linear scan
+of the module's whole symbol table, so the check costs records times
+symbols, all under ftrace_lock.
+
+amdgpu has 16564 records and 77328 symbols, 1.28e9 iterations over 3 MB
+of symtab and strtab. On an AMD PRO A4-4350B (Stoney, 2 cores, 1 MB L2)
+that takes about 25 seconds. A SysRq-L 4.7 s after "Loading module
+amdgpu.ko" caught it at record 2568 (15%):
+
+  RIP: 0010:find_kallsyms_symbol+0x17f/0x200
+   module_address_lookup+0x66/0xa0
+   ? nbif_v6_3_1_enable_doorbell_aperture+0x4/0xd0 [amdgpu]
+   kallsyms_lookup_buildid+0x1c0/0x200
+   kallsyms_lookup+0x1d/0x30
+   ftrace_module_enable+0x177/0x380
+   prepare_coming_module+0xf/0x70
+   load_module+0x1238/0x1550
+   __se_sys_finit_module+0x26a/0x3d0
+
+The other CPU sat idle: every other module load waits for ftrace_lock in
+ftrace_module_init(), so ueventd never created /dev/loop-control, and
+apexd-bootstrap gave up after 20 s and rebooted the machine (#435). The
+cond_resched() added upstream for the amdgpu soft lockup in this loop
+keeps the CPU responsive but not the lock free.
+
+Take the values of the symbols find_kallsyms_symbol() chooses from once,
+sorted (module_kallsyms_sorted_values(), before ftrace_lock), and answer
+each record with a binary search: kallsyms takes the closest symbol at
+or below the ip inside the ip's memory region, so the record is valid
+when a symbol lies between max(ip - FTRACE_MCOUNT_MAX_OFFSET, region
+start) and the ip. Same records end up disabled, in O((n + m) log m).
+If the array cannot be allocated the old lookup is used.
+
+The binary search in find_kallsyms_symbol() posted upstream ("module/
+kallsyms: sort function symbols and use binary search", v2,
+https://lkml.iu.edu/2603.3/08624.html) sorts only core_kallsyms, which
+mod->kallsyms points to after init, so it does not cover this path.
+
+---
+ include/linux/module.h   |    9 +++++
+ kernel/module/kallsyms.c |   48 +++++++++++++++++++++++++++
+ kernel/trace/ftrace.c    |   81 +++++++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 137 insertions(+), 1 deletion(-)
+
+diff --git a/include/linux/module.h b/include/linux/module.h
+index 7566815..d2753a7 100644
+--- a/include/linux/module.h
++++ b/include/linux/module.h
+@@ -975,6 +975,9 @@ unsigned long module_kallsyms_lookup_name(const char *name);
+ 
+ unsigned long find_kallsyms_symbol_value(struct module *mod, const char *name);
+ 
++unsigned long *module_kallsyms_sorted_values(struct module *mod,
++					     unsigned int *count);
++
+ #else	/* CONFIG_MODULES && CONFIG_KALLSYMS */
+ 
+ static inline int module_kallsyms_on_each_symbol(const char *modname,
+@@ -1018,6 +1021,12 @@ static inline unsigned long find_kallsyms_symbol_value(struct module *mod,
+ 	return 0;
+ }
+ 
++static inline unsigned long *module_kallsyms_sorted_values(struct module *mod,
++							   unsigned int *count)
++{
++	return NULL;
++}
++
+ #endif  /* CONFIG_MODULES && CONFIG_KALLSYMS */
+ 
+ /* Define __free(module_put) macro for struct module *. */
+diff --git a/kernel/module/kallsyms.c b/kernel/module/kallsyms.c
+index f23126d..34ae716 100644
+--- a/kernel/module/kallsyms.c
++++ b/kernel/module/kallsyms.c
+@@ -10,6 +10,8 @@
+ #include <linux/kallsyms.h>
+ #include <linux/buildid.h>
+ #include <linux/bsearch.h>
++#include <linux/sort.h>
++#include <linux/slab.h>
+ #include "internal.h"
+ 
+ /* Lookup exported symbol in given range of kernel_symbols */
+@@ -316,6 +318,52 @@ static const char *find_kallsyms_symbol(struct module *mod,
+ 	return kallsyms_symbol_name(kallsyms, best);
+ }
+ 
++static int cmp_symbol_value(const void *a, const void *b)
++{
++	unsigned long va = *(const unsigned long *)a;
++	unsigned long vb = *(const unsigned long *)b;
++
++	if (va < vb)
++		return -1;
++	return va > vb;
++}
++
++/*
++ * The values of the symbols find_kallsyms_symbol() chooses from, sorted, so a
++ * caller that resolves every address of a module can binary search them
++ * instead of scanning the whole symbol table once per address.  Only for a
++ * module in its own loading thread, where mod->kallsyms cannot change.  The
++ * caller frees the array with kvfree(); NULL if it cannot be allocated.
++ */
++unsigned long *module_kallsyms_sorted_values(struct module *mod,
++					     unsigned int *count)
++{
++	struct mod_kallsyms *kallsyms;
++	unsigned long *values;
++	unsigned int i, n = 0;
++
++	kallsyms = rcu_dereference_protected(mod->kallsyms,
++					     mod->state == MODULE_STATE_COMING);
++	values = kvmalloc_array(kallsyms->num_symtab, sizeof(*values),
++				GFP_KERNEL);
++	if (!values)
++		return NULL;
++
++	for (i = 1; i < kallsyms->num_symtab; i++) {
++		const Elf_Sym *sym = &kallsyms->symtab[i];
++		const char *name = kallsyms_symbol_name(kallsyms, i);
++
++		if (sym->st_shndx == SHN_UNDEF || *name == '\0' ||
++		    is_mapping_symbol(name))
++			continue;
++		values[n++] = kallsyms_symbol_value(sym);
++	}
++
++	sort(values, n, sizeof(*values), cmp_symbol_value, NULL);
++	*count = n;
++	return values;
++}
++
+ void * __weak dereference_module_function_descriptor(struct module *mod,
+ 						     void *ptr)
+ {
+diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
+index b2f74df..b7251c5 100644
+--- a/kernel/trace/ftrace.c
++++ b/kernel/trace/ftrace.c
+@@ -4385,6 +4385,63 @@ static int test_for_valid_rec(struct dyn_ftrace *rec)
+ 	return 1;
+ }
+ 
++#ifdef CONFIG_MODULES
++/*
++ * test_for_valid_rec() for a record of a module coming up, from the
++ * sorted symbol values of module_kallsyms_sorted_values().  kallsyms_lookup()
++ * scans the module's whole symbol table for every record, which made loading
++ * amdgpu (16k records, 77k symbols) hold ftrace_lock for over 20 seconds on
++ * a slow CPU, stalling every other module load behind it.
++ *
++ * kallsyms takes the closest symbol at or below the ip inside the ip's
++ * memory region, so the record is valid when a symbol sits between
++ * ip - FTRACE_MCOUNT_MAX_OFFSET (or the region start, if higher) and the ip.
++ */
++static int test_for_valid_mod_rec(struct dyn_ftrace *rec, struct module *mod,
++				  const unsigned long *values,
++				  unsigned int count)
++{
++	unsigned long low = rec->ip - FTRACE_MCOUNT_MAX_OFFSET;
++	unsigned int lo = 0, hi = count;
++	bool in_region = false;
++
++	if (!values)
++		return test_for_valid_rec(rec);
++
++	for_each_mod_mem_type(type) {
++		unsigned long base = (unsigned long)mod->mem[type].base;
++
++		if (within_module_mem_type(rec->ip, mod, type)) {
++			low = max(low, base);
++			in_region = true;
++			break;
++		}
++	}
++
++	/* First symbol value at or above low */
++	while (in_region && lo < hi) {
++		unsigned int mid = lo + (hi - lo) / 2;
++
++		if (values[mid] < low)
++			lo = mid + 1;
++		else
++			hi = mid;
++	}
++
++	if (in_region && lo < count && values[lo] <= rec->ip)
++		return 1;
++
++	rec->flags |= FTRACE_FL_DISABLED;
++	return 0;
++}
++
++static unsigned long *ftrace_mod_symbol_values(struct module *mod,
++					       unsigned int *count)
++{
++	return module_kallsyms_sorted_values(mod, count);
++}
++#endif /* CONFIG_MODULES */
++
+ static struct workqueue_struct *ftrace_check_wq __initdata;
+ static struct work_struct ftrace_check_work __initdata;
+ 
+@@ -4450,6 +4507,22 @@ static inline int test_for_valid_rec(struct dyn_ftrace *rec)
+ 	return 1;
+ }
+ 
++#ifdef CONFIG_MODULES
++static inline int test_for_valid_mod_rec(struct dyn_ftrace *rec,
++					 struct module *mod,
++					 const unsigned long *values,
++					 unsigned int count)
++{
++	return 1;
++}
++
++static inline unsigned long *ftrace_mod_symbol_values(struct module *mod,
++						      unsigned int *count)
++{
++	return NULL;
++}
++#endif /* CONFIG_MODULES */
++
+ static inline int print_rec(struct seq_file *m, unsigned long ip)
+ {
+ 	seq_printf(m, "%ps", (void *)ip);
+@@ -8014,6 +8087,11 @@ void ftrace_module_enable(struct module *mod)
+ {
+ 	struct dyn_ftrace *rec;
+ 	struct ftrace_page *pg;
++	unsigned long *values;
++	unsigned int count = 0;
++
++	/* Sorted before taking ftrace_lock: other module loads wait on it */
++	values = ftrace_mod_symbol_values(mod, &count);
+ 
+ 	mutex_lock(&ftrace_lock);
+ 
+@@ -8050,7 +8128,7 @@ void ftrace_module_enable(struct module *mod)
+ 		cond_resched();
+ 
+ 		/* Weak functions should still be ignored */
+-		if (!test_for_valid_rec(rec)) {
++		if (!test_for_valid_mod_rec(rec, mod, values, count)) {
+ 			/* Clear all other flags. Should not be enabled anyway */
+ 			rec->flags = FTRACE_FL_DISABLED;
+ 			continue;
+@@ -8086,6 +8164,7 @@ void ftrace_module_enable(struct module *mod)
+ 
+  out_unlock:
+ 	mutex_unlock(&ftrace_lock);
++	kvfree(values);
+ 
+ 	process_cached_mods(mod->name);
+ }
