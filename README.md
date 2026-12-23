@@ -1619,7 +1619,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   rear OV8865, which has none, still came out green (#466); `camera/libcamera/patches/0013` logs, at info level and
   every 60 frames, the white balance's counted zones, their means and its gains, and the black level once per stream
   (tags `IPU3Awb` and `IPU3Blc` in the camera provider's log), to tell a white balance that never converges from a
-  black level that takes too much.
+  black level that takes too much. A white sheet in daylight came out neutral, and only dim scenes were green:
+  libcamera 0.8's IPU3 white balance counted frames with 10 or fewer bright enough zones as valid, ran the grey
+  world on zero means and pulled its gains back to 1.0, the sensor's raw green. `camera/libcamera/patches/0014`
+  marks those frames invalid, so the last gains stay, as the IPU3 IPA did before it moved to libipa.
   The Dell Latitude 5175 (#510, not tested yet) has a front OmniVision OV5670 (`INT3479`) and a rear OV8858
   (`INT3477`) behind a TPS68470. Its board data (`kernel/patches/0087`) is the Latitude 5285's, from
   [Thierry Chatard's series](https://lkml.iu.edu/2604.3/02094.html) (v6, tested there with both cameras); `0083`
