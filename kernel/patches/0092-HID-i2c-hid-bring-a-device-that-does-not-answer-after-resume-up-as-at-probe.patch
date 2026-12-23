@@ -1,0 +1,110 @@
+From: LineageOS for PCs (issue #524)
+Subject: [PATCH] HID: i2c-hid: bring a device that does not answer after resume up as at probe
+
+On the Infinix INBOOK X3 Slim (Alder Lake, board EM_IDL325_200B_V1.0)
+the touchpad is SYNA3602 0911:5288 on i2c_hid_acpi, behind the LPSS
+I2C0. It has ACPI power resources for D0 and D3hot (the only one under
+I2C0 is \_SB.PC00.I2C0.PXTC), so it goes to D3cold for the sleep. After
+every resume from S3 the touchpad is dead until the next boot, and the
+PM core names it:
+
+  failed_resume: 1
+  last_failed_dev: i2c-SYNA3602:00
+  last_failed_step: resume
+
+Its interrupt never fires again, while the keyboard and a USB mouse work.
+
+Past the ACPI power-up, the resume callback of an i2c-hid device
+without the reset quirk fails only when the power-on command fails
+(hid-multitouch's reset_resume returns 0): the touchpad did not answer
+SET_POWER(ON), sent twice 0.5 ms apart. The ACPI power-up is postponed
+to the normal resume stage, as i2c-hid has no resume_early, so the
+touchpad gets its power back right before that command and is still
+starting. The driver then gives up for good. At boot the same touchpad
+comes up because probe resets it and, while the reset fails, retries a
+second apart.
+
+When the power-on (or the reset of the reset-on-resume quirk) fails on
+resume, reset the device as probe does, with the same retries. Devices
+that answer on resume are not affected.
+
+---
+diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
+--- a/drivers/hid/i2c-hid/i2c-hid-core.c
++++ b/drivers/hid/i2c-hid/i2c-hid-core.c
+@@ -529,6 +529,29 @@
+ 	return ret;
+ }
+ 
++/*
++ * Bring the device up as at probe: a device that does not answer yet, such as
++ * one that is still starting after being powered on, gets three more tries a
++ * second apart.
++ */
++static int i2c_hid_hwreset(struct i2c_hid *ihid)
++{
++	int tries = 3;
++	int ret;
++
++	guard(mutex)(&ihid->reset_lock);
++
++	do {
++		ret = i2c_hid_start_hwreset(ihid);
++		if (ret == 0)
++			ret = i2c_hid_finish_hwreset(ihid);
++		else
++			msleep(1000);
++	} while (tries-- > 0 && ret);
++
++	return ret;
++}
++
+ static void i2c_hid_get_input(struct i2c_hid *ihid)
+ {
+ 	u16 size = le16_to_cpu(ihid->hdesc.wMaxInputLength);
+@@ -758,7 +781,6 @@
+ 	char *rdesc = NULL, *use_override = NULL;
+ 	unsigned int rsize;
+ 	int ret;
+-	int tries = 3;
+ 
+ 	i2c_hid_dbg(ihid, "entering %s\n", __func__);
+ 
+@@ -768,16 +790,7 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	mutex_lock(&ihid->reset_lock);
+-	do {
+-		ret = i2c_hid_start_hwreset(ihid);
+-		if (ret == 0)
+-			ret = i2c_hid_finish_hwreset(ihid);
+-		else
+-			msleep(1000);
+-	} while (tries-- > 0 && ret);
+-	mutex_unlock(&ihid->reset_lock);
+-
++	ret = i2c_hid_hwreset(ihid);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1037,6 +1050,19 @@
+ 		ret = i2c_hid_set_power(ihid, I2C_HID_PWR_ON);
+ 	}
+ 
++	/*
++	 * A device whose power was cut during the system sleep (S3, or ACPI
++	 * D3cold) starts over when power comes back, which can be right before
++	 * this callback. Until it has booted it does not answer the power-on
++	 * command, and after a power-up it may also need the host's reset.
++	 * Giving up here leaves it dead until the next probe, so bring it up
++	 * the way probe does.
++	 */
++	if (ret) {
++		dev_warn(&client->dev, "no answer after resume, resetting the device\n");
++		ret = i2c_hid_hwreset(ihid);
++	}
++
+ 	if (ret)
+ 		return ret;
+ 
