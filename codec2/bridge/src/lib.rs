@@ -26,11 +26,12 @@ use cros_codecs::decoder::stateless::{
     av1::Av1, h264::H264, h265::H265, vp8::Vp8, vp9::Vp9, DecodeError, DynStatelessVideoDecoder,
     StatelessDecoder, StatelessVideoDecoder,
 };
-use cros_codecs::decoder::{BlockingMode, DecodedHandle, DecoderEvent};
+use cros_codecs::decoder::{BlockingMode, DecodedHandle, DecoderEvent, DynDecodedHandle};
 use cros_codecs::libva::{
     Config, Display, GenericValue, VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAProfile,
-    VASurfaceAttribType, VA_ATTRIB_NOT_SUPPORTED, VA_RT_FORMAT_YUV420, VA_RT_FORMAT_YUV420_10,
-    VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+    VASurfaceAttribType, VA_ATTRIB_NOT_SUPPORTED, VA_INVALID_SURFACE, VA_RT_FORMAT_YUV420,
+    VA_RT_FORMAT_YUV420_10, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME,
+    VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
 };
 use cros_codecs::video_frame::generic_dma_video_frame::{DmaImportMode, GenericDmaVideoFrame};
 use cros_codecs::video_frame::{ReadMapping, VideoFrame, WriteMapping};
@@ -92,6 +93,14 @@ pub struct Caps {
     min_height: u32,
     max_width: u32,
     max_height: u32,
+}
+
+/// `struct pc_vadec_debug_frame`.
+#[repr(C)]
+pub struct DebugFrame {
+    surface: u32,
+    data: *const u8,
+    size: usize,
 }
 
 /// `struct pc_vadec_callbacks`.
@@ -499,6 +508,12 @@ pub struct Bridge {
     /// the same frame again.
     held: HashMap<u64, (Arc<Frame>, usize)>,
     dropped: Dropped,
+    /// `pc_vadec_set_debug`: the last FRAME event of each buffer in `held` keeps its handle in
+    /// `shown`, for `pc_vadec_read_debug_frame`.
+    is_debug: bool,
+    shown: HashMap<u64, DynDecodedHandle<Frame>>,
+    /// The picture `pc_vadec_read_debug_frame` read back last.
+    read_back: Vec<u8>,
 }
 
 impl Bridge {
@@ -561,8 +576,9 @@ impl Bridge {
                     ERROR
                 })?;
                 let frame = handle.video_frame();
+                let id = frame.id;
                 event.kind = FRAME;
-                event.id = frame.id;
+                event.id = id;
                 // A frame shown again (VP9, AV1) still carries the timestamp of the data that
                 // first decoded it, and the caller waits for the data that shows it now.
                 event.timestamp = match is_shown_in_order(self.codec) {
@@ -571,7 +587,10 @@ impl Bridge {
                 };
                 event.display_width = handle.display_resolution().width;
                 event.display_height = handle.display_resolution().height;
-                self.held.entry(frame.id).or_insert((frame, 0)).1 += 1;
+                self.held.entry(id).or_insert((frame, 0)).1 += 1;
+                if self.is_debug {
+                    self.shown.insert(id, handle);
+                }
             }
             Some(DecoderEvent::FormatChanged) => {
                 let info = decoder.stream_info().ok_or(ERROR)?;
@@ -651,6 +670,9 @@ pub unsafe extern "C" fn pc_vadec_open(
             callbacks,
             held: HashMap::new(),
             dropped: Arc::default(),
+            is_debug: false,
+            shown: HashMap::new(),
+            read_back: Vec::new(),
         })),
         None => std::ptr::null_mut(),
     }
@@ -706,9 +728,50 @@ pub unsafe extern "C" fn pc_vadec_put_frame(dec: *mut Bridge, id: u64) {
         });
         if left == Some(0) {
             bridge.held.remove(&id);
+            bridge.shown.remove(&id);
         }
         Ok(())
     });
+}
+
+/// # Safety
+/// `dec` is open.
+#[no_mangle]
+pub unsafe extern "C" fn pc_vadec_set_debug(dec: *mut Bridge, is_on: bool) {
+    enter(dec, |bridge| {
+        bridge.is_debug = is_on;
+        if !is_on {
+            bridge.shown.clear();
+        }
+        Ok(())
+    });
+}
+
+/// # Safety
+/// `dec` is open and `out` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn pc_vadec_read_debug_frame(
+    dec: *mut Bridge,
+    id: u64,
+    out: *mut DebugFrame,
+) -> bool {
+    // SAFETY: see above.
+    let out = unsafe { &mut *out };
+    *out = DebugFrame { surface: VA_INVALID_SURFACE, data: std::ptr::null(), size: 0 };
+    let status = enter(dec, |bridge| {
+        let handle = bridge.shown.get(&id).ok_or(ERROR)?;
+        out.surface = handle.native_id().unwrap_or(VA_INVALID_SURFACE);
+        bridge.read_back = handle.read_back().unwrap_or_else(|e| {
+            log::error!("frame {id} is not read back: {e:#}");
+            Vec::new()
+        });
+        if !bridge.read_back.is_empty() {
+            out.data = bridge.read_back.as_ptr();
+            out.size = bridge.read_back.len();
+        }
+        Ok(())
+    });
+    status == OK
 }
 
 /// # Safety
@@ -721,6 +784,7 @@ pub unsafe extern "C" fn pc_vadec_close(dec: *mut Bridge) {
     // SAFETY: dec came from Box::into_raw in pc_vadec_open.
     let mut bridge = unsafe { Box::from_raw(dec) };
     drop(bridge.decoder.take());
+    bridge.shown.clear();
     bridge.held.clear();
     bridge.tell_dropped();
 }

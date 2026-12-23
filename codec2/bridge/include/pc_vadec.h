@@ -163,6 +163,33 @@ enum pc_vadec_status pc_vadec_next_event(struct pc_vadec *dec, struct pc_vadec_e
  */
 void pc_vadec_put_frame(struct pc_vadec *dec, uint64_t id);
 
+/*
+ * For tools that check what the decoder wrote (pc_vadec_try), not for playback. After
+ * pc_vadec_set_debug(dec, true) the decoder keeps the picture of the last FRAME event of each
+ * buffer until pc_vadec_put_frame gives that event back, and pc_vadec_read_debug_frame reads it.
+ */
+void pc_vadec_set_debug(struct pc_vadec *dec, bool is_on);
+
+struct pc_vadec_debug_frame {
+    /* The VASurfaceID the picture was decoded into; 0xffffffff (VA_INVALID_SURFACE) if unknown. */
+    uint32_t surface;
+    /*
+     * The visible picture as the driver reads it back (vaGetImage, or vaDeriveImage when the driver
+     * does not copy the surface): rows without padding, the luma plane then the interleaved chroma
+     * plane, NV12 (P010 for 10 bits). NULL, with size 0, when the driver did not read it. Valid
+     * until the next call into the decoder.
+     */
+    const uint8_t *data;
+    size_t size;
+};
+
+/*
+ * Reads the picture of buffer id's last FRAME event, which has not been given back yet. False when
+ * debugging is off or there is no such event.
+ */
+bool pc_vadec_read_debug_frame(struct pc_vadec *dec, uint64_t id,
+                               struct pc_vadec_debug_frame *out);
+
 void pc_vadec_close(struct pc_vadec *dec);
 
 #ifdef __cplusplus
