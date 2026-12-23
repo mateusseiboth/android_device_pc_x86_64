@@ -12,7 +12,9 @@
  * Starts with what the driver says about the codec (pc_vadec_query_caps).
  *
  * linear: buffers the CPU can read; prints the MD5 of each frame as I420 (as I010, 16 bits a sample
- *         little endian, for a 10-bit stream).
+ *         little endian, for a 10-bit stream). On a driver that writes tiled frames whatever the
+ *         buffer says (Intel), each buffer comes with a native one to decode into, and the bridge
+ *         copies the frames with the video processor, as the service does for an app's buffers.
  * native: buffers laid out as the screen and the GPU like them, which the CPU cannot read. Tells
  *         whether the driver takes that layout, not whether the picture is right.
  * Ends with the engines of the GPU that worked, as the kernel counts them.
@@ -46,6 +48,8 @@ constexpr char kNode[] = "/dev/dri/renderD128";
 constexpr int kExtraBuffers = 4;
 /* android.hardware.graphics.common BufferUsage::VIDEO_DECODER; gralloc.h has no name for it. */
 constexpr uint64_t kVideoDecoderUsage = 1ull << 22;
+constexpr uint64_t kNativeUsage =
+        kVideoDecoderUsage | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_COMPOSER;
 constexpr double kPatienceSeconds = 5;
 
 double now() {
@@ -56,6 +60,8 @@ double now() {
 
 struct Slot {
     sp<GraphicBuffer> buffer;
+    /* The native buffer the frames are decoded into, for a linear one on Intel; null otherwise. */
+    sp<GraphicBuffer> decode;
     pc_vadec_buffer info;
     bool is_free;
 };
@@ -93,6 +99,25 @@ bool describe(const sp<GraphicBuffer> &buffer, pc_vadec_buffer *out) {
     return true;
 }
 
+bool add_decode_buffer(const pc_vadec_event &e, android::PixelFormat format, Slot *slot) {
+    pc_vadec_buffer decode = {};
+    slot->decode = sp<GraphicBuffer>::make(e.coded_width, e.coded_height, format, 1u, kNativeUsage,
+                                           std::string("pc_vadec_try decode"));
+    if (slot->decode->initCheck() != android::OK || !describe(slot->decode, &decode)) {
+        fprintf(stderr, "gralloc refused a %ux%u buffer to decode into\n", e.coded_width,
+                e.coded_height);
+        return false;
+    }
+    slot->info.has_decode_buffer = true;
+    slot->info.decode_fd = decode.fd;
+    slot->info.decode_modifier = decode.modifier;
+    for (int i = 0; i < 2; i++) {
+        slot->info.decode_offset[i] = decode.offset[i];
+        slot->info.decode_stride[i] = decode.stride[i];
+    }
+    return true;
+}
+
 bool allocate(Try *t, const pc_vadec_event &e) {
     size_t count = e.min_frames + kExtraBuffers;
     for (size_t i = 0; i < count; i++) {
@@ -106,6 +131,9 @@ bool allocate(Try *t, const pc_vadec_event &e) {
             fprintf(stderr, "gralloc refused %ux%u\n", e.coded_width, e.coded_height);
             return false;
         }
+        if (t->is_linear && pc_vadec_writes_tiled(t->dec) && !add_decode_buffer(e, format, &slot)) {
+            return false;
+        }
         slot.info.id = t->next_id++;
         slot.is_free = true;
         if (i == 0) {
@@ -115,6 +143,12 @@ bool allocate(Try *t, const pc_vadec_event &e) {
                     e.coded_width, e.coded_height, e.display_width, e.display_height, count,
                     slot.info.modifier, slot.info.offset[0], slot.info.offset[1],
                     slot.info.stride[0], slot.info.stride[1]);
+            if (slot.info.has_decode_buffer) {
+                fprintf(stderr,
+                        "decoded into buffers of modifier 0x%016" PRIx64
+                        ", copied by the video processor\n",
+                        slot.info.decode_modifier);
+            }
         }
         t->slots[slot.info.id] = slot;
     }
@@ -289,9 +323,7 @@ int main(int argc, char **argv) {
     }
     Try t;
     t.is_linear = !strcmp(argv[2], "linear");
-    t.usage = kVideoDecoderUsage |
-              (t.is_linear ? GRALLOC_USAGE_SW_READ_OFTEN
-                           : GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_COMPOSER);
+    t.usage = t.is_linear ? kVideoDecoderUsage | GRALLOC_USAGE_SW_READ_OFTEN : kNativeUsage;
     pc_vadec_caps caps = {};
     pc_vadec_query_caps(kNode, codec->second, &caps);
     print_caps(argv[1], caps);

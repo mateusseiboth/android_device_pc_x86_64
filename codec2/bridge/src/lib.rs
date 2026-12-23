@@ -15,6 +15,7 @@ use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cros_codecs::codec::av1::parser::{
@@ -28,7 +29,8 @@ use cros_codecs::decoder::stateless::{
 };
 use cros_codecs::decoder::{BlockingMode, DecodedHandle, DecoderEvent};
 use cros_codecs::libva::{
-    Config, Display, GenericValue, VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAProfile,
+    BufferType, Config, Context, Display, GenericValue, Picture, ProcColorProperties,
+    ProcPipelineParameterBuffer, VAConfigAttrib, VAConfigAttribType, VAEntrypoint, VAProfile,
     VASurfaceAttribType, VA_ATTRIB_NOT_SUPPORTED, VA_RT_FORMAT_YUV420, VA_RT_FORMAT_YUV420_10,
     VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
 };
@@ -62,6 +64,13 @@ pub struct Buffer {
     /// DRM fourcc of the frame; 0 is NV12.
     fourcc: u32,
     id: u64,
+    /// The frame is decoded into the `decode_*` buffer (same size and format) and copied into this
+    /// one (`Copier`).
+    has_decode_buffer: bool,
+    decode_fd: RawFd,
+    decode_modifier: u64,
+    decode_offset: [u32; 2],
+    decode_stride: [u32; 2],
 }
 
 const DRM_FORMAT_NV12: u32 = 0x3231_564e;
@@ -121,7 +130,12 @@ type Dropped = Arc<Mutex<Vec<u64>>>;
 /// The caller's buffer while the decoder, or the caller through an event, holds it.
 #[derive(Debug)]
 struct Frame {
+    /// What the decoder writes: the caller's buffer, or the one the caller gave to decode into.
     inner: GenericDmaVideoFrame,
+    /// The caller's buffer when `inner` is the one to decode into: the picture is copied here.
+    output: Option<GenericDmaVideoFrame>,
+    /// The picture is in `output` already: VP9 and AV1 show a frame again, it is copied once.
+    is_copied: AtomicBool,
     id: u64,
     dropped: Dropped,
 }
@@ -167,36 +181,48 @@ impl Drop for Frame {
     }
 }
 
-fn import(buffer: &Buffer, dropped: &Dropped, mode: DmaImportMode) -> Option<Frame> {
-    if buffer.fd < 0 {
+/// One dmabuf and where the two planes of an NV12 or P010 frame are in it.
+struct Planes {
+    fd: RawFd,
+    modifier: u64,
+    offset: [u32; 2],
+    stride: [u32; 2],
+}
+
+fn read_fourcc(buffer: &Buffer) -> Option<u32> {
+    match buffer.fourcc {
+        0 | DRM_FORMAT_NV12 => Some(DRM_FORMAT_NV12),
+        DRM_FORMAT_P010 => Some(DRM_FORMAT_P010),
+        other => {
+            log::error!("buffer {} has the format 0x{other:08x}, which is not decoded into", buffer.id);
+            None
+        }
+    }
+}
+
+fn import_planes(
+    buffer: &Buffer,
+    fourcc: u32,
+    planes: &Planes,
+    mode: DmaImportMode,
+) -> Option<GenericDmaVideoFrame> {
+    if planes.fd < 0 {
         return None;
     }
     // SAFETY: the caller keeps the descriptor open for the length of the callback that gave it.
-    let fd = unsafe { BorrowedFd::borrow_raw(buffer.fd) }.try_clone_to_owned().ok()?;
+    let fd = unsafe { BorrowedFd::borrow_raw(planes.fd) }.try_clone_to_owned().ok()?;
     let plane = |n: usize| PlaneLayout {
         buffer_index: 0,
-        offset: buffer.offset[n] as usize,
-        stride: buffer.stride[n] as usize,
-    };
-    let fourcc = match buffer.fourcc {
-        0 | DRM_FORMAT_NV12 => DRM_FORMAT_NV12,
-        DRM_FORMAT_P010 => DRM_FORMAT_P010,
-        other => {
-            log::error!("buffer {} has the format 0x{other:08x}, which is not decoded into", buffer.id);
-            return None;
-        }
+        offset: planes.offset[n] as usize,
+        stride: planes.stride[n] as usize,
     };
     let layout = FrameLayout {
-        format: (Fourcc::from(fourcc), buffer.modifier),
+        format: (Fourcc::from(fourcc), planes.modifier),
         size: Resolution { width: buffer.width, height: buffer.height },
         planes: vec![plane(0), plane(1)],
     };
     match GenericDmaVideoFrame::new(vec![File::from(fd)], layout) {
-        Ok(inner) => Some(Frame {
-            inner: inner.with_import_mode(mode),
-            id: buffer.id,
-            dropped: dropped.clone(),
-        }),
+        Ok(frame) => Some(frame.with_import_mode(mode)),
         Err(e) => {
             log::error!("buffer {} cannot be used: {e}", buffer.id);
             None
@@ -204,13 +230,136 @@ fn import(buffer: &Buffer, dropped: &Dropped, mode: DmaImportMode) -> Option<Fra
     }
 }
 
+fn import(buffer: &Buffer, dropped: &Dropped, mode: DmaImportMode) -> Option<Frame> {
+    let fourcc = read_fourcc(buffer)?;
+    let output = Planes {
+        fd: buffer.fd,
+        modifier: buffer.modifier,
+        offset: buffer.offset,
+        stride: buffer.stride,
+    };
+    let output = import_planes(buffer, fourcc, &output, mode)?;
+    let (inner, output) = match buffer.has_decode_buffer {
+        false => (output, None),
+        true => {
+            let decode = Planes {
+                fd: buffer.decode_fd,
+                modifier: buffer.decode_modifier,
+                offset: buffer.decode_offset,
+                stride: buffer.decode_stride,
+            };
+            (import_planes(buffer, fourcc, &decode, mode)?, Some(output))
+        }
+    };
+    Some(Frame {
+        inner,
+        output,
+        is_copied: AtomicBool::new(false),
+        id: buffer.id,
+        dropped: dropped.clone(),
+    })
+}
+
+/// Copies a picture from the buffer it was decoded into to the caller's linear buffer
+/// (`Frame::output`), with the GPU's video processor. Intel's media drivers (iHD, and i965 for the
+/// GPUs before Broadwell) write a decoded frame tiled whatever the layout of the buffer they are
+/// given (#62): the caller gives them a tiled buffer to decode into, and the video processor, which
+/// does write the layout of its target, puts the frame into the linear one an app reads (#125).
+struct Copier {
+    display: Rc<Display>,
+    /// The driver writes its frames tiled whatever the buffer says.
+    is_tiled_writer: bool,
+    /// The video processor's context, and the size it was opened for.
+    context: Option<(Rc<Context>, Resolution)>,
+}
+
+impl Copier {
+    fn new(display: Rc<Display>) -> Self {
+        let vendor = display.query_vendor_string().unwrap_or_default();
+        let is_tiled_writer = vendor.starts_with("Intel");
+        if is_tiled_writer {
+            log::info!("{vendor}: linear buffers get their frames through the video processor");
+        }
+        Self { display, is_tiled_writer, context: None }
+    }
+
+    fn open_context(&mut self, size: Resolution) -> Result<Rc<Context>, String> {
+        if let Some((context, opened)) = &self.context {
+            if *opened == size {
+                return Ok(context.clone());
+            }
+        }
+        let config = self
+            .display
+            .create_config(vec![], VAProfile::VAProfileNone, VAEntrypoint::VAEntrypointVideoProc)
+            .map_err(|e| format!("no video processor: {e}"))?;
+        let context = self
+            .display
+            .create_context::<()>(&config, size.width, size.height, None, true)
+            .map_err(|e| format!("no video processor context: {e}"))?;
+        self.context = Some((context.clone(), size));
+        Ok(context)
+    }
+
+    /// Puts the picture of `frame` into the caller's buffer, once. Nothing to do for a frame decoded
+    /// straight into it. Whole surfaces of one size and format: no scaling, no color conversion.
+    fn copy(&mut self, frame: &Frame) -> Result<(), String> {
+        let Some(output) = &frame.output else { return Ok(()) };
+        if frame.is_copied.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let context = self.open_context(frame.inner.resolution())?;
+        let source = frame.inner.to_native_handle(&self.display)?;
+        let target = output.to_native_handle(&self.display)?;
+        let params = ProcPipelineParameterBuffer::new(
+            source.id(),
+            None,
+            0,
+            None,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            0,
+            None,
+            0,
+            None,
+            0,
+            0,
+            ProcColorProperties::default(),
+            ProcColorProperties::default(),
+            0,
+            None,
+        );
+        let params = context
+            .create_buffer(BufferType::ProcPipelineParameter(params))
+            .map_err(|e| e.to_string())?;
+        let mut picture = Picture::new(0, context, target);
+        picture.add_buffer(params);
+        let picture = picture
+            .begin()
+            .and_then(|picture| picture.render())
+            .and_then(|picture| picture.end())
+            .map_err(|e| e.to_string())?;
+        picture.sync().map_err(|(e, _)| e.to_string())?;
+        // The source surface lives until the copy is done.
+        drop(source);
+        frame.is_copied.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 type Decoder = DynStatelessVideoDecoder<Frame>;
 
-/// The decoder of `codec` on `node`, and how the driver takes the caller's dmabufs.
-fn open_decoder(node: &CStr, codec: i32) -> Option<(Decoder, DmaImportMode)> {
+/// The decoder of `codec` on `node`, how the driver takes the caller's dmabufs, and its display.
+fn open_decoder(node: &CStr, codec: i32) -> Option<(Decoder, DmaImportMode, Rc<Display>)> {
     let path = PathBuf::from(OsStr::from_bytes(node.to_bytes()));
     let display = Display::open_drm_display(path).ok()?;
     let mode = read_import_mode(&display, base_profile(codec)?)?;
+    let shared = display.clone();
     let blocking = BlockingMode::NonBlocking;
     let decoder: Decoder = match codec {
         CODEC_H264 => {
@@ -224,7 +373,7 @@ fn open_decoder(node: &CStr, codec: i32) -> Option<(Decoder, DmaImportMode)> {
         CODEC_AV1 => StatelessDecoder::<Av1, _>::new_vaapi(display, blocking).ok()?.into_trait_object(),
         _ => return None,
     };
-    Some((decoder, mode))
+    Some((decoder, mode, shared))
 }
 
 /// The profile each codec cannot do without: 8-bit 4:2:0, the only one the bridge decodes.
@@ -499,6 +648,7 @@ pub struct Bridge {
     /// the same frame again.
     held: HashMap<u64, (Arc<Frame>, usize)>,
     dropped: Dropped,
+    copier: Copier,
 }
 
 impl Bridge {
@@ -528,6 +678,11 @@ impl Bridge {
                 stride: [0; 2],
                 fourcc: 0,
                 id: 0,
+                has_decode_buffer: false,
+                decode_fd: -1,
+                decode_modifier: 0,
+                decode_offset: [0; 2],
+                decode_stride: [0; 2],
             };
             // SAFETY: the caller promises callbacks that live as long as the decoder.
             let is_filled = unsafe { (callbacks.alloc)(callbacks.ctx, &mut buffer) };
@@ -561,6 +716,10 @@ impl Bridge {
                     ERROR
                 })?;
                 let frame = handle.video_frame();
+                self.copier.copy(&frame).map_err(|e| {
+                    log::error!("frame {}: not copied into its buffer: {e}", handle.timestamp());
+                    ERROR
+                })?;
                 event.kind = FRAME;
                 event.id = frame.id;
                 // A frame shown again (VP9, AV1) still carries the timestamp of the data that
@@ -642,7 +801,7 @@ pub unsafe extern "C" fn pc_vadec_open(
     let (node, callbacks) = unsafe { (CStr::from_ptr(node), *callbacks) };
     let caps = query_caps(node, codec);
     match caps.is_supported.then(|| open_decoder(node, codec)).flatten() {
-        Some((decoder, import_mode)) => Box::into_raw(Box::new(Bridge {
+        Some((decoder, import_mode, display)) => Box::into_raw(Box::new(Bridge {
             decoder: Some(decoder),
             codec,
             import_mode,
@@ -651,9 +810,18 @@ pub unsafe extern "C" fn pc_vadec_open(
             callbacks,
             held: HashMap::new(),
             dropped: Arc::default(),
+            copier: Copier::new(display),
         })),
         None => std::ptr::null_mut(),
     }
+}
+
+/// # Safety
+/// `dec` is open, and this is not called from one of its callbacks.
+#[no_mangle]
+pub unsafe extern "C" fn pc_vadec_writes_tiled(dec: *const Bridge) -> bool {
+    // SAFETY: see above.
+    unsafe { dec.as_ref() }.is_some_and(|bridge| bridge.copier.is_tiled_writer)
 }
 
 /// # Safety

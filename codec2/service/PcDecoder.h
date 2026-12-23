@@ -77,6 +77,7 @@ private:
     static bool allocThunk(void *ctx, pc_vadec_buffer *out);
     static void releaseThunk(void *ctx, uint64_t id);
     bool allocBlock(pc_vadec_buffer *out);
+    bool isDecodedElsewhere(const pc_vadec_buffer &info) const;
     void releaseBlock(uint64_t id);
     uint32_t findBlockFormat() const;
     uint32_t findBlockFourcc() const;
@@ -122,7 +123,10 @@ private:
 
     // Worker thread only, from here on.
     pc_vadec *mDec = nullptr;
+    // pc_vadec_writes_tiled: linear output buffers get a decode buffer.
+    bool mIsTiledWriter = false;
     HeldBlocks mBlocks;
+    DecodeBuffers mDecodeBuffers;
     StreamFormat mFormat;
     uint32_t mOutputDelay = kMaxOutputDelay;
     bool mIsWaitingKey = true;

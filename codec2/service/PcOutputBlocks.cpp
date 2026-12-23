@@ -8,11 +8,14 @@
 
 #include "PcOutputBlocks.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cinttypes>
 #include <vector>
 
 #include <C2AllocatorGralloc.h>
+#include <C2PlatformSupport.h>
+#include <hardware/gralloc.h>
 #include <ui/GraphicBufferMapper.h>
 
 namespace android::pc {
@@ -22,10 +25,10 @@ namespace {
 constexpr uint64_t kModLinear = 0;                      // DRM_FORMAT_MOD_LINEAR
 constexpr uint64_t kModInvalid = 0x00ffffffffffffffull;  // DRM_FORMAT_MOD_INVALID
 
-// The decoder's blocks are always linear: minigbm allocates VIDEO_DECODER buffers with
-// GBM_BO_USE_LINEAR. A driver that allocates without modifiers (Mesa's iris) says "invalid", the
-// implicit layout, and Intel's iHD then wrote the frame tiled into a linear buffer (#62). It is told
-// linear, which is what the buffer is.
+// minigbm allocates VIDEO_DECODER buffers linear, except the ones for the screen on Intel (tiled, with
+// their modifier). A buffer allocated without a modifier says "invalid", the implicit layout, and
+// Intel's iHD then wrote the frame tiled into a linear buffer (#62). It is told linear, which is what
+// the buffer is.
 uint64_t findModifier(uint64_t modifier) {
     return modifier == kModInvalid ? kModLinear : modifier;
 }
@@ -119,13 +122,81 @@ void freeImport(buffer_handle_t imported) {
     if (imported != nullptr) GraphicBufferMapper::get().freeBuffer(imported);
 }
 
+bool isLinear(const pc_vadec_buffer &info) {
+    return info.modifier == kModLinear;
+}
+
+DecodeBuffer::DecodeBuffer(std::shared_ptr<C2GraphicBlock> block, const ImportedBlock &imported)
+    : block(std::move(block)), imported(imported) {}
+
+DecodeBuffer::~DecodeBuffer() {
+    freeImport(imported.imported);
+}
+
+void setDecodeBuffer(const DecodeBuffer &decode, pc_vadec_buffer *out) {
+    const pc_vadec_buffer &info = decode.imported.info;
+    out->has_decode_buffer = true;
+    out->decode_fd = info.fd;
+    out->decode_modifier = info.modifier;
+    for (size_t i = 0; i < 2; i++) {
+        out->decode_offset[i] = info.offset[i];
+        out->decode_stride[i] = info.stride[i];
+    }
+}
+
+std::unique_ptr<DecodeBuffer> DecodeBuffers::take(uint32_t width, uint32_t height,
+                                                  uint32_t halFormat, uint32_t fourcc) {
+    // The ones of an earlier size or format are not used again.
+    std::erase_if(mFree, [&](const std::unique_ptr<DecodeBuffer> &buffer) {
+        const pc_vadec_buffer &info = buffer->imported.info;
+        return info.width != width || info.height != height || info.fourcc != fourcc;
+    });
+    if (mFree.empty()) return allocate(width, height, halFormat, fourcc);
+    std::unique_ptr<DecodeBuffer> buffer = std::move(mFree.back());
+    mFree.pop_back();
+    return buffer;
+}
+
+void DecodeBuffers::giveBack(std::unique_ptr<DecodeBuffer> buffer) {
+    if (buffer != nullptr) mFree.push_back(std::move(buffer));
+}
+
+// The usage of a SurfaceView's buffers, which minigbm gives the driver's own tiled layout on Intel:
+// the one the driver decodes into.
+std::unique_ptr<DecodeBuffer> DecodeBuffers::allocate(uint32_t width, uint32_t height,
+                                                      uint32_t halFormat, uint32_t fourcc) {
+    constexpr uint64_t kUsage =
+            kVideoDecoderUsage | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_COMPOSER;
+    if (mPool == nullptr && GetCodec2BlockPool(C2BlockPool::BASIC_GRAPHIC, nullptr, &mPool) != C2_OK) {
+        ALOGE("no gralloc pool for the buffers to decode into");
+        return nullptr;
+    }
+    std::shared_ptr<C2GraphicBlock> block;
+    const c2_status_t err =
+            mPool->fetchGraphicBlock(width, height, halFormat, C2MemoryUsage(kUsage), &block);
+    if (err != C2_OK) {
+        ALOGE("gralloc gives no %ux%u buffer to decode into (%d)", width, height, err);
+        return nullptr;
+    }
+    std::optional<ImportedBlock> imported = importBlock(*block);
+    if (!imported) return nullptr;
+    // A linear one (the tiled allocation failed) would get the same broken frame as the app's buffer.
+    if (imported->info.fourcc != fourcc || isLinear(imported->info)) {
+        ALOGE("gralloc gave a buffer to decode into of format 0x%08x, modifier 0x%" PRIx64,
+              imported->info.fourcc, imported->info.modifier);
+        freeImport(imported->imported);
+        return nullptr;
+    }
+    return std::make_unique<DecodeBuffer>(std::move(block), *imported);
+}
+
 HeldBlocks::~HeldBlocks() {
     clear();
 }
 
 void HeldBlocks::insert(uint64_t id, std::shared_ptr<C2GraphicBlock> block,
-                        buffer_handle_t imported) {
-    mBlocks[id] = {std::move(block), imported};
+                        buffer_handle_t imported, std::unique_ptr<DecodeBuffer> decode) {
+    mBlocks[id] = {std::move(block), imported, std::move(decode)};
 }
 
 const HeldBlock *HeldBlocks::find(uint64_t id) const {
@@ -133,11 +204,13 @@ const HeldBlock *HeldBlocks::find(uint64_t id) const {
     return it == mBlocks.end() ? nullptr : &it->second;
 }
 
-void HeldBlocks::erase(uint64_t id) {
+std::unique_ptr<DecodeBuffer> HeldBlocks::erase(uint64_t id) {
     auto it = mBlocks.find(id);
-    if (it == mBlocks.end()) return;
+    if (it == mBlocks.end()) return nullptr;
     freeImport(it->second.imported);
+    std::unique_ptr<DecodeBuffer> decode = std::move(it->second.decode);
     mBlocks.erase(it);
+    return decode;
 }
 
 void HeldBlocks::clear() {
