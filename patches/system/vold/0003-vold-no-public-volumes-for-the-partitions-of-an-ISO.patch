@@ -1,4 +1,4 @@
-From 4d07cfc3cdb9fee8ab39d8d1f47796c934cf960d Mon Sep 17 00:00:00 2001
+From 722ee31ccf36eed8831c2486f1fe7895f88fba9e Mon Sep 17 00:00:00 2001
 From: Mateus Seiboth <mateusseiboth@gmail.com>
 Date: Wed, 23 Dec 2026 06:57:04 -0400
 Subject: [PATCH] vold: no public volumes for the partitions of an ISO written
@@ -18,11 +18,11 @@ the live system now allows (#510).
 
 Change-Id: Ic08d987d12d71abc063faef7e8b5683529dd2860
 ---
- model/Disk.cpp | 42 ++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 42 insertions(+)
+ model/Disk.cpp | 45 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 45 insertions(+)
 
 diff --git a/model/Disk.cpp b/model/Disk.cpp
-index 84f40b2..cf6f240 100644
+index 84f40b2..56da3fa 100644
 --- a/model/Disk.cpp
 +++ b/model/Disk.cpp
 @@ -30,22 +30,59 @@
@@ -85,15 +85,25 @@ index 84f40b2..cf6f240 100644
  namespace android {
  namespace vold {
  
-@@ -365,6 +402,7 @@ status_t Disk::readPartitions() {
+@@ -354,6 +391,9 @@ status_t Disk::readPartitions() {
+ 
+     destroyAllVolumes();
+ 
++    // Declared before the goto below, which C++ forbids to jump over an initialization.
++    uint64_t isoEnd = 0;
++
+     if (!maxMinors) {
+         std::string cdFsType, cdUnused;
+         if (ReadMetadataUntrusted(mDevPath, &cdFsType, &cdUnused, &cdUnused) == OK) {
+@@ -365,6 +405,7 @@ status_t Disk::readPartitions() {
      }
  
      // Parse partition table
-+    const uint64_t isoEnd = readIsoEnd(mDevPath);
++    isoEnd = readIsoEnd(mDevPath);
  
      cmd.push_back(kSgdiskPath);
      cmd.push_back("--android-dump");
-@@ -405,6 +443,10 @@ status_t Disk::readPartitions() {
+@@ -405,6 +446,10 @@ status_t Disk::readPartitions() {
                  continue;
              }
              dev_t partDevice = makedev(major(mDevice), minor(mDevice) + i);
