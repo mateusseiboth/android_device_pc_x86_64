@@ -32,8 +32,9 @@ constexpr char kExtSeccompPolicyPath[] =
 // A blocking call on one codec must not block the others.
 constexpr int kThreadCount = 8;
 
-// An instance of its own: the framework lists every declared one, so this never replaces another store.
-constexpr char kInstance[] = "pc";
+// The vendor's store, the one the framework asks for by name (CCodec, CCodecResources and native Codec2
+// clients, #525). The software codecs have their own ("software"), so this replaces no other store.
+constexpr char kInstance[] = "default";
 
 // How many times the service started since the boot. Only a crash (or the allocator's) makes it more than
 // one, and what crashes is a driver: after a few the components go away, so videos play in software

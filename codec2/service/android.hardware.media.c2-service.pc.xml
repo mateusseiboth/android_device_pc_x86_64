@@ -1,9 +1,11 @@
 <manifest version="1.0" type="device">
-    <!-- An instance of its own: the media framework lists every declared one (default* and vendor*
-         first), and the framework matrix only names default[0-9]* and vendor[0-9]*_software. -->
+    <!-- The vendor's store, under the name the framework looks for (#525): CCodec takes "default" as the
+         preferred store for the buffer heaps of every codec and asks it for the system's resources, and
+         native Codec2 clients bind to it by that name. The software codecs stay in their own store
+         ("software", media.swcodec). -->
     <hal format="aidl">
         <name>android.hardware.media.c2</name>
         <version>1</version>
-        <fqname>IComponentStore/pc</fqname>
+        <fqname>IComponentStore/default</fqname>
     </hal>
 </manifest>
