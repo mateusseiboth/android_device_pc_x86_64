@@ -56,6 +56,12 @@ and flooded logcat (Realtek RTL8852BU), the audio HAL opening the built-in micro
 (Surface Pro 7), inputflinger counting a Surface Type Cover as an alphabetic keyboard, and linkerconfig
 letting the system namespace load from `/system/${LIB}/arm`, where Houdini keeps its helper for 32-bit ARM
 apps (see [ARM apps](#arm-apps)).
+MediaProvider's FUSE daemon (`patches/packages/providers/MediaProvider`) sees what the Linux containers change in
+the storage: they write `/data/media/<userId>` through their own mount, past FUSE, and with lookups and
+attributes kept forever and a writeback cache, Files and every other app kept a file's old size, date and contents
+after a Linux app edited it (#486). Lookups and attributes now last one second, a changed size or date drops the
+file's cached pages (`AUTO_INVAL_DATA`) and the writeback cache is off, as on ARC; the cost is a lookup or getattr
+per path and second in use, and writes from Android apps that go to the daemon one by one.
 The Bluetooth stack also serves every HID service of a Low Energy keyboard or touchpad (before, only the first
 was read, so the Brydge 12.3 Pro+ touchpad was ignored and its keyboard stopped after the first touch): the
 report maps are joined into one descriptor with unique Report IDs, as found in

@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 07:52:53 -0400
+Subject: [PATCH] FuseDaemon: see changes made on the lower file system
+
+On a PC the storage is also the home of the Linux containers, which
+write the lower file system through their own mount. The kernel kept
+lookups and attributes forever and had a writeback cache, so a file a
+Linux app edited kept its old size, date and contents for Android
+apps, while the new files it made did appear.
+
+Lookups and attributes now last one second, a changed size or
+modification time drops the file's cached pages (AUTO_INVAL_DATA), and
+the writeback cache is off, as ARC already has it for its Downloads
+bind-mount: with it the kernel ignores the size and modification time
+the lower file system reports.
+
+Change-Id: Ied503434300e22204f92675859ee87ff60d31984
+---
+ jni/FuseDaemon.cpp | 35 +++++++++++++++++++----------------
+ 1 file changed, 19 insertions(+), 16 deletions(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index 19e61d4..cde5f9e 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -516,6 +516,14 @@ static void fuse_inval(fuse_session* se, fuse_ino_t parent_ino, fuse_ino_t child
+     }
+ }
+ 
++// How long the kernel may keep a lookup or a file's attributes without asking again. The storage is
++// also the home of the Linux containers of a PC (PcTerminal), which write the lower file system
++// through their own mount, so the kernel never sees those changes go by: kept forever, a file a
++// Linux app edited or saved over kept its old size, date and contents here. One second is how
++// stale such a change can be seen; the cost is a lookup or a getattr per path and second in use,
++// answered with an lstat.
++static constexpr double kCacheTimeout = 1.0;
++
+ static double get_entry_timeout(const string& path, bool should_inval, struct fuse* fuse) {
+     if (fuse->disable_dentry_cache || should_inval || is_package_owned_path(path, fuse->path) ||
+         fuse->ShouldNotCache(path)) {
+@@ -530,7 +538,7 @@ static double get_entry_timeout(const string& path, bool should_inval, struct fu
+         // 4. The dentry cache was completely disabled for the given path.
+         return 0;
+     }
+-    return std::numeric_limits<double>::max();
++    return kCacheTimeout;
+ }
+ 
+ static std::string get_path(node* node) {
+@@ -749,7 +757,7 @@ static node* make_node_entry(fuse_req_t req, node* parent, const string& name,
+     // directories.
+     if (!fuse->bpf || !is_bpf_backing_path(parent_path)) {
+         e->entry_timeout = get_entry_timeout(path, should_invalidate, fuse);
+-        e->attr_timeout = fuse->ShouldNotCache(path) ? 0 : std::numeric_limits<double>::max();
++        e->attr_timeout = fuse->ShouldNotCache(path) ? 0 : kCacheTimeout;
+     }
+     return node;
+ }
+@@ -789,19 +797,15 @@ bool IsUpstreamPassthroughSupported() {
+ static void pf_init(void* userdata, struct fuse_conn_info* conn) {
+     struct fuse* fuse = reinterpret_cast<struct fuse*>(userdata);
+ 
+-    // Check the same property as android.os.Build.IS_ARC.
+-    const bool is_arc = android::base::GetBoolProperty("ro.boot.container", false);
+-
+-    // We don't want a getattr request with every read request
+-    conn->want &= ~FUSE_CAP_AUTO_INVAL_DATA & ~FUSE_CAP_READDIRPLUS_AUTO;
++    conn->want &= ~FUSE_CAP_READDIRPLUS_AUTO;
++    // The Linux containers write the lower file system directly (see kCacheTimeout), as ARC's
++    // Downloads bind-mount does. A changed size or modification time drops the file's cached pages
++    // (AUTO_INVAL_DATA: a read asks for the attributes only once they are older than
++    // kCacheTimeout), and there is no writeback cache: with it the kernel keeps its own size and
++    // modification time of a file and ignores the lower file system's.
+     uint64_t mask = (FUSE_CAP_SPLICE_WRITE | FUSE_CAP_SPLICE_MOVE | FUSE_CAP_SPLICE_READ |
+-                     FUSE_CAP_ASYNC_READ | FUSE_CAP_ATOMIC_O_TRUNC | FUSE_CAP_WRITEBACK_CACHE |
++                     FUSE_CAP_ASYNC_READ | FUSE_CAP_ATOMIC_O_TRUNC | FUSE_CAP_AUTO_INVAL_DATA |
+                      FUSE_CAP_EXPORT_SUPPORT | FUSE_CAP_FLOCK_LOCKS);
+-    // Disable writeback cache if it's uncached mode or if it's ARC. In ARC, due to the Downloads
+-    // bind-mount, we need to disable it on the primary emulated volume as well as on StubVolumes.
+-    if (fuse->uncached_mode || is_arc) {
+-        mask &= ~FUSE_CAP_WRITEBACK_CACHE;
+-    }
+ 
+     if (fuse->enable_parallel_fuse_dir_ops) {
+         mask |= FUSE_CAP_PARALLEL_DIROPS;
+@@ -1151,8 +1155,7 @@ static void pf_getattr(fuse_req_t req,
+         fuse_reply_err(req, errno);
+         logger.setLogMetric(false);
+     } else {
+-        fuse_reply_attr(req, &s,
+-                        fuse->ShouldNotCache(path) ? 0 : std::numeric_limits<double>::max());
++        fuse_reply_attr(req, &s, fuse->ShouldNotCache(path) ? 0 : kCacheTimeout);
+     }
+ }
+ 
+@@ -1265,7 +1268,7 @@ static void pf_setattr(fuse_req_t req,
+     }
+ 
+     lstat(path.c_str(), attr);
+-    fuse_reply_attr(req, attr, fuse->ShouldNotCache(path) ? 0 : std::numeric_limits<double>::max());
++    fuse_reply_attr(req, attr, fuse->ShouldNotCache(path) ? 0 : kCacheTimeout);
+ }
+ 
+ static void pf_canonical_path(fuse_req_t req, fuse_ino_t ino)
+-- 
+2.56.1
+
