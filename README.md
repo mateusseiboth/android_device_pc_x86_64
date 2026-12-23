@@ -1176,6 +1176,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   disk the PC runs from). Our `system/vold` patch (`patches/system/vold`) ignores a disk when its
   `/sys/.../device/type` is not `SD` (an eMMC is `MMC`), when it is an `mmcblk*boot0`, `boot1` or `rpmb`, or
   when it is the disk behind `/mnt/src`, `/metadata` or `/data` (the running install, also a USB stick).
+  On a stick written with the ISO (dd), the third patch leaves out every partition that starts inside the
+  ISO 9660 file system (its end comes from the primary volume descriptor): the ISO's EFI and gap partitions
+  never become volumes, where a saved file was lost and the boot loader could be overwritten (#435), while
+  partitions added after the ISO mount as usual (#510).
   Real SD readers keep working on every PC.
 - **Checking memory cards and USB drives** (#471): a dirty exFAT microSD ran `fsck.exfat` at every start until its
   timeout (80 s on 256 GB) inside vold's mount, under the VolumeManager lock, so the user's start and unlock waited

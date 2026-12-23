@@ -1,0 +1,109 @@
+From 4d07cfc3cdb9fee8ab39d8d1f47796c934cf960d Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 06:57:04 -0400
+Subject: [PATCH] vold: no public volumes for the partitions of an ISO written
+ to a stick
+
+A USB stick written with a hybrid ISO (dd) holds the ISO 9660 file
+system on the whole disk, and the ISO's own partitions (the EFI and gap
+partitions) lie inside it. Since the live system mounts such a stick
+through a loop device (20261222-1705), vold took the stick and made
+those partitions public volumes: a file saved to the 5 MB EFI partition
+was lost, and a write there could break the stick's boot loader (#435).
+
+readPartitions reads the end of the ISO 9660 file system from its
+primary volume descriptor and leaves out every partition that starts
+before it. Partitions the owner added after the ISO stay volumes, as
+the live system now allows (#510).
+
+Change-Id: Ic08d987d12d71abc063faef7e8b5683529dd2860
+---
+ model/Disk.cpp | 42 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/model/Disk.cpp b/model/Disk.cpp
+index 84f40b2..cf6f240 100644
+--- a/model/Disk.cpp
++++ b/model/Disk.cpp
+@@ -30,22 +30,59 @@
+ #include <android-base/properties.h>
+ #include <android-base/stringprintf.h>
+ #include <android-base/strings.h>
++#include <android-base/unique_fd.h>
+ #include <fscrypt/fscrypt.h>
+ 
+ #include <fcntl.h>
+ #include <inttypes.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <sys/mount.h>
+ #include <sys/stat.h>
+ #include <sys/sysmacros.h>
+ #include <sys/types.h>
++#include <unistd.h>
+ #include <vector>
+ 
+ using android::base::ReadFileToString;
+ using android::base::StringPrintf;
+ using android::base::WriteStringToFile;
+ 
++namespace {
++
++// PC (#435): a USB stick written with a hybrid ISO (dd) holds the ISO 9660 file system on the whole
++// disk, and the ISO's own partitions (EFI and gap partitions) lie inside it. The end of that file
++// system, in bytes, from its primary volume descriptor (sector 16 of 2048 bytes): 0 when the disk
++// holds none.
++uint64_t readIsoEnd(const std::string& devPath) {
++    android::base::unique_fd fd(open(devPath.c_str(), O_RDONLY | O_CLOEXEC));
++    uint8_t pvd[2048];
++    if (fd < 0 || pread(fd, pvd, sizeof pvd, 16 * 2048) != (ssize_t)sizeof pvd) return 0;
++    if (pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) != 0) return 0;
++    const uint64_t blocks = pvd[80] | pvd[81] << 8 | pvd[82] << 16 | (uint64_t)pvd[83] << 24;
++    const uint64_t blockSize = pvd[128] | pvd[129] << 8;
++    return blocks * blockSize;
++}
++
++// Whether the partition DEVICE starts inside the ISO 9660 file system that ends at ISOEND: one of
++// the ISO's own partitions, never a public volume (a file saved to its EFI partition was lost, and
++// a write there could break the stick's boot loader). Partitions the owner added after the ISO
++// stay volumes (#510).
++bool isInsideIso(dev_t device, uint64_t isoEnd) {
++    if (isoEnd == 0) return false;
++    std::string start;
++    if (!ReadFileToString(StringPrintf("/sys/dev/block/%u:%u/start", major(device), minor(device)),
++                          &start)) {
++        return false;
++    }
++    uint64_t sector = 0;
++    if (!android::base::ParseUint(android::base::Trim(start), &sector)) return false;
++    return sector * 512 < isoEnd;
++}
++
++}  // namespace
++
+ namespace android {
+ namespace vold {
+ 
+@@ -365,6 +402,7 @@ status_t Disk::readPartitions() {
+     }
+ 
+     // Parse partition table
++    const uint64_t isoEnd = readIsoEnd(mDevPath);
+ 
+     cmd.push_back(kSgdiskPath);
+     cmd.push_back("--android-dump");
+@@ -405,6 +443,10 @@ status_t Disk::readPartitions() {
+                 continue;
+             }
+             dev_t partDevice = makedev(major(mDevice), minor(mDevice) + i);
++            if (isInsideIso(partDevice, isoEnd)) {
++                LOG(INFO) << "Ignoring partition " << i << " of " << mId << ": it is part of the ISO";
++                continue;
++            }
+ 
+             if (table == Table::kMbr) {
+                 if (++it == split.end()) continue;
+-- 
+2.56.1
+
