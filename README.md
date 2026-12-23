@@ -1837,6 +1837,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `DisplayManagerService` leaves never-blank displays out of that count (#351).
   The Wacom touch screen of the Lenovo IdeaPad Flex 5 14ARE05 (056A:5218) is reset on resume, since it answered
   all ones after S3 and touch stayed dead until the next resume (`kernel/patches/0017-*`, #136).
+  An I2C touchpad or touch screen that does not answer the power-on command on resume (its power was cut for
+  the sleep and it is still starting, like the SYNA3602 0911:5288 touchpad of the Infinix INBOOK X3 Slim after
+  S3) is reset the way it is at boot, retrying a second apart, instead of staying dead until the next boot
+  (`i2c-SYNA3602:00` as `last_failed_dev` in `/sys/power/suspend_stats`; `kernel/patches/0092-*`, #524).
   A touch screen contact that never gets its release (the same screen, #136) no longer kills touch until the
   screen is locked: InputDispatcher (our `frameworks/native`) ends the old touch when the next finger goes down,
   also when it goes down as a second pointer while only gesture monitors (swipe-up) hold the old contact.
