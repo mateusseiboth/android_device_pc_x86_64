@@ -3093,9 +3093,23 @@ may not be redistributed: keep that zip to yourself.
 **Chrome's native services (#196).** Chrome 150 declares isolated services with `android:nativeService`
 (`NativeOnlySandboxedProcessService0/1`) that Android 17 starts in the native zygote (`zygote_next`, which
 turns `persist.zygote.zygote_next.start_on_boot` on by itself at the first use). On these systems the
-renderers exited at once and the browser closed after about 5 seconds. `ActiveServices` now refuses native
-services, so Chrome binds its regular sandboxed services. `persist.pc.native_services=true` turns them back on.
-If an older build is stuck: `setprop persist.zygote.zygote_next.start_on_boot false` and reboot.
+renderers exited at once and the browser closed after about 5 seconds. Refusing those services is no way
+out: Chromium has no fallback for a native service that does not start, so no renderer comes up and no page
+draws (#167). They run in the native zygote again by default.
+
+The native zygote loads the service library with the host linker and has no native bridge, so an app whose
+code is ARM only (Titanium, Edge from an ARM split: Chromium 159) cannot start its renderers there (#505).
+For such an app (`ro.dalvik.vm.isa.<isa>` is set for its ABI) `ServiceRecord` keeps the service out of the
+native zygote and ActivityManager starts it in a regular isolated process from the managed app zygote.
+`ActivityThread` then runs `com.android.internal.os.NativeServiceHost` in place of the missing Java class: it
+loads the library (`PROPERTY_NATIVE_SERVICE_LIBRARY_NAME`, passed in `ServiceInfo.metaData`) through the
+app's class loader namespace, which goes through the native bridge, calls the entry point
+(`PROPERTY_NATIVE_SERVICE_FUNCTION_NAME`) through a `NativeBridgeGetTrampoline2` trampoline
+(`@CriticalNative` style, no JNIEnv) and forwards onBind, onUnbind, onRebind, onTrimMemory and onDestroy to
+the `ANativeService` callbacks. The translator's own libandroid wraps those callbacks for the host already;
+a raw ARM address still gets a trampoline. `persist.pc.native_services=false` runs every app's native
+services this way. If an older build is stuck: `setprop persist.zygote.zygote_next.start_on_boot false` and
+reboot.
 
 ## Default browser
 
