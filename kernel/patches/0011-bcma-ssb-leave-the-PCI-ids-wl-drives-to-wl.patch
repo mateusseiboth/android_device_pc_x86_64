@@ -5,23 +5,26 @@ The bcma and ssb PCI bridges bind to Broadcom cards that no in-tree driver can r
 802.11ac BCM4352 and BCM4360 (14e4:43b1, 14e4:43a0 and the others below), the BCM4331 and
 BCM43142, and the ssb BCM4311, BCM4312 and BCM4321/4322, whose b43 firmware cannot be
 shipped. The bridge took the card and nothing used its cores, so Wi-Fi stayed off. These ids
-now go to the out-of-tree wl module (kernel/build_wl.sh), which lists exactly them. The
-cards brcmsmac (4313, 43224, 43225, 43227, 43228) and b43 (4306, 4318, ...) run keep their
-bridge entries.
+now go to the out-of-tree wl module (kernel/build_wl.sh), which lists exactly them. So do
+the BCM43228 (14e4:4359) and its 2.4 GHz version BCM43227 (14e4:4358):
+brcmsmac does not support them, and b43 runs their N-PHY (revision 16, radio 2057 revision 9)
+only as 802.11g, without 802.11n and without periodic calibration, which left a Dell Latitude
+E6430 at 1 to 12 Mbps with beacon losses at -50 dBm (#532). The cards brcmsmac (4313, 43224,
+43225) and b43 (4306, 4318, ...) run keep their bridge entries.
 ---
 diff --git a/drivers/bcma/host_pci.c b/drivers/bcma/host_pci.c
 index 3dc298506..959203445 100644
 --- a/drivers/bcma/host_pci.c
 +++ b/drivers/bcma/host_pci.c
-@@ -284,20 +284,10 @@ static const struct pci_device_id bcma_pci_bridge_tbl[] = {
+@@ -284,20 +284,8 @@ static const struct pci_device_id bcma_pci_bridge_tbl[] = {
  	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x0576) },
  	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4313) },
  	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 43224) },	/* 0xa8d8 */
 -	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4331) },
  	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4353) },
  	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4357) },
- 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4358) },
- 	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4359) },
+-	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4358) },
+-	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4359) },
 -	{ PCI_DEVICE(PCI_VENDOR_ID_BROADCOM, 0x4360) },
 -	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_DELL, 0x0016) },
 -	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_BROADCOM, 0x4365, PCI_VENDOR_ID_DELL, 0x0018) },
