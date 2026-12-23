@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 07:45:29 -0400
+Subject: [PATCH] ipa: ipu3: awb: keep the gains when too few zones are bright
+ enough
+
+A Surface Pro 6 rear camera (OV8865) came out deep green in a dim room
+(a grey carpet at R 18, G 79, B 37) while a white sheet in daylight came
+out neutral (R 109, G 113, B 111).
+
+calculateRgbMeans() returns default-constructed statistics when 10 or
+fewer zones are bright enough, but Ipu3AwbStats::valid() always returned
+true. libipa then ran the grey world on zero means, got zero gains,
+clamped them to the 1.0 minimum and moved the gains a fifth of the way to
+unity on every such frame. In a dim scene the gains end at 1.0, and the
+picture shows the sensor's raw colour, which is green. The IPU3 AWB kept
+its last gains in that case before it moved to libipa.
+
+Mark the statistics built from the zone means as valid and the empty ones
+as invalid, so libipa keeps the last gains. This also makes the
+"(too few, gains kept)" of the diagnostic log true.
+
+Issue #466 of android_device_pc_x86_64.
+---
+ src/ipa/ipu3/algorithms/awb.cpp | 20 +++++++++++++-------
+ 1 file changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/src/ipa/ipu3/algorithms/awb.cpp b/src/ipa/ipu3/algorithms/awb.cpp
+index 7202ea4..435f826 100644
+--- a/src/ipa/ipu3/algorithms/awb.cpp
++++ b/src/ipa/ipu3/algorithms/awb.cpp
+@@ -42,7 +42,7 @@ public:
+ 	 * \param rgbMeans A vector of doubles representing the RGB mean values
+ 	 */
+ 	Ipu3AwbStats(const RGB<double> &rgbMeans)
+-		: rgbMeans_(rgbMeans)
++		: rgbMeans_(rgbMeans), valid_(true)
+ 	{
+ 		rg_ = rgbMeans_.r() / rgbMeans_.g();
+ 		bg_ = rgbMeans_.b() / rgbMeans_.g();
+@@ -53,9 +53,10 @@ public:
+ 	RGB<double> rgbMeans() const override;
+ 
+ private:
+-	RGB<double> rgbMeans_;
+-	double rg_;
+-	double bg_;
++	RGB<double> rgbMeans_{ 0.0 };
++	double rg_ = 0.0;
++	double bg_ = 0.0;
++	bool valid_ = false;
+ };
+ 
+ double Ipu3AwbStats::computeColourError(const RGB<double> &gains) const
+@@ -77,11 +78,16 @@ bool Ipu3AwbStats::valid() const
+ 	 * This validity assessment is designed to allow libipa to decide
+ 	 * whether there's enough information in the statistics for a frame to
+ 	 * be useful. The IPU3 implementation already drops any statistics zone
+-	 * with an average value below a threshold though so we don't need to do
+-	 * it in libipa. Report all stats as valid.
++	 * with an average value below a threshold, and calculateRgbMeans()
++	 * returns default-constructed statistics when too few zones are left.
++	 * Those carry no means, and reporting them as valid would make the
++	 * grey world compute zero gains, clamped to 1.0, and pull the gains
++	 * back to unity in every dark frame. Report them as invalid so that
++	 * libipa keeps the last gains, as the IPU3 AWB did before it moved to
++	 * libipa.
+ 	 */
+ 
+-	return true;
++	return valid_;
+ }
+ 
+ RGB<double> Ipu3AwbStats::rgbMeans() const
+-- 
+2.56.1
+
