@@ -11,10 +11,18 @@
  * H.264 and HEVC are Annex B files; VP8, VP9 and AV1 are IVF files (an AV1 file of OBUs works too).
  * Starts with what the driver says about the codec (pc_vadec_query_caps).
  *
- * linear: buffers the CPU can read; prints the MD5 of each frame as I420 (as I010, 16 bits a sample
- *         little endian, for a 10-bit stream).
- * native: buffers laid out as the screen and the GPU like them, which the CPU cannot read. Tells
- *         whether the driver takes that layout, not whether the picture is right.
+ * Prints one line per picture shown:
+ *
+ *   GRALLOC DRIVER buffer ID surface SURFACE
+ *
+ * GRALLOC and DRIVER are MD5s of the picture as I420 (as I010, 16 bits a sample little endian, for
+ * a 10-bit stream), or "-" when it could not be read that way. GRALLOC reads the buffer with the
+ * CPU through gralloc; DRIVER is the picture as the VA driver reads its surface back (vaGetImage).
+ * ID is the buffer the picture is in, SURFACE the VA surface it was decoded into.
+ *
+ * linear: buffers the CPU can read, so both MD5s.
+ * native: buffers laid out as the screen and the GPU like them, which the CPU cannot read: only the
+ *         driver's MD5.
  * Ends with the engines of the GPU that worked, as the kernel counts them.
  */
 
@@ -47,6 +55,8 @@ constexpr int kExtraBuffers = 4;
 /* android.hardware.graphics.common BufferUsage::VIDEO_DECODER; gralloc.h has no name for it. */
 constexpr uint64_t kVideoDecoderUsage = 1ull << 22;
 constexpr double kPatienceSeconds = 5;
+/* VA_INVALID_SURFACE. */
+constexpr uint32_t kNoSurface = 0xffffffff;
 
 double now() {
     timespec t;
@@ -139,23 +149,25 @@ void on_release(void *ctx, uint64_t id) {
     if (it != t->slots.end()) it->second.is_free = true;
 }
 
-void print_md5(Slot &slot, uint32_t width, uint32_t height) {
-    android_ycbcr p = {};
-    if (slot.buffer->lockYCbCr(GRALLOC_USAGE_SW_READ_OFTEN, &p) != android::OK) {
-        printf("lock failed\n");
-        return;
-    }
+/* Where the planes of a 4:2:0 picture are, in bytes. */
+struct Planes {
+    const uint8_t *y;
+    const uint8_t *cb;
+    const uint8_t *cr;
+    size_t ystride;
+    size_t cstride;
+    size_t chroma_step;
+};
+
+/* The MD5 of the picture as I420 (I010 with 2-byte samples), in hex. */
+std::string md5_i420(const Planes &p, uint32_t width, uint32_t height, size_t bytes) {
     MD5_CTX md5;
     MD5_Init(&md5);
-    const size_t bytes = slot.info.fourcc == PC_VADEC_FOURCC_P010 ? 2 : 1;
-    const uint8_t *y = static_cast<const uint8_t *>(p.y);
     for (uint32_t row = 0; row < height; row++) {
-        MD5_Update(&md5, y + row * p.ystride, width * bytes);
+        MD5_Update(&md5, p.y + row * p.ystride, width * bytes);
     }
-    const uint8_t *chroma[] = {static_cast<const uint8_t *>(p.cb),
-                               static_cast<const uint8_t *>(p.cr)};
     std::vector<uint8_t> line(((width + 1) / 2) * bytes);
-    for (const uint8_t *c : chroma) {
+    for (const uint8_t *c : {p.cb, p.cr}) {
         for (uint32_t row = 0; row < (height + 1) / 2; row++) {
             for (size_t x = 0; x < line.size() / bytes; x++) {
                 memcpy(&line[x * bytes], c + row * p.cstride + x * p.chroma_step, bytes);
@@ -163,11 +175,55 @@ void print_md5(Slot &slot, uint32_t width, uint32_t height) {
             MD5_Update(&md5, line.data(), line.size());
         }
     }
-    slot.buffer->unlock();
     uint8_t sum[MD5_DIGEST_LENGTH];
     MD5_Final(sum, &md5);
-    for (uint8_t b : sum) printf("%02x", b);
-    printf("\n");
+    std::string hex;
+    for (uint8_t b : sum) {
+        char digits[3];
+        snprintf(digits, sizeof digits, "%02x", b);
+        hex += digits;
+    }
+    return hex;
+}
+
+/* The picture as the CPU reads the buffer through gralloc. */
+std::string read_gralloc_md5(Slot &slot, uint32_t width, uint32_t height, size_t bytes) {
+    android_ycbcr p = {};
+    if (slot.buffer->lockYCbCr(GRALLOC_USAGE_SW_READ_OFTEN, &p) != android::OK) return "-";
+    const Planes planes = {static_cast<const uint8_t *>(p.y), static_cast<const uint8_t *>(p.cb),
+                           static_cast<const uint8_t *>(p.cr), p.ystride, p.cstride,
+                           p.chroma_step};
+    std::string md5 = md5_i420(planes, width, height, bytes);
+    slot.buffer->unlock();
+    return md5;
+}
+
+/* The picture as the driver reads its surface back, and that surface. */
+std::string read_driver_md5(Try *t, uint64_t id, uint32_t width, uint32_t height, size_t bytes,
+                            uint32_t *surface) {
+    pc_vadec_debug_frame frame = {};
+    bool is_read = pc_vadec_read_debug_frame(t->dec, id, &frame);
+    *surface = frame.surface;
+    const size_t luma = size_t{width} * height * bytes;
+    const size_t chroma_row = ((width + 1) / 2) * 2 * bytes;
+    if (!is_read || !frame.data || frame.size != luma + chroma_row * ((height + 1) / 2)) return "-";
+    const Planes planes = {frame.data, frame.data + luma, frame.data + luma + bytes,
+                           width * bytes, chroma_row, 2 * bytes};
+    return md5_i420(planes, width, height, bytes);
+}
+
+/* The CPU reads first, so the driver's read cannot change what it sees. */
+void print_picture(Try *t, Slot &slot, const pc_vadec_event &e) {
+    const size_t bytes = slot.info.fourcc == PC_VADEC_FOURCC_P010 ? 2 : 1;
+    std::string gralloc = t->is_linear
+                                  ? read_gralloc_md5(slot, e.display_width, e.display_height, bytes)
+                                  : "-";
+    uint32_t surface = kNoSurface;
+    std::string driver =
+            read_driver_md5(t, e.id, e.display_width, e.display_height, bytes, &surface);
+    std::string surface_name = surface == kNoSurface ? "-" : std::to_string(surface);
+    printf("%s %s buffer %" PRIu64 " surface %s\n", gralloc.c_str(), driver.c_str(), e.id,
+           surface_name.c_str());
 }
 
 /* Takes every event there is. True when there was at least one. */
@@ -187,9 +243,7 @@ bool take_events(Try *t) {
         } else {
             t->frames++;
             auto it = t->slots.find(e.id);
-            if (t->is_linear && it != t->slots.end()) {
-                print_md5(it->second, e.display_width, e.display_height);
-            }
+            if (it != t->slots.end()) print_picture(t, it->second, e);
             pc_vadec_put_frame(t->dec, e.id);
         }
         if (t->is_failed) return is_any;
@@ -301,6 +355,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "the driver does not decode %s\n", argv[1]);
         return 1;
     }
+    pc_vadec_set_debug(t.dec, true);
     double start = now();
     bool is_ok = decode_file(&t, file) && pc_vadec_flush(t.dec) == PC_VADEC_OK;
     for (double last = now(); is_ok && !t.is_failed && now() - last < 0.5; usleep(200)) {
