@@ -192,6 +192,8 @@ on post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+    # Which Play services the system had at the last boot (pc-google-services-data.sh).
+    mkdir /data/vendor/pc-addons 0700 root root
     exec - root root -- /system/bin/sh /vendor/bin/pc-bootlog.sh /metadata/pc-logs
     start pc_bootlog
     start pc_medialog
@@ -241,3 +243,8 @@ on property:sys.boot_completed=1 && property:persist.adb.tls_server.enable=1
 # pc-headless-apps.sh).
 on property:sys.boot_completed=1 && property:ro.fw.mu.headless_system_user=true
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-headless-apps.sh
+
+# microG back clean at the first boot after the google-apps add-on went away: the data Google Play services, the
+# Services Framework and the Play Store left is cleared for every user (pc-google-services-data.sh).
+on property:sys.boot_completed=1
+    exec_background - root root -- /system/bin/sh /vendor/bin/pc-google-services-data.sh

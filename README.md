@@ -2961,6 +2961,33 @@ add-on's updates, OTAs and a restart. The add-on alone is refused on an install 
 edition; it goes in there only with the microG OTA. `--build` (the system's `ro.system.build.date.utc`) goes into
 `addon.json`: an OTA takes along only the add-on made for its own build.
 
+**Removing the Google apps brings microG back clean.** microG and Google's apps share three package names
+(`com.google.android.gms`, `com.google.android.gsf`, `com.android.vending`), and the add-on only switches which copy the
+system has. The Play Store updates Google Play services and itself into `/data`, signed with Google's key and newer than
+microG; AOSP keeps such an update over a new system copy whenever the update is newer, and checks its signature only
+against the package's last signature, not the new copy's (`InstallPackageHelper.scanPackageForInitLI`,
+`PackageManagerServiceUtils.verifySignatures`). So after removing the add-on Google Play services and the Play Store kept
+running from `/data` over microG, and Google's "device not certified" notification showed up after every restart.
+`rootdir/pc-gms-signature.xml` (`/product/etc/sysconfig`, every edition) lists the three names with
+`require-strict-signature`: PackageManager then compares an update with the system's copy, and at the first boot
+without the add-on it deletes the Google-signed updates ("Updated system app mismatches cert on /system", "Deleting
+invalid package") and brings microG's copies back. With the add-on in, the system's copies are Google's and the Play
+Store's updates still match. The cost is a signature check of those updates in `/data` at each boot. PackageManager keeps
+the data of a system app whose signature changed ("signature changed; retaining data"), so
+`rootdir/pc-google-services-data.sh` (when the boot completed) clears the three packages' data for every user with
+`pm clear`, as "Clear storage" in Settings does, once: `/data/vendor/pc-addons/google-play-services` marks the boots
+where microG is hidden (`/system/product/priv-app/GmsCore` missing), and at the first boot with microG visible again the
+data goes and the mark too. PackageManager also clears the credential-encrypted data of a person who has not signed in
+yet (it finds the folder by its inode). An install whose add-on went away before this existed is checked once
+(`microg-checked`): Google Play services' module folder in device-encrypted storage
+(`/data/user_de/<user>/com.google.android.gms/app_chimera`, which microG never makes) means its data is still there.
+A Play services module update staged as an APEX (`/data/apex/active/com.google.android.gmssystem@*.apex`) is deleted
+too: apexd no longer activates it without the add-on's copy. The Google accounts stay in Android's account list; microG
+asks to sign in again. The other Google apps follow AOSP: one the Play Store never updated goes away with its data, and an
+updated one (Chrome, Photos...) stays as an ordinary app the person can uninstall. Android's factory reset wipes
+nothing on these PCs: there is no `/misc` partition for recovery's command (`fstab.pc`), so uncrypt's `setup-bcb` fails
+and `RecoverySystemService` stops at "rebootRecoveryWithCommand failed to setup BCB" without a restart.
+
 **Google apps right from the installer.** The installer's install screen has **Include Google apps** (live installs;
 on by default only when the stick has the add-on, below). With it on, the new install gets the `google-apps` add-on in its `addons/` before its first start,
 the same file System updates writes, so the first start has the Play Store and the Google apps and every OTA keeps

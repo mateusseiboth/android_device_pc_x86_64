@@ -121,6 +121,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-audio.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio.sh \
     device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-headless-apps.sh \
     device/pc/pc_x86_64/rootdir/pc-clock-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-clock-data.sh \
+    device/pc/pc_x86_64/rootdir/pc-google-services-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-google-services-data.sh \
     device/pc/pc_x86_64/rootdir/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
 
 # Settings > System > KernelSU: init keeps /metadata/pc-ksu.off for pc-init (a system rc file, its commands run as init).
@@ -210,6 +211,11 @@ PRODUCT_COPY_FILES += \
 # updates the desktop Chrome instead of the phone one.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-desktop-gms.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/pc-desktop-gms.xml
+
+# Updates of Google Play services, the Services Framework and the Play Store stay in /data only when signed like the
+# system's copy, microG's or the google-apps add-on's (rootdir/pc-gms-signature.xml, pc-google-services-data.sh).
+PRODUCT_COPY_FILES += \
+    device/pc/pc_x86_64/rootdir/pc-gms-signature.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/pc-gms-signature.xml
 
 # Boot log: the live log as a terminal instead of the boot animation (bootlog/, pc-bootlog.rc).
 PRODUCT_PACKAGES += pc-bootlog pc-prepare
