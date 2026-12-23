@@ -22,8 +22,11 @@ mode=${1:-apply}
 # VID:PID name URL sha256 (one line per patch; the name is what the kernel asks for, under brcm/).
 # BCM4356A2-0a5c-6420.hcd: Huawei MateBook HZ-W19 (#322), build 0293 of winterheart/broadcom-bt-firmware at the pinned
 # commit, 41531 bytes.
+# BCM43142A0-0a5c-216d.hcd: HP 250 G4 (#516), build 0329, same commit, 29618 bytes. Without it the ROM code times out on
+# Read Local Supported Features (0x1003), hci0 never finishes its setup and the Bluetooth switch stays greyed out.
 TABLE='
 0a5c:6420 BCM4356A2-0a5c-6420.hcd https://raw.githubusercontent.com/winterheart/broadcom-bt-firmware/f326999656515a0749258dfefb7cc6731e9933d5/brcm/BCM4356A2-0a5c-6420.hcd 1de8298472cc7fa7b794b51fb639d309bbcaf0082c6fa1fea3fa62713098f65a
+0a5c:216d BCM43142A0-0a5c-216d.hcd https://raw.githubusercontent.com/winterheart/broadcom-bt-firmware/f326999656515a0749258dfefb7cc6731e9933d5/brcm/BCM43142A0-0a5c-216d.hcd 9ac1e0fac850eec21cda47977858039ffc774d0cfffc6688093a722efc5a3ec0
 '
 
 note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/null; }
