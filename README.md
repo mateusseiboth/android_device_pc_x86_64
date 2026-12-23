@@ -2259,6 +2259,13 @@ during sleep stays.
 A PC on the mains never shuts down for a low battery: a worn out battery that reads 0% and not charging
 only shows the level (BatteryService, #284). The HAL has its own sepolicy for `/sys/class/power_supply`.
 
+Battery usage counts CPU time per frequency step of every cpufreq policy. A PC whose firmware turns Intel
+Speed Shift (HWP) off runs on acpi-cpufreq, with one policy per CPU and 16 or more P-states each, so a 20
+thread Raptor Lake has more than 255 steps. AOSP stored those counts with a one byte length and system_server
+died five seconds after every start, so the boot animation never ended (#533). Our frameworks/base writes
+such a descriptor with its lengths as ints (PowerStats parcel version 3, only when a length is over 255) and
+reads both versions; the native reader counts the steps in 32 bits.
+
 ## Power
 
 `android.hardware.power-service.pc` (`power/`) is the device's IPower (AIDL V7), in place of AOSP's
