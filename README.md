@@ -1,13 +1,45 @@
 # LineageOS 24.0 for x86_64 PCs
 
-Device tree for `lineage_pc_x86_64`: LineageOS (Android 17) on ordinary PCs, installed into a folder on
-an existing partition and booted through GRUB, in the spirit of Android-x86 and BlissOS.
+Use this device tree to build LineageOS 24.0 (Android 17) for x86_64 PCs.
+The [local manifest](local_manifest.xml) pulls in the kernel, desktop and default apps
+for the `lineage_pc_x86_64` product.
+
+You can boot the live ISO from USB or install the system in a folder on an existing partition.
+GRUB boots the installed system, as in Android-x86 and BlissOS.
+
+## Contents
+
+| Task | Sections |
+| --- | --- |
+| Build an ISO | [Sources](#sources), [Prerequisites](#build-prerequisites), [Signing keys](#secure-boot-keys-for-your-build), [Mesa tools](#mesa-host-tools), [Kernel](#building-the-kernel), [Build commands](#build-the-iso) |
+| Customize a build | [Product configuration](#product-configuration), [Apps and projects](#apps-and-projects), [Desktop](#desktop), [Directory layout](#tree) |
+| Test a build | [QEMU/KVM](#trying-it-in-a-vm), [Test a kernel](#trying-a-kernel-without-building-android), [Tested devices](#tested-devices), [Hardware support](#hardware-support) |
+| Install or update | [Download](#download), [Boot from USB](#boot-from-usb), [Secure Boot](#secure-boot), [First-run setup](#first-run-setup), [Updates](#updates-and-patches) |
+| Diagnose a problem | [Boot log](#boot-log), [Logs and panics](#logs-and-panics), [Debugging a real PC](#debugging-a-real-pc), [Software graphics](#software-graphics) |
 
 ## Download
 
-- ISOs: [SourceForge](https://sourceforge.net/projects/capivaos/files/android-17/) or the faster
-  [Google Drive mirror](https://drive.google.com/drive/folders/1AagGNpQH3B95SoMwQtx95HVGm5BQeh1N?usp=drive_link).
-- Installed systems update themselves from the **System updates** app.
+[Download the latest ISO](https://download.capivapp.com.br/ISO/lineageos-pc-latest.iso).
+Mirrors are available on [SourceForge](https://sourceforge.net/projects/capivaos/files/android-17/) and
+[Google Drive](https://drive.google.com/drive/folders/1AagGNpQH3B95SoMwQtx95HVGm5BQeh1N?usp=drive_link).
+On SourceForge, choose the `.iso` file. The matching `.sha256` file contains its checksum.
+
+The ISO includes microG by default. For the Play Store and Chrome, select **Include Google apps**
+during installation or install [Google apps](#google-services) later from **System updates > Add-ons**.
+To update an existing installation, open **System updates**.
+
+### Boot from USB
+
+Check the [CPU requirements](#processor-and-timers) and [tested devices](#tested-devices).
+[Write the ISO to a USB stick](#writing-the-stick) or [use Ventoy](#multiboot-sticks-ventoy).
+If Secure Boot is on, follow the [key enrollment instructions](#secure-boot).
+
+| GRUB entry | When to use it |
+| --- | --- |
+| **LineageOS** | Start here to try the live system or run the installer, including on desktops with NVIDIA graphics. |
+| **LineageOS (persistent: keep data on the USB stick)** | Save apps, settings and files between boots on a [persistent USB stick](#persistent-live-usb). |
+| **LineageOS (safe graphics)** | Try [software rendering](#software-graphics) if the screen goes black during startup. |
+| **LineageOS (NVIDIA)** | On a laptop with two GPUs, try this if the NVIDIA GPU prevents startup. It disables NVIDIA modesetting (`nouveau.modeset=0`) so the laptop can use integrated graphics. |
 
 ## Status
 
@@ -33,8 +65,9 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
 
 ## Sources
 
-Sync LineageOS 24.0 with the projects of LineageOS for PCs on top. They are listed in
-[`local_manifest.xml`](local_manifest.xml), the same file the ISOs are built from:
+Start in an empty directory for the Android source tree. These commands sync LineageOS 24.0
+and the PC projects listed in [`local_manifest.xml`](local_manifest.xml). After the sync, this
+repository is at `device/pc/pc_x86_64`. Run the build commands from the Android source root.
 
 ```sh
 repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
@@ -44,9 +77,13 @@ repo sync
 device/pc/pc_x86_64/patches/apply.sh
 ```
 
-`patches/apply.sh` applies the few fixes this tree carries for projects it does not fork
-(`patches/<project path>/*.patch`, with `git am`, so the original author stays); run it again after every
-`repo sync`, it skips what a project already has. Today: Mesa's BLORP fix for Sandy Bridge and older
+Run `device/pc/pc_x86_64/patches/apply.sh` after every `repo sync`. It skips patches already
+applied and uses `git am` to preserve authorship.
+
+### Patches and forks
+
+For projects without a fork, this tree carries fixes in `patches/<project path>/*.patch`.
+They include Mesa's BLORP fix for Sandy Bridge and older
 Intel graphics from Mesa 26.1.2 (garbled text and images on Mesa 26.1,
 [mesa#15435](https://gitlab.freedesktop.org/mesa/mesa/-/issues/15435)), a Bluetooth stack fix that
 lets old controllers without Low Energy (Bluetooth 2.1/3.0, such as the Atheros AR3011) turn on with
@@ -81,12 +118,25 @@ and encode from it. libva tries iHD first and falls back to i965. Since 2.4.6 i9
 the decoders (cros-codecs) and the H.264 encoder (`codec2/encoder`) import dmabufs that way on it too; the encoder
 still falls back to `DRM_PRIME` for a driver that does not list `DRM_PRIME_2`.
 
+### Product configuration
+
+| File | What it controls |
+| --- | --- |
+| [`lineage_pc_x86_64.mk`](lineage_pc_x86_64.mk) | Product name and the order in which the build inherits the login screen, device and desktop configuration. Keep `pc_login.mk` first. |
+| [`device.mk`](device.mk) | PC apps and services in `PRODUCT_PACKAGES`, firmware and files copied into the image. |
+| [`BoardConfig.mk`](BoardConfig.mk) | Mesa drivers, video codecs and kernel module selection. |
+| [`local_manifest.xml`](local_manifest.xml) | The repository, checkout path and revision for each PC project. |
+
+For example, the Files app lives in `packages/apps/PcFiles` in the synced tree.
+`device.mk` includes it in the image by adding `PcFiles` to `PRODUCT_PACKAGES`.
+See [System apps](#system-apps) for links to the individual repositories.
+
 ## Apps and projects
 
 Everything below is ours and open source (the repositories are listed in `local_manifest.xml`, except the
 two that live outside the Android tree).
 
-**Apps of the system**
+### System apps
 
 | Project | What it is |
 | --- | --- |
@@ -111,14 +161,16 @@ two that live outside the Android tree).
 | [PcClocks](https://github.com/mateusseiboth/android_packages_apps_PcClocks) | Lock screen clock styles for the style picker. |
 | [PcLogin](https://github.com/mateusseiboth/android_packages_apps_PcLogin) | The login screen: the people who use the PC, each with their own PIN, pattern or password if they set one. There is no swipe lock screen: without one of those a user goes straight in, and Settings doesn't offer "Swipe". |
 
-**Outside the Android tree**
+### Outside the Android tree
 
 | Project | What it is |
 | --- | --- |
 | [rdp-client-android](https://github.com/mateusseiboth/rdp-client-android) | A Remote Desktop (RDP) client for any Android, also published on its own. |
 | [lineage-pc-updates](https://github.com/mateusseiboth/lineage-pc-updates) | The update list the System updates app reads, with the changelog. |
 
-**Forks** (changes to LineageOS, AOSP and other projects, credited in each one)
+### Forks
+
+Each fork credits the original LineageOS, AOSP or third-party project.
 
 | Project | What it is |
 | --- | --- |
@@ -139,6 +191,34 @@ two that live outside the Android tree).
 
 ## Build
 
+The ISO build writes `out/lineage-pc.iso`. You can [boot it in QEMU/KVM](#trying-it-in-a-vm)
+before writing it to a USB stick.
+
+### Build prerequisites
+
+The build uses the AOSP prebuilts and the following host tools.
+
+- `grub2-mkimage` (Fedora's GRUB 2.12 with `--sbat`), `sbsign` and `sbverify` (sbsigntools), and `openssl`
+- `xorriso`, `mtools` and `dosfstools` for the ISO and EFI partition
+- `curl`, `rpm2cpio` and `cpio` for fetching and unpacking files
+
+On a host with 32 GB of RAM, use a large zstd zram device and set `GOGC=50 GOMEMLIMIT=20GiB`
+for Soong analysis. Keep the `PRODUCT_SOURCE_ROOT_DIRS` exclusions in `device.mk` to skip
+other platforms' source trees.
+
+Generate your [Secure Boot keys](#secure-boot-keys-for-your-build) once and use the same pair
+for the kernel and ISO. See [Mesa host tools](#mesa-host-tools) for the Meson options and Rust
+dependencies.
+
+For X11 support, run `packages/apps/PcWayland/x11/build_bundle.sh` before `m systemimage`.
+See the [full build sequence](#building-everything-in-one-command) for the order of the
+firmware, browser, accessibility and X11 steps.
+
+### Build the ISO
+
+Run the commands from the Android source root after [syncing the sources](#sources).
+The `meson setup ...` line is a placeholder for the [Mesa host build](#mesa-host-tools).
+
 ```sh
 # once: your Secure Boot key pair (see "Secure Boot keys for your build") and Fedora's shim
 device/pc/pc_x86_64/secureboot/make_keys.sh           # -> $PC_SECUREBOOT_KEYS (default ../keys)
@@ -153,12 +233,6 @@ device/pc/pc_x86_64/kernel/build_kernel.sh            # -> out/kernel-pc (module
 source build/envsetup.sh && lunch lineage_pc_x86_64-cp2a-userdebug && m systemimage
 python3 device/pc/pc_x86_64/iso/build_iso.py out/lineage-pc.iso   # signs GRUB and the kernel with your key
 ```
-
-Host tools: AOSP's prebuilts plus `grub2-mkimage` (Fedora's grub2 2.12 with `--sbat`), `sbsign`/`sbverify`
-(sbsigntools), `openssl`, `xorriso`, `mtools`, `dosfstools`, `curl`, `rpm2cpio` and `cpio`.
-
-On a 32 GB machine Soong's analysis needs help: a large zstd zram, `GOGC=50 GOMEMLIMIT=20GiB`, and the
-`PRODUCT_SOURCE_ROOT_DIRS` exclusions in `device.mk` (other platforms' trees).
 
 ### Building everything in one command
 
@@ -1026,6 +1100,13 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
 
 ## Hardware support
 
+- [Graphics drivers](#graphics-drivers), [GPU selection](#gpu-selection-and-video), [displays](#displays-and-wake-ups)
+- [Processor](#processor-and-timers), [sensors](#sensors-and-storage), [input devices](#keyboards-and-touchpads)
+- [Bluetooth](#bluetooth-and-device-fixes), [Wi-Fi](#wi-fi), [mobile data and GPS](#mobile-data-and-gps)
+- [Audio](#audio-and-driver-loading), [cameras](#cameras), [tested devices](#tested-devices), [device notes](#device-notes)
+
+### Graphics drivers
+
 - **Vulkan** (`vulkan/`): `vulkan.pc` loads the Mesa driver of the GPU it finds on the render nodes
   (`vulkan_gpu.h`: the GPU on the laptop's panel first, then `vendor.pc.gpu.render_node`, then the last GPU with a
   connected screen, then the last node; Intel by generation, NVIDIA by chipset,
@@ -1085,6 +1166,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   at boot when `pc-vulkan-probe` finds no Vulkan GPU. Where Vulkan runs, ANGLE is chosen as before. Check: logcat
   shows `GraphicsEnvironment: No Vulkan 1.1 driver for ANGLE, <package> uses the native GLES driver`, and no
   `Unload system gl driver` for that app.
+
+### Processor and timers
+
 - **Processor**: Android's x86_64 build needs SSSE3, SSE4.1, **SSE4.2** and **POPCNT** (Intel Core 1st
   generation or newer, AMD Bulldozer or Jaguar or newer). A Core 2 starts the kernel and then panics when
   `init` meets an unknown instruction (`Attempted to kill init! exitcode=0x00000004`).
@@ -1095,6 +1179,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   off on Braswell): when the two cores' TSCs disagree, the kernel logs `Marking clocksource tsc unstable due to
   inter CPU skew` and moves to `acpi_pm`. On older kernels `tsc=watchdog` in the startup menu's kernel options
   does the same.
+
+### Sensors and storage
+
 - **Sensors** (`sensors/`, `android.hardware.sensors-service.pc`): the kernel's IIO devices, found by their
   channels. An accelerometer (with the mount matrix) makes Auto-rotate work on tablets and convertibles (WindowManager does not fix the
   rotation of a PC that has an accelerometer; one without keeps the rotation the user chose),
@@ -1158,6 +1245,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `/data/misc/vold/public_fsck_timeouts`: the volume mounts read-only (Android shows it as read-only), and later
   starts mount it read-only without a check until it is repaired on a computer (its dirty flag cleared) or a week
   has passed. NTFS's check now has the same timeout as the others.
+
+### Keyboards and touchpads
+
 - **Built-in keyboard**: `keyboard/Vendor_0001_Product_0001.idc` (the i8042 AT keyboard of laptops) sets
   `keyboard.orientationAware = 0`: InputReader turns the arrow keys of a built-in keyboard with the display rotation,
   which sent them the wrong way on a portrait-native panel such as the Chuwi MiniBook X (#142).
@@ -1260,6 +1350,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `keyboard_layout_japanese` in `frameworks/base/packages/InputDevices`. The symbols follow the key tops (`"` on 2, `@` on the
   key left of `[`, `:` and `*`, `¥` and `|` on the yen key, `\` and `_` on the ro key). The yen, ro, Henkan, Muhenkan and Katakana/Hiragana keys come
   from `Generic.kl`; Hankaku/Zenkaku reaches Android as the grave key, so the layout gives it no character and a `ZENKAKU_HANKAKU` fallback.
+
+### Bluetooth and device fixes
+
 - **Bluetooth**: the stack starts the profiles a PC needs (A2DP source, AVRCP, HFP, HID host, GATT, OPP, PAN);
   LE Audio is off. Controllers without Low Energy work, and the default HAL no longer spins on short rfkill
   reads.
@@ -1300,6 +1393,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   address hashed from the PC's DMI identity (stable, different from PC to PC, locally administered; random
   without a DMI identity) with the controller's own address command, only when the controller reports that default
   one, at every open.
+
+### Wi-Fi
+
 - **Wi-Fi**: nl80211 without a vendor HAL; the framework adds `wlan0` (Marvell's interface is renamed to it).
   The Wi-Fi hotspot runs on `hostapd` (`BOARD_HOSTAPD_DRIVER`, package `hostapd`) with its AIDL service
   `IHostapd/default`; without it the hotspot cannot start or change its settings.
@@ -1478,6 +1574,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   power save off while the key is 0, and the change applies at once. It is for streams, games and calls that lag on
   drivers whose power save adds latency, such as `wl` on a MacBook Air, where a stream inside a browser web app never
   gets the low-latency Wi-Fi lock (#325).
+
+### Audio and driver loading
+
 - **Audio**: `pc-audio.sh` makes the first analog card card 0 and raises its levels (by suffix, when a codec's
   controls carry none of the usual names, and it logs the codec's subsystem id, #139); HD Audio capture uses a
   48 kHz stereo profile with the capture unmuted; SOF cards (Surface Pro 7) get their DMIC microphones, and Intel
@@ -1500,6 +1599,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   one module at a time and makes no device node meanwhile; `rootdir/pc-slow-modules.sh` loads them in the
   background. hp-wmi took 2 s on an HP Pavilion x360, long enough for apexd to give up and Android to reboot in a
   loop (#80).
+
+### Cameras
+
 - **Camera**: USB webcams through the external camera HAL; minigbm aligns NV12 and YV12 strides, and the
   camera HAL's SELinux policy finds the gralloc allocator and mapper. `camera/media_profiles_V1_0.xml` gives
   webcams 100 to 107 a 640x480 recording profile at 30 fps (H.264 and AAC), which a camera app's video mode
@@ -1586,6 +1688,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `apple` for an HTTP error from Apple's server, `damaged` for a bad download or checksum, `storage`, `tools`), and
   Diagnostics shows the matching sentence. The service runs as `root` in init's shell domain while SELinux is
   permissive; it needs its own domain (network, `/metadata`, `/data/local/tmp`, the properties) before enforcing.
+
+### GPU selection and video
+
 - **One GPU draws everything** (#398, `rootdir/pc-gpu-power.sh`): the script also publishes the render node of the GPU that
   drives the panel as `vendor.pc.gpu.render_node` (for example `/dev/dri/renderD129`). Mesa's Vulkan loader (RADV, ANV,
   hasvk, NVK), its EGL and the codec2 service use that node only, so a laptop with an AMD iGPU and an AMD dGPU no longer
@@ -1657,6 +1762,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   20261204-1506 took it out of user 0 (#123) and every install stayed pending (#138). `pc-headless-apps.sh`
   (init.pc.rc, at boot) puts it back on installs where it is missing; when the install is on a hard disk it
   waits until someone has signed in, so user 0's package broadcasts do not compete with the login screen (#229).
+
+### Mobile data and GPS
+
 - **Mobile data and GPS** (`modem/`): the LTE/GNSS modem built into many business laptops (Dell DW5829e and
   DW5820e, Lenovo, HP and Foxconn T77W968 and the other Qualcomm X20/X55 modules, Sierra EM7xxx, Quectel EM12).
   One root daemon, `pc-modemd`, owns the modem, because two processes on `/dev/cdc-wdmN` would fight over MBIM
@@ -1703,6 +1811,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     size cdc_ncm sends while it binds, and answers every MBIM open with a failure. The daemon writes `rx_max` under
     `/sys/class/net/wwan0/cdc_ncm/` (16383, then 16384, so cdc_ncm sends the size again), as linux-surface's wiki
     does at boot before ModemManager starts; the reporter's test of the same writes opened the modem (#238).
+
+### Displays and wake-ups
+
 - **Displays**: `drm_hwcomposer` opens every DRM card; the internal screen paces SurfaceFlinger on two screens.
   Settings > Connected devices > External displays shows the **Mirror built-in display** switch on every tab, the
   built-in one and each external display (`Settings.Secure.mirror_built_in_display`, global). The display manager
@@ -1890,7 +2001,7 @@ device yet (it may only be in the next ISO) | ❌ does not work | n/a the PC has
 | Bmax Y11 Plus (Celeron N5100, Jasper Lake, ES8336) | ✅ | · | · | · | · | 🔧 | · | · | · | · | · | · | · | · | [#458](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/458) |
 | Axioo Hype 5 G12 (i5-1235U), starts with KernelSU off | ⚠️ | · | · | · | · | · | · | · | · | · | · | · | · | · | [#496](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/496) |
 
-Notes:
+#### Device notes
 
 - **Dell Inspiron N5110**: needs `nouveau.modeset=0` in GRUB; an install on its MBR disk only started with the
   USB stick plugged in. Wi-Fi (Atheros) starts after Fn+F2 and clearing the supplicant's `wlan0` socket by
