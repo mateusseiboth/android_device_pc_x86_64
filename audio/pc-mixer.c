@@ -582,6 +582,21 @@ static const unsigned char RT5650_SPEAKER_HWEQ[] = {
 };
 
 /*
+ * The internal microphone of an RT5650 card is on the codec's second DMIC: the machine driver routes "Int Mic" to
+ * DMIC L2 and R2 (cht_rt5650_audio_map), and the kernel gives DMIC2 its data pin (IN2P, intel_braswell_platform_data).
+ * The table's "Stereo1 DMIC Mux" = DMIC1 is the RT5645 boards' (DMIC L1 and R1), and with it the microphone path of a
+ * Dell Chromebook 11 3180 or 3189 stayed open. ChromeOS sets 1 in the UCM profile of these Chromebooks (Kefka, Wizpig,
+ * Celes: "Stereo1 DMIC Mux" 1).
+ */
+static void set_rt5650(struct mixer *mixer)
+{
+	struct mixer_ctl *dmic = mixer_get_ctl_by_name(mixer, "Stereo1 DMIC Mux");
+	set_bytes(mixer, "Speaker HWEQ", RT5650_SPEAKER_HWEQ, sizeof RT5650_SPEAKER_HWEQ);
+	if (dmic)
+		set_value(dmic, "Stereo1 DMIC Mux", 1 /* DMIC2 */);
+}
+
+/*
  * The ES8316/ES8336 levels on every card with that codec, SST (bytcht_es8316) and SOF (sof-essx8336, #458)
  * alike: after its hardware reset the codec keeps its own defaults, and pc-mixer set these levels only on SST
  * cards, so a Jasper Lake ES8336 played with whatever the reset left.
@@ -625,7 +640,7 @@ static void set_sst(struct mixer *mixer)
 				set_value(ctl, name, RT5645_LEVELS[j].value);
 	}
 	if (rt5645 && is_card(mixer, "chtrt5650"))
-		set_bytes(mixer, "Speaker HWEQ", RT5650_SPEAKER_HWEQ, sizeof RT5650_SPEAKER_HWEQ);
+		set_rt5650(mixer);
 	if (rt5645)
 		set_jack_outputs(mixer, &RT5645_JACK);
 }
