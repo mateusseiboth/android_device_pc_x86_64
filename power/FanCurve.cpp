@@ -33,12 +33,27 @@ constexpr char kFactory[] = "3";
 // above zero): 30%, a speed every laptop fan keeps turning at.
 constexpr int kFallbackRunningDuty = 77;
 
+// How a point of ours stands against the firmware's duty at the same temperature.
+using DutyBound = int (*)(int ours, int firmware);
+
+// The firmware's curve of the current profile is what Automatic runs. Quiet never asks more than it: on a ROG
+// Flow Z13 in the saving profile (platform_profile quiet) that curve is gentler than ours, and Quiet blew harder
+// than Automatic (#486). Cool never asks less.
+int quieterOf(int ours, int firmware) {
+    return std::min(ours, firmware);
+}
+
+int louderOf(int ours, int firmware) {
+    return std::max(ours, firmware);
+}
+
 struct CurveValues {
     FanCurve curve;
     const char* name;
     // Eight points: temperature in degrees Celsius, fan duty from 0 to 255.
     std::array<int, kPoints> temps;
     std::array<int, kPoints> duty;
+    DutyBound bound;
 };
 
 // Eight points as a fan's pwmN_auto_point files hold them.
@@ -49,12 +64,13 @@ struct FanPointsOf {
 
 const std::array<CurveValues, 3>& curveTable() {
     static const std::array<CurveValues, 3> table = {{
-            {FanCurve::kAuto, "auto", {}, {}},
+            {FanCurve::kAuto, "auto", {}, {}, nullptr},
             // Quiet: fans off up to 45 degrees (where the firmware lets them stop), slow until 70, full only near
-            // the limit. writeCurve() lifts every point to at least the fan's slowest running speed.
-            {FanCurve::kQuiet, "quiet", {35, 45, 55, 62, 70, 78, 86, 95}, {0, 0, 40, 64, 90, 128, 180, 255}},
-            // Cool: fans early and fast, for long loads.
-            {FanCurve::kCool, "cool", {30, 40, 50, 58, 65, 72, 80, 90}, {50, 70, 100, 128, 160, 200, 235, 255}},
+            // the limit. writeCurve() lifts every point to at least the fan's slowest running speed and keeps it
+            // under the firmware's own curve.
+            {FanCurve::kQuiet, "quiet", {35, 45, 55, 62, 70, 78, 86, 95}, {0, 0, 40, 64, 90, 128, 180, 255}, quieterOf},
+            // Cool: fans early and fast, for long loads, never slower than the firmware's own curve.
+            {FanCurve::kCool, "cool", {30, 40, 50, 58, 65, 72, 80, 90}, {50, 70, 100, 128, 160, 200, 235, 255}, louderOf},
     }};
     return table;
 }
@@ -173,7 +189,8 @@ int runningDutyOf(const std::optional<FanPointsOf>& firmware) {
 }
 
 // Our curve made safe for this fan: never between stopped and the fan's slowest running speed, and stopped
-// only where the firmware's own curve stops it too, so the fan does not stop and start where it idles.
+// only where the firmware's own curve stops it too, so the fan does not stop and start where it idles. Then
+// bounded by the firmware's curve: Quiet never above it, Cool never below it.
 FanPointsOf fitToFan(const CurveValues& values, const std::optional<FanPointsOf>& firmware) {
     const int running = runningDutyOf(firmware);
     FanPointsOf fitted{values.temps, values.duty};
@@ -181,15 +198,40 @@ FanPointsOf fitToFan(const CurveValues& values, const std::optional<FanPointsOf>
     for (int point = 0; point < kPoints; point++) {
         const int celsius = values.temps[point];
         const bool isStopped = values.duty[point] == 0 && firmware && firmwareDutyAt(*firmware, celsius) == 0;
-        const int duty = isStopped ? 0 : std::max(values.duty[point], running);
+        const int safe = isStopped ? 0 : std::max(values.duty[point], running);
+        const int duty = firmware ? values.bound(safe, firmwareDutyAt(*firmware, celsius)) : safe;
         previous = std::max(previous, duty);
         fitted.duty[point] = previous;
     }
     return fitted;
 }
 
+// Whether the fitted curve asks, at each of its temperatures, what the firmware's curve asks there: ours then
+// adds nothing and the firmware keeps the fan with its own curve, which it also runs between the points.
+bool isFirmwareCurve(const FanPointsOf& fitted, const FanPointsOf& firmware) {
+    for (int point = 0; point < kPoints; point++) {
+        if (fitted.duty[point] != firmwareDutyAt(firmware, fitted.temps[point])) return false;
+    }
+    return true;
+}
+
+std::string pointsText(const FanPointsOf& points) {
+    std::vector<std::string> pairs;
+    for (int point = 0; point < kPoints; point++) {
+        pairs.push_back(std::to_string(points.temps[point]) + ":" + std::to_string(points.duty[point]));
+    }
+    return android::base::Join(pairs, ",");
+}
+
 void writeCurve(const std::string& pwm, const CurveValues& values) {
-    const FanPointsOf fitted = fitToFan(values, readFirmwareCurve(pwm));
+    const std::optional<FanPointsOf> firmware = readFirmwareCurve(pwm);
+    LOG(INFO) << "firmware fan curve on " << pwm << ": " << (firmware ? pointsText(*firmware) : "unreadable");
+    const FanPointsOf fitted = fitToFan(values, firmware);
+    if (firmware && isFirmwareCurve(fitted, *firmware)) {
+        // readFirmwareCurve() left the firmware's curve running (pwmN_enable 3).
+        LOG(INFO) << "fan curve " << values.name << " on " << pwm << ": the firmware's own curve";
+        return;
+    }
     std::vector<std::string> duties;
     for (int point = 0; point < kPoints; point++) {
         const std::string prefix = pointPrefix(pwm, point);
