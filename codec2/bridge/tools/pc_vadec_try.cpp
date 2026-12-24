@@ -6,7 +6,7 @@
 /*
  * Decodes a file through the bridge into buffers of this PC's gralloc, as the Codec2 service does.
  *
- *   pc_vadec_try h264|hevc|vp8|vp9|av1 linear|native FILE
+ *   pc_vadec_try h264|hevc|vp8|vp9|av1 linear|native FILE [gl]
  *
  * H.264 and HEVC are Annex B files; VP8, VP9 and AV1 are IVF files (an AV1 file of OBUs works too).
  * Starts with what the driver says about the codec (pc_vadec_query_caps).
@@ -27,6 +27,13 @@
  *         GRALLOC is the copy: the two MD5s are equal when the copy is right.
  * native: buffers laid out as the screen and the GPU like them, which the CPU cannot read: only the
  *         driver's MD5.
+ * gl: also reads each picture the way the GPU does, as a GL texture (headless EGL, GLES 3): the
+ *     dmabuf of the buffer is imported through EGL_EXT_image_dma_buf_import(_modifiers), plane 0 as
+ *     DRM_FORMAT_R8 and plane 1 as DRM_FORMAT_GR88, with the offsets, strides and modifier gralloc
+ *     reports; each is drawn texel for texel into an RGBA8 target and read back. The line gets a
+ *     seventh word, GL: the MD5 of the picture as I420 that way ("-" when it could not be read), to
+ *     compare with the reference and with the other two. It works on native buffers too, which is
+ *     the point: the layout the GPU really sees.
  * Ends with the engines of the GPU that worked, as the kernel counts them.
  */
 
@@ -46,6 +53,7 @@
 #include <ui/GraphicBuffer.h>
 #include <ui/GraphicBufferMapper.h>
 
+#include "gl_probe.h"
 #include "pc_vadec.h"
 
 using android::GraphicBuffer;
@@ -86,6 +94,8 @@ struct Try {
     uint64_t next_id = 1;
     size_t frames = 0;
     bool is_failed = false;
+    /* Set with the "gl" argument: how the GPU reads each picture. */
+    glprobe::Context *gl = nullptr;
 };
 
 bool describe(const sp<GraphicBuffer> &buffer, pc_vadec_buffer *out) {
@@ -248,6 +258,41 @@ std::string read_driver_md5(Try *t, uint64_t id, uint32_t width, uint32_t height
     return md5_i420(planes, width, height, bytes);
 }
 
+/* A plane of the buffer, as the GPU reads it, in RGBA texels. */
+bool read_gl_plane(Try *t, const Slot &slot, int plane, uint32_t fourcc, uint32_t width,
+                   uint32_t height, std::vector<uint8_t> *rgba) {
+    const glprobe::DmabufPlane p = {slot.info.fd,       fourcc,          slot.info.offset[plane],
+                                    slot.info.stride[plane], slot.info.modifier, width, height};
+    return t->gl->readDmabufPlane(p, rgba);
+}
+
+/* The picture as I420 from the two planes drawn by the GPU: Y as R8, CbCr as GR88 (R is Cb). */
+std::string read_gl_md5(Try *t, const Slot &slot, const pc_vadec_event &e) {
+    if (slot.info.fourcc == PC_VADEC_FOURCC_P010) return "-";
+    const uint32_t width = slot.info.width, height = slot.info.height;
+    const uint32_t cwidth = (width + 1) / 2, cheight = (height + 1) / 2;
+    std::vector<uint8_t> luma, chroma;
+    if (!read_gl_plane(t, slot, 0, glprobe::kDrmFormatR8, width, height, &luma) ||
+        !read_gl_plane(t, slot, 1, glprobe::kDrmFormatGr88, cwidth, cheight, &chroma)) {
+        return "-";
+    }
+    const uint32_t dw = e.display_width, dh = e.display_height;
+    const uint32_t dcw = (dw + 1) / 2, dch = (dh + 1) / 2;
+    std::vector<uint8_t> y(size_t{dw} * dh), uv(size_t{dcw} * dch * 2);
+    for (uint32_t row = 0; row < dh; row++) {
+        for (uint32_t x = 0; x < dw; x++) y[row * dw + x] = luma[(size_t{row} * width + x) * 4];
+    }
+    for (uint32_t row = 0; row < dch; row++) {
+        for (uint32_t x = 0; x < dcw; x++) {
+            const uint8_t *texel = &chroma[(size_t{row} * cwidth + x) * 4];
+            uv[(row * dcw + x) * 2] = texel[0];
+            uv[(row * dcw + x) * 2 + 1] = texel[1];
+        }
+    }
+    const Planes planes = {y.data(), uv.data(), uv.data() + 1, dw, dcw * 2, 2};
+    return md5_i420(planes, dw, dh, 1);
+}
+
 /* The CPU reads first, so the driver's read cannot change what it sees. */
 void print_picture(Try *t, Slot &slot, const pc_vadec_event &e) {
     const size_t bytes = slot.info.fourcc == PC_VADEC_FOURCC_P010 ? 2 : 1;
@@ -258,8 +303,9 @@ void print_picture(Try *t, Slot &slot, const pc_vadec_event &e) {
     std::string driver =
             read_driver_md5(t, e.id, e.display_width, e.display_height, bytes, &surface);
     std::string surface_name = surface == kNoSurface ? "-" : std::to_string(surface);
-    printf("%s %s buffer %" PRIu64 " surface %s\n", gralloc.c_str(), driver.c_str(), e.id,
-           surface_name.c_str());
+    const std::string gl = t->gl ? " " + read_gl_md5(t, slot, e) : "";
+    printf("%s %s buffer %" PRIu64 " surface %s%s\n", gralloc.c_str(), driver.c_str(), e.id,
+           surface_name.c_str(), gl.c_str());
 }
 
 /* Takes every event there is. True when there was at least one. */
@@ -371,13 +417,19 @@ void print_caps(const char *name, const pc_vadec_caps &caps) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    auto codec = argc == 4 ? kCodecs.find(argv[1]) : kCodecs.end();
+    const bool is_gl = argc == 5 && !strcmp(argv[4], "gl");
+    auto codec = argc == 4 || is_gl ? kCodecs.find(argv[1]) : kCodecs.end();
     std::vector<uint8_t> file;
     if (codec == kCodecs.end() || !read_file(argv[3], &file)) {
-        fprintf(stderr, "usage: pc_vadec_try h264|hevc|vp8|vp9|av1 linear|native FILE\n");
+        fprintf(stderr, "usage: pc_vadec_try h264|hevc|vp8|vp9|av1 linear|native FILE [gl]\n");
         return 2;
     }
     Try t;
+    glprobe::Context gl;
+    if (is_gl) {
+        if (!gl.open()) return 1;
+        t.gl = &gl;
+    }
     t.is_linear = !strcmp(argv[2], "linear");
     t.usage = t.is_linear ? kVideoDecoderUsage | GRALLOC_USAGE_SW_READ_OFTEN : kNativeUsage;
     pc_vadec_caps caps = {};

@@ -2963,7 +2963,7 @@ Not started, in rough order:
 | `rootdir/` | `init.pc.rc`, `ueventd.rc`, fstab and the boot scripts (`pc-drivers`, `pc-gpu-power`, `pc-modprobe`, `pc-audio`, `pc-wakeup`, `pc-bootlog`) |
 | `terminal/` | KVM detection (`pc-hypervisor.sh`) and default permissions for the AVF terminal |
 | `sensors/`, `lights/` | the sensors HAL (IIO accelerometer, gyroscope, magnetometer, rotation vector and light sensor) and the backlight HAL |
-| `codec2/` | hardware video: `bridge/` (cros-codecs' VA-API decoders behind a C interface), `encoder/` (H.264 on libva) and `service/`, the Codec2 HAL on top of both. `pc_vadec_try` and `pc_vaenc_try` try a driver without it |
+| `codec2/` | hardware video: `bridge/` (cros-codecs' VA-API decoders behind a C interface), `encoder/` (H.264 on libva) and `service/`, the Codec2 HAL on top of both. `pc_vadec_try` and `pc_vaenc_try` try a driver without it; `tools/av1-check/` is the AV1 check kit of #472: `pc-av1-check.sh` runs `pc_vadec_try` (the VA driver's read, and with `gl` the GPU's read through an EGL dmabuf import) and `pc_av1_bq_try` (system_ext, the Codec2 decoder into an AImageReader as Chrome does) over a few streams and says which step corrupts the picture |
 | `touch/` | `pc-iptsd`: iptsd for Surface touch screens and pens |
 | `patches/` | fixes for projects we do not fork, applied by `apply.sh` |
 | `addons/` | `make_addon.py`, the add-on zips (no Google services, Google's apps) |

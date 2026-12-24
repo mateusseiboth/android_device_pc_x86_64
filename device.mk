@@ -74,8 +74,9 @@ PRODUCT_VENDOR_PROPERTIES += media.c2.hal.selection=aidl
 # Video on the GPU's video engine (codec2/): the service lists what the GPU's driver does, next to the
 # software codecs.
 PRODUCT_PACKAGES += android.hardware.media.c2-service.pc
-# The decoder bridge's check tool, which the AV1 check kit runs (pc-av1-check.sh, #472).
-PRODUCT_PACKAGES += pc_vadec_try
+# The decoder bridge's check tools, which the AV1 check kit runs (pc-av1-check.sh, #472): pc_vadec_try
+# (va and gl modes) and pc_av1_bq_try (the Chrome path, bq mode).
+PRODUCT_PACKAGES += pc_vadec_try pc_av1_bq_try
 # An encoder's input surface (screen recording, recording video) without OMX, as Cuttlefish has it: with no
 # value the framework asks OMX for it, which is not here, and the recording app crashes.
 PRODUCT_VENDOR_PROPERTIES += debug.stagefright.c2inputsurface=-1

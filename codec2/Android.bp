@@ -20,21 +20,64 @@ rust_ffi_shared {
 }
 
 // Decodes a file into gralloc buffers through the bridge. Not in the image: for trying a driver.
+// With "gl" it also reads each picture as the GPU does (EGL dmabuf import), see gl_probe.
 cc_binary {
     name: "pc_vadec_try",
     vendor: true,
-    srcs: ["bridge/tools/pc_vadec_try.cpp"],
+    srcs: [
+        "bridge/tools/gl_probe.cpp",
+        "bridge/tools/pc_vadec_try.cpp",
+    ],
     local_include_dirs: ["bridge/include"],
     cflags: [
         "-Wall",
         "-Werror",
     ],
-    header_libs: ["libhardware_headers"],
+    header_libs: [
+        "gl_headers",
+        "libhardware_headers",
+    ],
     shared_libs: [
+        "libEGL",
+        "libGLESv3",
         "libcrypto",
+        "libnativewindow",
         "libpc_vadec",
         "libui",
         "libutils",
+    ],
+    enabled: false,
+    arch: {
+        x86_64: {
+            enabled: true,
+        },
+    },
+}
+
+// Decodes AV1 with the system's Codec2 decoder into an AImageReader, as Chrome does, and says whether
+// a picture changed while held (the AV1 check kit's "bq" mode, #472). Runs from the system, so the
+// whole path (BufferQueue, gralloc, the GPU's import) is the app's.
+cc_binary {
+    name: "pc_av1_bq_try",
+    system_ext_specific: true,
+    srcs: [
+        "bridge/tools/gl_probe.cpp",
+        "bridge/tools/pc_av1_bq_try.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    header_libs: [
+        "gl_headers",
+        "media_ndk_headers",
+    ],
+    shared_libs: [
+        "libEGL",
+        "libGLESv3",
+        "libcrypto",
+        "libmediandk",
+        "libnativewindow",
     ],
     enabled: false,
     arch: {
