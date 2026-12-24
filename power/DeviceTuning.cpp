@@ -7,6 +7,7 @@
 #include "Sysfs.h"
 
 #include <android-base/logging.h>
+#include <linux/input.h>
 
 #include <array>
 
@@ -100,19 +101,46 @@ bool hasKeyboardInterface(const std::string& device, const std::vector<std::stri
     return false;
 }
 
-// Whether the device has a boot mouse interface (HID class, protocol 2). A wireless mouse receiver
-// has one, and often a boot keyboard interface too (media and macro keys), so a keyboard interface
-// alone does not make it a keyboard: asleep after 3 s, the first move of the mouse lagged or was
-// lost (#416).
+// Whether the lowest word of a sysfs input bitmap ("properties", "capabilities/rel"), the last one
+// written, has the bit.
+bool hasLowBit(const std::string& bitmap, unsigned bit) {
+    const size_t space = bitmap.find_last_of(' ');
+    const std::string word = space == std::string::npos ? bitmap : bitmap.substr(space + 1);
+    if (word.empty()) return false;
+    return ((std::strtoull(word.c_str(), nullptr, 16) >> bit) & 1) != 0;
+}
+
+// Whether an input device of the interface moves a pointer: a touchpad (INPUT_PROP_POINTER) or a
+// mouse (REL_X). The HID devices of an interface are its "0003:VVVV:PPPP.NNNN" entries.
+bool hasPointerInput(const std::string& interfacePath) {
+    for (const std::string& hid : listDir(interfacePath)) {
+        if (hid.find(':') == std::string::npos) continue;
+        const std::string inputs = interfacePath + "/" + hid + "/input";
+        for (const std::string& input : listDir(inputs)) {
+            const std::string path = inputs + "/" + input;
+            if (hasLowBit(readValue(path + "/properties"), INPUT_PROP_POINTER) ||
+                hasLowBit(readValue(path + "/capabilities/rel"), REL_X)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Whether the device has a mouse or a touchpad: a boot mouse interface (HID class, protocol 2), or a
+// pointer on any of its HID interfaces. A wireless mouse receiver has a boot mouse, and often a boot
+// keyboard interface too (media and macro keys), so a keyboard interface alone does not make it a
+// keyboard: asleep after 3 s, the first move of the mouse lagged or was lost (#416). The ROG Flow
+// Z13's keyboard (0b05:1a30) has its touchpad on an interface that is no boot mouse: asleep, a
+// touch on the touchpad did not wake it, and the pointer stayed dead until something else woke the
+// keyboard (#486).
 bool hasMouseInterface(const std::string& device, const std::vector<std::string>& entries) {
     const std::string prefix = device + ":";
     for (const std::string& entry : entries) {
         if (entry.rfind(prefix, 0) != 0) continue;
         const std::string path = std::string(kUsbDevices) + "/" + entry;
-        if (readValue(path + "/bInterfaceClass") == "03" &&
-            readValue(path + "/bInterfaceProtocol") == "02") {
-            return true;
-        }
+        if (readValue(path + "/bInterfaceClass") != "03") continue;
+        if (readValue(path + "/bInterfaceProtocol") == "02" || hasPointerInput(path)) return true;
     }
     return false;
 }
@@ -256,10 +284,11 @@ void DeviceTuning::addUsbDevices(std::vector<Knob>& knobs) {
 // controller then reaches D3, which s2idle's deepest state (S0ix) needs, and it saves about 0.8 W.
 // The kernel only suspends an open HID device that may wake the system, so wakeup is turned on;
 // that is the usual meaning of a keyboard here. A device without a wakeup switch (no remote wakeup)
-// and every other HID device stay awake. So does a device with a mouse interface that is not a
+// and every other HID device stay awake. So does a device with a mouse or a touchpad that is not a
 // Surface cover: a mouse receiver with media keys looks like a keyboard too, and a mouse that
-// sleeps lags on its first move (#416). The cover's touchpad is a mouse interface as well, which is
-// why the cover is let through by what it is.
+// sleeps lags on its first move (#416); a keyboard with a touchpad, like the ROG Flow Z13's, may not
+// wake for a touch at all (#486). The cover's touchpad is a mouse interface as well, which is why
+// the cover is let through by what it is.
 void DeviceTuning::addUsbKeyboard(std::vector<Knob>& knobs, const std::string& entry,
                                   const std::vector<std::string>& entries) {
     const std::string base = std::string(kUsbDevices) + "/" + entry + "/power/";
