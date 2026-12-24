@@ -61,7 +61,10 @@ the storage: they write `/data/media/<userId>` through their own mount, past FUS
 attributes kept forever and a writeback cache, Files and every other app kept a file's old size, date and contents
 after a Linux app edited it (#486). Lookups and attributes now last one second, a changed size or date drops the
 file's cached pages (`AUTO_INVAL_DATA`) and the writeback cache is off, as on ARC; the cost is a lookup or getattr
-per path and second in use.
+per path and second in use. Apps may stat the volume root, `/storage/emulated` (`MediaProvider/0003`): kept forever,
+its attributes came from a system process's first stat, and with one second an app's stat got `ENOENT`, which made
+ExternalStorageProvider hide every file of the internal storage, so its root showed nothing in every file picker
+and in the Linux apps' open and save dialogs (#486). Listing it stays refused.
 Apps read and write `/sdcard` files straight on `/data/media` (FUSE passthrough, `persist.sys.fuse.passthrough.enable`
 in `device.mk`), not through the daemon one request at a time. MediaProvider speaks the upstream API (backing
 ids), but turns it on only where `/sys/fs/fuse/features/fuse_passthrough` reads `supported`, a mark of Android's
