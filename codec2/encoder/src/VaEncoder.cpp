@@ -360,7 +360,12 @@ bool VaEncoder::convertFrame(const pc_vaenc_frame &frame, VASurfaceID source, VA
     pipeline.surface = source;
     pipeline.surface_region = &source_region;
     pipeline.output_region = &target_region;
-    pipeline.output_background_color = 0xff000000;
+    // No background for i965: an opaque one makes it clear the whole target with the blitter first
+    // (i965_vpp_clear_surface), and on a Braswell that clear ran while the conversion was writing the
+    // frame. It treats the Y-tiled target as linear, so it blacked out the first tiles of the luma,
+    // the top of the picture, on some frames (#547). The region covers every pixel the stream shows;
+    // the columns and rows past it are cropped out by the SPS. Mesa's compositor keeps its black.
+    pipeline.output_background_color = device_->isMesa() ? 0xff000000 : 0;
     pipeline.surface_color_standard = VAProcColorStandardBT709;
     pipeline.output_color_standard = VAProcColorStandardBT709;
     bool is_nv12 = frame.format == PC_VAENC_NV12;
