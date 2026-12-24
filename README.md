@@ -1117,6 +1117,12 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `ctxsw timeout: fecs0 trace ... [ ... ]` (and one line per GPC) decodes the firmware's own trace word (`auto`,
   `save`, `load`, `chan`, `mmctx`, `strwait`, `wait`...) with the done bit it waits on, and `ctxsw timeout: fecs
   fuc` the registers each step polls (diagnostic only, same rate limit).
+  That trace shows FECS in the idle wait ctx_xfer starts with: it asked PGRAPH to go idle and some unit never
+  drains. `kernel/patches/0096` names it: `ctxsw timeout: gr busy [ ... ]` decodes PGRAPH's status bits with the
+  busy GPC and ROP masks, `fecs engine status` the FECS engine status and RED_SWITCH pause/power bits, `gr units
+  not empty [ ... ]` every hub unit that is not empty with its state (`rastwod=stalled`, `gpc1=quiescent`...),
+  and one set of lines per GPC (GPCCS status, idle state, RED_SWITCH, activity fields, each TPC) and per ROP
+  (activity, RED_SWITCH, CROP/ZROP status). Diagnostic only, same rate limit.
   nouveau maps a buffer in video memory for the CPU through a copy with rows as wide as the picture
   (6720 bytes for 1680 pixels) while the buffer's rows are 6912 bytes, and the software video encoder read the
   screen recording with the buffer's stride: diagonal streaks (#340). minigbm now hands a lock rows laid out with
