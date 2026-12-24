@@ -1,8 +1,11 @@
 #!/system/bin/sh
-# Firmware for Broadcom Wi-Fi cards that b43 drives (#367: Dell Latitude E6430, BCM43228, PCI 14e4:4359). b43 runs the
-# card's own processor with Broadcom's microcode, which Broadcom's license does not let anyone redistribute, so it is not
-# in the image: the PC downloads Broadcom's driver itself and cuts the firmware out of it, as Debian's and Ubuntu's
-# firmware-b43-installer do, and as pc-bt-firmware.sh does for Bluetooth patches. The files stay in
+# Firmware for Broadcom Wi-Fi cards that b43 drives (#367), such as the BCM43222 (PCI 14e4:4350, 14e4:4351). The
+# BCM43228 of the Dell Latitude E6430 (14e4:4359) that #367 was about, and the BCM43227 (14e4:4358), are wl's since #532
+# (kernel/patches/0011): b43 runs them only as 802.11g, without 802.11n and without their PHY's periodic calibration,
+# and Wi-Fi stayed at 1 to 12 Mbps. b43 runs the card's own processor with Broadcom's microcode, which Broadcom's
+# license does not let anyone redistribute, so it is not in the image: the PC downloads Broadcom's driver itself and
+# cuts the firmware out of it, as Debian's and Ubuntu's firmware-b43-installer do, and as pc-bt-firmware.sh does for
+# Bluetooth patches. The files stay in
 # /metadata/pc-firmware/b43 (the install folder, kept by updates). The kernel only looks in /vendor/firmware, which is
 # read-only: the store is bound over /vendor/firmware/b43, where the image has only the open OpenFWWF files (ucode5,
 # for the 802.11g cards of core revisions 5 to 10).

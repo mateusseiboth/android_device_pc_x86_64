@@ -1415,12 +1415,18 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   The ids are the table at the top of `pc_usb_modeswitch.c`. `pc-usb-modeswitch /dev/bus/usb/BBB/DDD` ejects one device.
 - **Broadcom Wi-Fi**: every family Linux can drive is in the image, each PCI id with exactly one driver. `brcmfmac`
   (PCIe, SDIO, USB; the firmware, NVRAM and CLM files of `brcm/` and `cypress/` come from linux-firmware),
-  `brcmsmac` (BCM4313, 43224, 43225), `b43` (BCM4306, 4318 with the open OpenFWWF firmware, and the 802.11n
-  BCM43227 and 43228, whose firmware the PC downloads, see below) and `b43legacy` (older cards) are in-tree modules. Broadcom's `wl` (broadcom-sta) is built out of tree by
+  `brcmsmac` (BCM4313, 43224, 43225), `b43` (BCM4306, 4318 with the open OpenFWWF firmware, and 802.11n cards
+  such as the BCM43222, whose firmware the PC downloads, see below) and `b43legacy` (older cards) are in-tree
+  modules. Broadcom's `wl` (broadcom-sta) is built out of tree by
   `kernel/build_wl.sh` for the cards nothing else runs: the 802.11ac BCM4352 (`14e4:43b1`, Dell DW1550) and
   BCM4360 (`14e4:43a0`, MacBooks), BCM4331, BCM43142, and the ssb BCM4311, BCM4312, BCM4321 and BCM4322, whose
-  b43 firmware cannot be shipped. `wl` runs in its cfg80211 mode, names its interface `wlan0`, and lists only
-  its own PCI ids; `kernel/patches/0011-*` takes those ids away from the `bcma` and `ssb` bridges, which
+  b43 firmware cannot be shipped. `wl` also drives the BCM43228 (`14e4:4359`, Dell Latitude E6430) and its
+  2.4 GHz version BCM43227 (`14e4:4358`) since #532: brcmsmac does not support them, and `b43` runs their N-PHY
+  (revision 16, radio 2057 revision 9) only as 802.11g (b43 has no 802.11n), without the PHY's periodic
+  calibration, which left the E6430 at 1 to 12 Mbps with beacon losses at -50 dBm. 802.11n does not allow
+  TKIP, so an access point that offers only WPA with TKIP gets 802.11g rates (54 Mbps) with any card (mac80211
+  logs `WEP/TKIP use, limiting to legacy`); WPA2 with AES on the router is the fix. `wl` runs in its cfg80211
+  mode, names its interface `wlan0`, and lists only its own PCI ids; `kernel/patches/0011-*` takes those ids away from the `bcma` and `ssb` bridges, which
   otherwise bind the card and leave it without a driver (#99). `wl` reports its scan results without the time
   it saw them, and Android drops results with no time as older than the scan: `kernel/patches/0015-*` makes
   cfg80211 stamp them when they arrive (#99). The tarball is downloaded from Broadcom and
@@ -1552,7 +1558,8 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   stays saved and now applies on top of the landscape one: set the screen back to its normal rotation once.
 
   **b43 firmware (#367).** `b43` drives the 802.11n Broadcom cards that stay on the `bcma` and `ssb` bridges, such as
-  the BCM43228 of the Dell Latitude E6430 (`14e4:4359`, 802.11 core revision 30, N-PHY), but runs them with Broadcom's
+  the BCM43222 (`14e4:4350`, N-PHY; the BCM43228 of the Dell Latitude E6430 that #367 was about is `wl`'s since
+  #532, above), but runs them with Broadcom's
   microcode, which cannot be shipped; the image only has OpenFWWF, which covers the 802.11g cores of revisions 5 to
   10. As the FaceTime HD camera and the Bluetooth patches, the PC fetches it itself, the way Debian's and Ubuntu's
   `firmware-b43-installer` do: `rootdir/pc-b43-firmware.sh` downloads

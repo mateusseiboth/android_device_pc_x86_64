@@ -137,7 +137,7 @@ service pc-ish-firmware /system/bin/sh /vendor/bin/pc-ish-firmware.sh download
     oneshot
     disabled
 
-# Firmware for Broadcom Wi-Fi cards b43 drives (#367, BCM43228 and others): Broadcom's license does not let it be shipped,
+# Firmware for Broadcom Wi-Fi cards b43 drives (#367, such as the BCM43222): Broadcom's license does not let it be shipped,
 # so the PC downloads Broadcom's driver and cuts the firmware out of it, as Debian's firmware-b43-installer does, once
 # the system is up and the network is not metered (rootdir/pc-b43-firmware.sh). Does nothing on other PCs.
 service pc-b43-firmware /system/bin/sh /vendor/bin/pc-b43-firmware.sh download
