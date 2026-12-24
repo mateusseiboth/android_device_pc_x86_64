@@ -1851,6 +1851,8 @@ static void mount_metadata(const struct options *o, struct plan *p)
 /* Ours, written in place of Android's arguments once the new data is mounted: /metadata is still to erase, with this
  * many attempts left. A file that will not go (exFAT, NTFS) would otherwise take Android's new /metadata at every boot. */
 #define ARG_METADATA_TRIES "--pc_metadata_tries="
+/* Ours too, next to --wipe_data while the wipe runs: the data image's size, which it keeps. */
+#define ARG_DATA_SIZE "--pc_data_size="
 #define METADATA_TRIES 3
 
 /* bootable/recovery/bootloader_message: at offset 0 of misc. */
@@ -1868,6 +1870,7 @@ struct reset_request {
 	int prompt;         /* --prompt_and_wipe_data: recovery would ask first */
 	int shutdown;       /* --shutdown_after: power off once done */
 	int metadata_tries; /* ARG_METADATA_TRIES: the data is new, /metadata still to erase */
+	uint64_t data_size; /* ARG_DATA_SIZE: the data image's size when the wipe started */
 };
 
 static void ask_wipe(struct reset_request *r, const char *unused) { (void)unused; r->wipe = 1; }
@@ -1880,6 +1883,8 @@ static void ask_metadata(struct reset_request *r, const char *value)
 	r->metadata_tries = tries > 0 && tries <= METADATA_TRIES ? tries : 0;
 }
 
+static void ask_data_size(struct reset_request *r, const char *value) { r->data_size = strtoull(value, NULL, 10); }
+
 /* An argument ending in '=' takes a value. */
 static const struct {
 	const char *arg;
@@ -1890,6 +1895,7 @@ static const struct {
 	{ "--prompt_and_wipe_data", ask_prompt },
 	{ "--shutdown_after", ask_shutdown },
 	{ ARG_METADATA_TRIES, ask_metadata },
+	{ ARG_DATA_SIZE, ask_data_size },
 };
 
 struct misc {
@@ -2030,10 +2036,14 @@ static int write_recovery_message(const struct misc *m, const char *args)
 }
 
 /* Written again in our words before anything is erased: a misc.img that takes no writes would keep the request after
- * the wipe and erase the new data at every boot, so nothing is erased unless this write passed. */
-static int keep_wipe_step(const struct misc *m)
+ * the wipe and erase the new data at every boot, so nothing is erased unless this write passed. It also keeps the data
+ * image's size (free_old_blocks). */
+static int keep_wipe_step(const struct misc *m, uint64_t size)
 {
-	return write_recovery_message(m, m->req.shutdown ? "--wipe_data\n--shutdown_after\n" : "--wipe_data\n");
+	char args[128];
+	snprintf(args, sizeof args, "--wipe_data\n" ARG_DATA_SIZE "%llu\n%s", (unsigned long long)size,
+		 m->req.shutdown ? "--shutdown_after\n" : "");
+	return write_recovery_message(m, args);
 }
 
 static void keep_metadata_step(struct misc *m)
@@ -2059,26 +2069,34 @@ static int read_template_size(const char *template, uint64_t *size)
 	return ok ? 0 : -1;
 }
 
-static int write_zeros(int fd, uint64_t len)
+static uint64_t max_u64(uint64_t a, uint64_t b) { return a > b ? a : b; }
+
+/* Every old block of the file goes. Where the file system punches holes (ext4, btrfs, f2fs, as recovery discards a
+ * partition) they are freed in place. Elsewhere (FAT, exFAT, NTFS) the file is cut to nothing and grown again to its
+ * size, as the installer makes a new data.img: exFAT and NTFS then read the new room as zeros without writing it, and
+ * FAT writes the zeros itself, which takes as long as making the file did. Either way nothing of the old data, which
+ * is not encrypted on those, can be read through the file any more. The size to keep comes from the message
+ * (ARG_DATA_SIZE), so a power cut between the cut and the growth leaves no smaller data.img. */
+static int free_old_blocks(const char *image, int fd, uint64_t now, uint64_t size)
 {
-	static const char zeros[1 << 20];
-	for (uint64_t off = 0; off < len;) {
-		size_t n = len - off < sizeof zeros ? (size_t)(len - off) : sizeof zeros;
-		if (pwrite(fd, zeros, n, (off_t)off) != (ssize_t)n)
-			return -1;
-		off += n;
+	if (now && !fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, (off_t)now)) {
+		say("factory reset: %s (%llu MB): old blocks freed", image, (unsigned long long)(now / MIB));
+		return now < size && ftruncate(fd, (off_t)size) ? -1 : 0;
 	}
-	return 0;
+	/* Shown on the screen: on FAT the wait can be minutes and nothing else moves. */
+	tell("Erasing all data. On some disks this takes a few minutes, please wait.");
+	say("factory reset: %s (%llu MB): no holes on this file system, the file is emptied and made again at %llu MB",
+	    image, (unsigned long long)(now / MIB), (unsigned long long)(size / MIB));
+	return ftruncate(fd, 0) || ftruncate(fd, (off_t)size) ? -1 : 0;
 }
 
 /* A data image is formatted where it is, never deleted and made again: a folder without data.img would boot from a
- * userdata/ folder after a power cut. Its old blocks are freed where the file system punches holes (ext4, btrfs,
- * f2fs, as recovery discards a partition); elsewhere (FAT, exFAT, NTFS) the room of the new file system is zeroed
- * first. Then the empty ext4 of the persistent live data (PERSIST_TEMPLATE: verity and encrypt, like the installer's
- * data.img) goes at its start, and grows to the whole file once mounted (grow_data_image). Encrypted data needs
- * nothing more: its keys were in the old file system, and the new one is encrypted again on the first start when the
- * install asked for it (pc-encrypt, rootdir/pc-crypto.sh). */
-static int format_data_image(const char *image)
+ * userdata/ folder after a power cut. Its old blocks go first (free_old_blocks). Then the empty ext4 of the persistent
+ * live data (PERSIST_TEMPLATE: verity and encrypt, like the installer's data.img) goes at its start, and grows to the
+ * whole file once mounted (grow_data_image). Encrypted data needs nothing more: its keys were in the old file system,
+ * and the new one is encrypted again on the first start when the install asked for it (pc-encrypt,
+ * rootdir/pc-crypto.sh). */
+static int format_data_image(const char *image, uint64_t size)
 {
 	struct stat st;
 	uint64_t fs_size = 0, written = 0;
@@ -2089,12 +2107,9 @@ static int format_data_image(const char *image)
 			close(fd);
 		return -1;
 	}
-	uint64_t size = (uint64_t)st.st_size;
-	int punched = size && !fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, (off_t)size);
-	say("factory reset: %s (%llu MB): old blocks %s", image, (unsigned long long)(size / MIB),
-	    punched ? "freed" : "kept, the new file system's room zeroed");
-	int ok = (punched || !write_zeros(fd, fs_size)) && !write_template(PERSIST_TEMPLATE, fd, &written) &&
-		 (size >= fs_size || !ftruncate(fd, (off_t)fs_size)) && !fsync(fd);
+	uint64_t now = (uint64_t)st.st_size;
+	int ok = !free_old_blocks(image, fd, now, max_u64(max_u64(now, size), fs_size)) &&
+		 !write_template(PERSIST_TEMPLATE, fd, &written) && !fsync(fd);
 	int err = errno;
 	close(fd);
 	if (ok)
@@ -2140,8 +2155,9 @@ static int empty_folder(const char *dir, int (*keep)(const char *))
 	return failed ? -1 : 0;
 }
 
-static int empty_data_folder(const char *dir)
+static int empty_data_folder(const char *dir, uint64_t unused)
 {
+	(void)unused;
 	int failed = empty_folder(dir, keep_nothing);
 	say(failed ? "factory reset: %s not fully emptied" : "factory reset: %s emptied", dir);
 	return failed;
@@ -2150,31 +2166,34 @@ static int empty_data_folder(const char *dir)
 /* metadata.img is made again from its template (as .tmp, then renamed over it). The metadata/ folder loses all but
  * what is ours: the aconfig flags, apexd's sessions, vold's checkpoint and pc-ksu.off go, as recovery's format of
  * /metadata would take them. */
-static int remake_metadata_image(const char *image)
+static int remake_metadata_image(const char *image, uint64_t unused)
 {
+	(void)unused;
 	int failed = create_metadata_image(image);
 	say(failed ? "factory reset: %s kept as it was" : "factory reset: %s made again", image);
 	return failed;
 }
 
-static int empty_metadata_folder(const char *dir)
+static int empty_metadata_folder(const char *dir, uint64_t unused)
 {
+	(void)unused;
 	int failed = empty_folder(dir, is_kept_metadata);
 	say(failed ? "factory reset: %s not fully emptied" : "factory reset: %s emptied, logs, firmware and choices kept",
 	    dir);
 	return failed;
 }
 
-static int keep_ram(const char *unused)
+static int keep_ram(const char *unused, uint64_t no_size)
 {
 	(void)unused;
+	(void)no_size;
 	say("factory reset: this part is in RAM, nothing to erase");
 	return 0;
 }
 
 struct wiper {
 	const char *kind;
-	int (*wipe)(const char *);
+	int (*wipe)(const char *path, uint64_t size); /* size: what a data image keeps */
 };
 
 static const struct wiper DATA_WIPERS[] = {
@@ -2189,11 +2208,11 @@ static const struct wiper METADATA_WIPERS[] = {
 	{ "tmpfs", keep_ram },
 };
 
-static int wipe_with(const struct wiper *wipers, size_t count, const char *kind, const char *path)
+static int wipe_with(const struct wiper *wipers, size_t count, const char *kind, const char *path, uint64_t size)
 {
 	for (size_t i = 0; i < count; i++)
 		if (!strcmp(kind, wipers[i].kind))
-			return wipers[i].wipe(path);
+			return wipers[i].wipe(path, size);
 	say("factory reset: no way to erase %s (%s)", path, kind);
 	return -1;
 }
@@ -2210,12 +2229,25 @@ static void find_data_to_wipe(const struct options *o, const struct plan *p, con
 		snprintf(path, len, "%s/%s", p->root, p->data);
 }
 
+/* A data image keeps its size, or the one the message noted when an earlier start of this wipe was cut short (no
+ * larger than the file and the free room around it: a size the disk cannot hold would stop every boot). */
+static uint64_t data_size_to_keep(const char *kind, const char *data, uint64_t noted)
+{
+	struct stat st;
+	struct statfs fs;
+	if (strcmp(kind, "img") || stat(data, &st))
+		return 0;
+	uint64_t now = (uint64_t)st.st_size;
+	uint64_t room = statfs(data, &fs) ? 0 : (uint64_t)fs.f_bavail * (uint64_t)fs.f_bsize;
+	return noted > now && noted - now <= room ? noted : now;
+}
+
 static void wipe_metadata(const struct plan *p, struct misc *m, int tries)
 {
 	char metadata[PATH_MAX * 3];
 	snprintf(metadata, sizeof metadata, "%s/%s", p->root, p->metadata);
 	int failed = wipe_with(METADATA_WIPERS, sizeof METADATA_WIPERS / sizeof *METADATA_WIPERS, p->metadata_kind,
-			       metadata);
+			       metadata, 0);
 	m->ran = 1;
 	m->metadata_left = failed ? tries - 1 : 0;
 	if (failed && m->metadata_left)
@@ -2233,13 +2265,14 @@ static void wipe_everything(const struct options *o, const struct plan *p, struc
 	const char *kind;
 	char data[PATH_MAX * 3];
 	find_data_to_wipe(o, p, &kind, data, sizeof data);
-	if (keep_wipe_step(m)) {
+	uint64_t size = data_size_to_keep(kind, data, m->req.data_size);
+	if (keep_wipe_step(m, size)) {
 		say("factory reset: misc.img takes no writes, so nothing is erased");
 		return;
 	}
 	say("factory reset: erasing the user data and /metadata, as Settings asked");
 	m->ran = 1;
-	m->data_erased = !wipe_with(DATA_WIPERS, sizeof DATA_WIPERS / sizeof *DATA_WIPERS, kind, data);
+	m->data_erased = !wipe_with(DATA_WIPERS, sizeof DATA_WIPERS / sizeof *DATA_WIPERS, kind, data, size);
 	if (m->data_erased)
 		wipe_metadata(p, m, METADATA_TRIES);
 	else

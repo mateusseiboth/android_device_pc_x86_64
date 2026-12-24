@@ -394,15 +394,22 @@ setup BCB", and nothing happened.
   uncrypt, init and vold write the message as on any Android device. A persistent live stick keeps it in
   `LineageOS/misc.img`, next to `userdata.img`; the live ISO in RAM, where the restart alone starts a new session.
 - **The wipe.** On the next boot pc-init reads the message before anything mounts the data. With `--wipe_data` (or
-  `--wipe_ab`) it does what recovery would: `data.img` (or the persistent stick's `userdata.img`) is formatted in place
-  with the empty ext4 of `persist/userdata.pcx` (verity and encrypt, like the installer's), after freeing its old
-  blocks where the file system can punch holes (zeroing the start elsewhere), and grows back to the file's size once
-  mounted (pc-init grows `data.img` on every boot, as it does the stick's `userdata.img`, so a resize that failed is
-  tried again on the next one); a `userdata/` folder is emptied; `metadata.img` is made again from `persist/metadata.pcx`, and a `metadata/`
-  folder loses everything except `pc-logs`, `pc-firmware` and `pc-encrypt`. The system, `system.old`, the add-ons, the
-  patches, the boot logs, the install id and the startup menu stay. Encrypted data needs no keys to go: the new data
-  is encrypted again on its first start when the install asked for it (`pc-encrypt`, see Data encryption).
-  `--shutdown_after` powers the PC off at the end, as recovery would.
+  `--wipe_ab`) it does what recovery would: `data.img` (or the persistent stick's `userdata.img`) is formatted in
+  place with the empty ext4 of `persist/userdata.pcx` (verity and encrypt, like the installer's), after freeing all
+  its old blocks, and grows back to the file's size once mounted (pc-init grows `data.img` on every boot, as it does
+  the stick's `userdata.img`, so a resize that failed is tried again on the next one); a `userdata/` folder is
+  emptied; `metadata.img` is made again from `persist/metadata.pcx`, and a `metadata/` folder loses everything except
+  `pc-logs`, `pc-firmware` and `pc-encrypt`. The system, `system.old`, the add-ons, the patches, the boot logs, the
+  install id and the startup menu stay. Encrypted data needs no keys to go: the new data is encrypted again on its
+  first start when the install asked for it (`pc-encrypt`, see Data encryption). `--shutdown_after` powers the PC off
+  at the end, as recovery would.
+- **The old blocks.** On ext4, btrfs and f2fs pc-init punches holes over the whole file, as recovery discards a
+  partition. FAT, exFAT and NTFS punch no holes, so there the file is cut to nothing and grown back to its size, as the
+  installer makes a new `data.img`: exFAT and NTFS read the new room as zeros without writing it (fast), FAT writes the
+  zeros itself (as slow as making the file; the screen says to wait). Nothing of the old data can then be read through
+  the file. The freed clusters keep their old bytes on the disk until something reuses them, as with any deleted file,
+  so unencrypted data on those disks is not erased against disk recovery tools. The size to keep is noted in the
+  message first (`--pc_data_size=`), so a power cut between the cut and the growth leaves no smaller `data.img`.
 - **Then** the message is cleared and the system starts as new, into the first-run setup. Before erasing anything
   pc-init writes the request back to `misc.img` in its own words, and erases nothing when that write fails, so a
   `misc.img` that takes no writes can never repeat the wipe. The request goes once the new data is mounted and before
