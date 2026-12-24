@@ -1647,6 +1647,16 @@ static void grow_data_image(const char *image)
 		close(fd);
 }
 
+/* An installed data image (data.img) on /data. */
+static void grow_installed_data(const struct options *o, const struct plan *p)
+{
+	char image[PATH_MAX * 3];
+	if (o->live || strcmp(p->data_kind, "img"))
+		return;
+	snprintf(image, sizeof image, "%s/%s", p->root, p->data);
+	grow_data_image(image);
+}
+
 static int prepare_persist_data(struct plan *p)
 {
 	if (mount(NULL, SRC_MOUNT, NULL, MS_REMOUNT, NULL)) {
@@ -1823,16 +1833,22 @@ static void mount_metadata(const struct options *o, struct plan *p)
  * to a loop device and makes /dev/block/by-name/misc for it before Android starts. On the next boot it reads the
  * message before anything mounts the data and does what recovery would: --wipe_data (and --wipe_ab) formats the user
  * data and /metadata; the system, the add-ons, the patches, the boot logs, the firmware downloaded on this PC, the
- * choice to encrypt and the install id stay. The message is cleared once the new data is mounted, so a power cut in
- * the middle starts the wipe again. Every other message (`adb reboot recovery` or bootloader, --prompt_and_wipe_data
- * from RescueParty or a failed encryption setup, which asks the person first) is logged and cleared: there is no
- * recovery to run it, and nothing is erased without the person's request. */
+ * choice to encrypt and the install id stay. The wipe request goes once the new data is mounted, before Android starts
+ * on it, so a power cut in the middle starts the wipe again but data Android used is never erased twice. When only
+ * /metadata could not be erased, the message keeps that step alone for the next starts (METADATA_TRIES in all). Every
+ * other message (`adb reboot recovery` or bootloader, --prompt_and_wipe_data from RescueParty or a failed encryption
+ * setup, which asks the person first) is logged and cleared: there is no recovery to run it, and nothing is erased
+ * without the person's request. */
 #define MISC_IMAGE "misc.img"
 #define MISC_RAM_IMAGE "/misc.img"
 #define MISC_BYTES MIB
 #define MISC_NODE_DIR "/dev/block/by-name"
 #define MISC_NODE MISC_NODE_DIR "/misc"
 #define BCB_RECOVERY "boot-recovery"
+/* Ours, written in place of Android's arguments once the new data is mounted: /metadata is still to erase, with this
+ * many attempts left. A file that will not go (exFAT, NTFS) would otherwise take Android's new /metadata at every boot. */
+#define ARG_METADATA_TRIES "--pc_metadata_tries="
+#define METADATA_TRIES 3
 
 /* bootable/recovery/bootloader_message: at offset 0 of misc. */
 struct bootloader_message {
@@ -1844,30 +1860,42 @@ struct bootloader_message {
 };
 
 struct reset_request {
-	int pending;  /* the message holds a command */
-	int wipe;     /* --wipe_data, --wipe_ab */
-	int prompt;   /* --prompt_and_wipe_data: recovery would ask first */
-	int shutdown; /* --shutdown_after: power off once done */
+	int pending;        /* the message holds a command */
+	int wipe;           /* --wipe_data, --wipe_ab */
+	int prompt;         /* --prompt_and_wipe_data: recovery would ask first */
+	int shutdown;       /* --shutdown_after: power off once done */
+	int metadata_tries; /* ARG_METADATA_TRIES: the data is new, /metadata still to erase */
 };
 
-static void ask_wipe(struct reset_request *r) { r->wipe = 1; }
-static void ask_prompt(struct reset_request *r) { r->prompt = 1; }
-static void ask_shutdown(struct reset_request *r) { r->shutdown = 1; }
+static void ask_wipe(struct reset_request *r, const char *unused) { (void)unused; r->wipe = 1; }
+static void ask_prompt(struct reset_request *r, const char *unused) { (void)unused; r->prompt = 1; }
+static void ask_shutdown(struct reset_request *r, const char *unused) { (void)unused; r->shutdown = 1; }
 
+static void ask_metadata(struct reset_request *r, const char *value)
+{
+	int tries = atoi(value);
+	r->metadata_tries = tries > 0 && tries <= METADATA_TRIES ? tries : 0;
+}
+
+/* An argument ending in '=' takes a value. */
 static const struct {
 	const char *arg;
-	void (*apply)(struct reset_request *);
+	void (*apply)(struct reset_request *, const char *value);
 } RECOVERY_ARGS[] = {
 	{ "--wipe_data", ask_wipe },
 	{ "--wipe_ab", ask_wipe },
 	{ "--prompt_and_wipe_data", ask_prompt },
 	{ "--shutdown_after", ask_shutdown },
+	{ ARG_METADATA_TRIES, ask_metadata },
 };
 
 struct misc {
 	char path[PATH_MAX * 2]; /* empty when there is none */
 	dev_t dev;               /* the loop device Android gets, 0 when none */
 	struct reset_request req;
+	int ran;                 /* a wipe ran on this boot: finish_factory_reset settles the message */
+	int data_erased;         /* and it erased the user data */
+	int metadata_left;       /* attempts left at /metadata after this boot, 0 when done or given up */
 };
 
 static int create_misc_image(const char *path)
@@ -1920,6 +1948,14 @@ static void flatten_args(const char *args, char *out, size_t len)
 		*c = *c == '\n' ? ' ' : *c;
 }
 
+/* The value of `arg` when it is `name` (an empty one when `name` takes none), NULL when it is not. */
+static const char *match_arg(const char *arg, const char *name)
+{
+	size_t len = strlen(name);
+	int takes_value = len && name[len - 1] == '=';
+	return (takes_value ? strncmp(arg, name, len) : strcmp(arg, name)) ? NULL : arg + len;
+}
+
 static void read_reset_request(const struct bootloader_message *bcb, struct reset_request *r)
 {
 	char command[sizeof bcb->command + 1], args[sizeof bcb->recovery + 1], line[sizeof args];
@@ -1933,9 +1969,11 @@ static void read_reset_request(const struct bootloader_message *bcb, struct rese
 	if (strcmp(command, BCB_RECOVERY))
 		return;
 	for (char *save = NULL, *arg = strtok_r(args, "\n", &save); arg; arg = strtok_r(NULL, "\n", &save))
-		for (size_t i = 0; i < sizeof RECOVERY_ARGS / sizeof *RECOVERY_ARGS; i++)
-			if (!strcmp(arg, RECOVERY_ARGS[i].arg))
-				RECOVERY_ARGS[i].apply(r);
+		for (size_t i = 0; i < sizeof RECOVERY_ARGS / sizeof *RECOVERY_ARGS; i++) {
+			const char *value = match_arg(arg, RECOVERY_ARGS[i].arg);
+			if (value)
+				RECOVERY_ARGS[i].apply(r, value);
+		}
 }
 
 static void open_misc(const struct options *o, const struct plan *p, struct misc *m)
@@ -1959,17 +1997,51 @@ static void open_misc(const struct options *o, const struct plan *p, struct misc
 }
 
 /* Only the message itself: the rest of misc belongs to misctrl and mtectrl. */
+static int put_bootloader_message(const struct misc *m, const struct bootloader_message *bcb)
+{
+	int fd = open(m->path, O_WRONLY | O_CLOEXEC);
+	int ok = fd >= 0 && pwrite(fd, bcb, sizeof *bcb, 0) == (ssize_t)sizeof *bcb && !fsync(fd);
+	if (!ok)
+		say("cannot write the bootloader message in %s: %s", m->path, strerror(errno));
+	if (fd >= 0)
+		close(fd);
+	return ok ? 0 : -1;
+}
+
 static void clear_bootloader_message(struct misc *m)
 {
 	static const struct bootloader_message empty;
-	int fd = open(m->path, O_WRONLY | O_CLOEXEC);
-	int ok = fd >= 0 && pwrite(fd, &empty, sizeof empty, 0) == (ssize_t)sizeof empty && !fsync(fd);
-	if (ok)
+	if (!put_bootloader_message(m, &empty))
 		say("bootloader message cleared");
-	else
-		say("cannot clear the bootloader message in %s: %s", m->path, strerror(errno));
-	if (fd >= 0)
-		close(fd);
+	m->req = (struct reset_request){ 0 };
+}
+
+/* A recovery message of our own: `boot-recovery` and these arguments. */
+static int write_recovery_message(const struct misc *m, const char *args)
+{
+	struct bootloader_message bcb;
+	memset(&bcb, 0, sizeof bcb);
+	memcpy(bcb.command, BCB_RECOVERY, sizeof BCB_RECOVERY);
+	snprintf(bcb.recovery, sizeof bcb.recovery, "recovery\n%s", args);
+	return put_bootloader_message(m, &bcb);
+}
+
+/* Written again in our words before anything is erased: a misc.img that takes no writes would keep the request after
+ * the wipe and erase the new data at every boot, so nothing is erased unless this write passed. */
+static int keep_wipe_step(const struct misc *m)
+{
+	return write_recovery_message(m, m->req.shutdown ? "--wipe_data\n--shutdown_after\n" : "--wipe_data\n");
+}
+
+static void keep_metadata_step(struct misc *m)
+{
+	char args[64];
+	snprintf(args, sizeof args, ARG_METADATA_TRIES "%d\n", m->metadata_left);
+	if (write_recovery_message(m, args)) {
+		clear_bootloader_message(m);
+		return;
+	}
+	say("bootloader message: only /metadata is left to erase, %d more tries", m->metadata_left);
 	m->req = (struct reset_request){ 0 };
 }
 
@@ -2135,46 +2207,77 @@ static void find_data_to_wipe(const struct options *o, const struct plan *p, con
 		snprintf(path, len, "%s/%s", p->root, p->data);
 }
 
-/* Before the data is mounted. 1 when the data was wiped: the message is then cleared once the new data is mounted
- * (finish_factory_reset); after a failure it stays, and the next start tries again. */
-static int apply_factory_reset(const struct options *o, const struct plan *p, struct misc *m)
+static void wipe_metadata(const struct plan *p, struct misc *m, int tries)
 {
-	if (!m->req.pending)
-		return 0;
-	if (!m->req.wipe) {
-		say(m->req.prompt ? "factory reset: Android asked to offer erasing the data; there is no recovery to ask "
-				    "in, so nothing is erased"
-				  : "there is no recovery on this system: the bootloader message is dropped");
-		clear_bootloader_message(m);
-		return 0;
-	}
-	const char *kind;
-	char data[PATH_MAX * 3], metadata[PATH_MAX * 3];
-	find_data_to_wipe(o, p, &kind, data, sizeof data);
+	char metadata[PATH_MAX * 3];
 	snprintf(metadata, sizeof metadata, "%s/%s", p->root, p->metadata);
-	say("factory reset: erasing the user data and /metadata, as Settings asked");
-	int failed = wipe_with(DATA_WIPERS, sizeof DATA_WIPERS / sizeof *DATA_WIPERS, kind, data);
-	failed |= wipe_with(METADATA_WIPERS, sizeof METADATA_WIPERS / sizeof *METADATA_WIPERS, p->metadata_kind,
-			    metadata);
-	sync();
-	if (failed)
-		say("factory reset: not finished; the next start tries again");
-	return !failed;
+	int failed = wipe_with(METADATA_WIPERS, sizeof METADATA_WIPERS / sizeof *METADATA_WIPERS, p->metadata_kind,
+			       metadata);
+	m->ran = 1;
+	m->metadata_left = failed ? tries - 1 : 0;
+	if (failed && m->metadata_left)
+		say("factory reset: /metadata not fully erased; the next %d starts try again", m->metadata_left);
+	else if (failed)
+		say("factory reset: /metadata not fully erased; no more tries, the system starts with what is left");
 }
 
-/* After the new data is mounted: an installed data image grows to its file (the persistent live one grows on every
- * boot, prepare_persist_data), the message goes, and --shutdown_after powers off as recovery would. */
-static void finish_factory_reset(const struct options *o, const struct plan *p, struct misc *m, int wiped)
+/* The data first, then /metadata. When the data could not be erased /metadata stays as it is: if the old data still
+ * mounts, Android starts on it as before and the request goes (finish_factory_reset), so it is never carried out on a
+ * later boot, after the person has used the system again; if it does not mount, the boot stops and the next one tries
+ * again. */
+static void wipe_everything(const struct options *o, const struct plan *p, struct misc *m)
 {
-	if (!wiped)
+	const char *kind;
+	char data[PATH_MAX * 3];
+	find_data_to_wipe(o, p, &kind, data, sizeof data);
+	if (keep_wipe_step(m)) {
+		say("factory reset: misc.img takes no writes, so nothing is erased");
 		return;
-	char image[PATH_MAX * 3];
-	snprintf(image, sizeof image, "%s/%s", p->root, p->data);
-	if (!o->live && !strcmp(p->data_kind, "img"))
-		grow_data_image(image);
-	int shutdown = m->req.shutdown;
+	}
+	say("factory reset: erasing the user data and /metadata, as Settings asked");
+	m->ran = 1;
+	m->data_erased = !wipe_with(DATA_WIPERS, sizeof DATA_WIPERS / sizeof *DATA_WIPERS, kind, data);
+	if (m->data_erased)
+		wipe_metadata(p, m, METADATA_TRIES);
+	else
+		say("factory reset: the user data could not be erased; /metadata is kept with it, and if the old data mounts "
+		    "the request goes, to be asked again in Settings");
+	sync();
+}
+
+/* Before the data is mounted. */
+static void apply_factory_reset(const struct options *o, const struct plan *p, struct misc *m)
+{
+	if (!m->req.pending)
+		return;
+	if (m->req.wipe) {
+		wipe_everything(o, p, m);
+		return;
+	}
+	if (m->req.metadata_tries) {
+		say("factory reset: the user data is new, erasing /metadata again");
+		wipe_metadata(p, m, m->req.metadata_tries);
+		sync();
+		return;
+	}
+	say(m->req.prompt ? "factory reset: Android asked to offer erasing the data; there is no recovery to ask in, so "
+			    "nothing is erased"
+			  : "there is no recovery on this system: the bootloader message is dropped");
 	clear_bootloader_message(m);
-	say("factory reset: done, the system starts as new");
+}
+
+/* Once the data is mounted, before Android starts on it: the wipe request goes, so data Android used is never
+ * erased again, and only a /metadata step with tries left stays. --shutdown_after powers off as recovery would. */
+static void finish_factory_reset(struct misc *m)
+{
+	if (!m->ran)
+		return;
+	int shutdown = m->data_erased && m->req.shutdown;
+	if (m->metadata_left)
+		keep_metadata_step(m);
+	else
+		clear_bootloader_message(m);
+	say(m->data_erased ? "factory reset: done, the system starts as new" : "factory reset: finished for this boot");
 	if (!shutdown)
 		return;
 	say("factory reset: powering off, as asked");
@@ -3404,10 +3507,12 @@ static int stage1(void)
 	describe_layers(&p, layers, sizeof layers);
 	struct misc misc;
 	open_misc(&o, &p, &misc);
-	int wiped = apply_factory_reset(&o, &p, &misc);
+	apply_factory_reset(&o, &p, &misc);
 	if (mount_data(&o, &p))
 		halt_with("cannot mount the user data");
-	finish_factory_reset(&o, &p, &misc, wiped);
+	if (misc.data_erased)
+		grow_installed_data(&o, &p);
+	finish_factory_reset(&misc);
 	drop_stale_decompressed_apexes();
 	recover_decompressed_apexes(&o);
 	mount_metadata(&o, &p);

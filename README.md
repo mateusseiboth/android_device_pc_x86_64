@@ -402,8 +402,14 @@ setup BCB", and nothing happened.
   patches, the boot logs, the install id and the startup menu stay. Encrypted data needs no keys to go: the new data
   is encrypted again on its first start when the install asked for it (`pc-encrypt`, see Data encryption).
   `--shutdown_after` powers the PC off at the end, as recovery would.
-- **Then** the message is cleared and the system starts as new, into the first-run setup. It is cleared only once the
-  new data is mounted, so a power cut during the wipe makes the next boot start it again.
+- **Then** the message is cleared and the system starts as new, into the first-run setup. Before erasing anything
+  pc-init writes the request back to `misc.img` in its own words, and erases nothing when that write fails, so a
+  `misc.img` that takes no writes can never repeat the wipe. The request goes once the new data is mounted and before
+  Android starts on it: a power cut during the wipe makes the next boot start it again, and data Android has used is
+  never erased by the same request. When only `/metadata` could not be erased (no room for the new `metadata.img`, a
+  file that will not go on exFAT or NTFS), the message keeps that step alone, `--pc_metadata_tries=N`, and the next
+  boots erase `/metadata` again, three tries in all, without touching the new data. When the data itself could not be
+  erased and the old data still mounts, `/metadata` is kept, the request goes and Android starts as before.
 - **Other messages** are logged and cleared, and nothing is erased: `adb reboot recovery`, `adb reboot bootloader`,
   a quiescent reboot, and `--prompt_and_wipe_data` (RescueParty's last step, or a failed encryption setup), for which
   recovery would first ask the person.
