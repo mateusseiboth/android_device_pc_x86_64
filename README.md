@@ -1076,6 +1076,14 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `pm list features | grep vulkan` lists `android.hardware.vulkan.version` and `android.hardware.vulkan.level`.
   Apps made for Vulkan 1.0 (Payback 3) crashed setting up their swapchain: Android's loader asked about the R8G8B8
   format through a function a 1.0 instance does not have (frameworks/native, #378).
+  On Intel Gen7 and Gen8 (hasvk: Ivy Bridge, Haswell, Broadwell) the images of a swapchain created with
+  `VK_SWAPCHAIN_CREATE_DEFERRED_MEMORY_ALLOCATION_BIT_EXT`, which ANGLE uses, get their layout from the gralloc buffer
+  they are bound to. hasvk laid them out on its own and refused the buffer, so every game that asks for ANGLE stayed
+  black (Subway Surfers) or closed at its first frame with `Failed to set damage region ... EGL_BAD_ACCESS` (Hill
+  Climb Racing 1 and 2, #454). Check: no `vulkan: failed to do deferred gralloc buffer bind` in logcat.
+- **RGB565 with stencil on crocus** (#454): from Sandy Bridge on, crocus offers RGB565 EGL configs with depth 24 and
+  stencil 8, as i965 did. Before, RGB565 came only with depth 16 and no stencil, and Cocos2d-x 2 games (Geometry Dash
+  Lite) closed with `IllegalArgumentException: No config chosen`.
 - **NVIDIA** (nouveau, #257): Vulkan runs on NVK from Turing (RTX 20, GTX 16) on. `vulkan_pc.c` asks the render node
   for nouveau's chipset (`NOUVEAU_GETPARAM_CHIPSET_ID`, 0x160 and up); older GeForce cards (Tesla to Volta) keep
   nouveau's OpenGL and no Vulkan, so `pc-drivers.sh` takes the Vulkan features away there as before. Turing and
