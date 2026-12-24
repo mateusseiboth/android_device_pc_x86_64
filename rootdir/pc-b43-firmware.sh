@@ -213,7 +213,9 @@ b43_cores() {
         driver=$(readlink "$dev/driver" 2> /dev/null)
         [ -z "$driver" ] || [ "${driver##*/}" = b43 ] || continue
         # A case pattern taken from a variable is still a pattern: bcma:m04BFid0812rev1Ecl* matches the core's alias.
-        while read -r pattern; do
+        # Through a pipe, not a here-document: sh writes that to /data/local, which an encrypted /data cannot take at
+        # post-fs (pc-ish-firmware.sh, #448).
+        printf '%s\n' "$patterns" | while read -r pattern; do
             case $alias in
                 $pattern)
                     rev=${alias##*rev}
@@ -221,9 +223,7 @@ b43_cores() {
                     break
                     ;;
             esac
-        done <<ENDPATTERNS
-$patterns
-ENDPATTERNS
+        done
     done
 }
 
@@ -290,13 +290,11 @@ fetch() {
     note "driver checked, cutting the firmware"
     rm -rf "$store.new"
     mkdir -p "$store.new" || { note "cannot write ${store%/*}"; rm -rf "$work"; return 1; }
-    while read -r name offset length type; do
+    printf '%s\n' "$TABLE" | while read -r name offset length type; do
         [ -n "$name" ] || continue
         cut_file "$work/wl_apsta.o" "$store.new" "$name" "$offset" "$length" "$type" ||
             { note "$name: unknown type $type"; break; }
-    done <<ENDTABLE
-$TABLE
-ENDTABLE
+    done
     rm -rf "$work"
     is_complete "$store.new" || { note "the cut firmware does not match b43-fwcutter's, not installed"; rm -rf "$store.new"; return 1; }
     chmod 0755 "$store.new" && chmod 0644 "$store.new"/*.fw && rm -rf "$store" && mv "$store.new" "$store" ||

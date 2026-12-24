@@ -1476,7 +1476,11 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
     (only the loader's ishtp client, `{C804D06A-...}`, is on the bus), it is bound to `intel_ish_ipc` again once per boot
     (marker in `/dev`), which is what the reporter did by hand. Another board needs one line in the table and one
     placeholder. `persist.vendor.pc.ishfw.download=0` turns the download
-    off; log: `logcat -s pc-ish-firmware`.
+    off; log: `logcat -s pc-ish-firmware`. The table is read through a pipe, never a here-document: `sh` (mksh) writes a
+    here-document to a file in `/data/local`, which an encrypted `/data` cannot take at post-fs (its key comes at
+    post-fs-data), so the post-fs run exited with status 1 before it bound anything. The ISH then waited for the
+    download run at boot_completed, after the sensors HAL had already reported no sensors. `pc-bt-firmware.sh` and
+    `pc-b43-firmware.sh` read their tables the same way.
   - *Sensors.* `cros_ec_ishtp` and the ChromeOS EC's IIO drivers (`cros-ec-accel` with the labels `accel-display` and
     `accel-base`, `cros-ec-gyro`, `cros-ec-mag`, `cros-ec-lid-angle`) make the devices, and the sensors HAL
     (`sensors/IioSensors.cpp`) takes them by their channels as any IIO device (`in_accel_x_raw`, in m/s², rad/s and
