@@ -1,0 +1,56 @@
+From: LineageOS for PCs (issue #533)
+Subject: [PATCH] drm/nouveau/dispnv50: reject windows that do not fit within the raster on GV100+
+
+Windows of GV100 and later display engines are positioned with
+can_position set, so drm_atomic_helper_check_plane_state() accepts a
+plane that extends past the edge of the mode, or lies wholly outside
+it, and only clips plane_state->dst and ->visible. nouveau ignores
+both: the window is enabled whenever its head is active and programmed
+with the unclipped crtc_x/y/w/h (SET_POINT_OUT, SET_SIZE_OUT). A window
+larger than the raster raises an exception: the core channel times out
+("core notifier timeout", "wndw-0: timeout"), the cursor channel runs
+out of space (curs507a_space warning), every later commit fails with
+-EBUSY and the monitor reports no signal. With GSP-RM nothing else is
+logged.
+
+Android's composer hits it on the first frame after a switch to a
+smaller mode: SurfaceFlinger still composes that frame at the old size,
+so a 2560x1440 layer lands on a 1920x1080 raster (RTX 4060 Ti, AD106,
+DisplayPort). The same happens to any overlay plane dragged past the
+edge of the screen.
+
+Reject such windows in the atomic check, so userspace that tests a
+commit can fall back instead of hanging the display.
+---
+--- a/drivers/gpu/drm/nouveau/dispnv50/wndwc37e.c
++++ b/drivers/gpu/drm/nouveau/dispnv50/wndwc37e.c
+@@ -296,10 +296,25 @@
+ wndwc37e_acquire(struct nv50_wndw *wndw, struct nv50_wndw_atom *asyw,
+ 		 struct nv50_head_atom *asyh)
+ {
+-	return drm_atomic_helper_check_plane_state(&asyw->state, &asyh->state,
+-						   DRM_PLANE_NO_SCALING,
+-						   DRM_PLANE_NO_SCALING,
+-						   true, true);
++	struct drm_rect dst = drm_plane_state_dest(&asyw->state);
++	int ret;
++
++	ret = drm_atomic_helper_check_plane_state(&asyw->state, &asyh->state,
++						  DRM_PLANE_NO_SCALING,
++						  DRM_PLANE_NO_SCALING,
++						  true, true);
++	if (ret)
++		return ret;
++
++	/* The window is programmed with its unclipped position and size
++	 * (SET_POINT_OUT, SET_SIZE_OUT), and is enabled even when it lies
++	 * wholly outside the raster. A window that does not fit within the
++	 * raster raises an exception and stalls the display channels.
++	 */
++	if (!drm_rect_equals(&dst, &asyw->state.dst))
++		return -EINVAL;
++
++	return 0;
+ }
+ 
+ static const u32

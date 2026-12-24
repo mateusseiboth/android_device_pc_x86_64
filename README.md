@@ -1165,7 +1165,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   (it looked for the bind flags in the wrong field): on a screen whose width is not a multiple of 64 pixels (1680,
   1440, 1366) the display stopped and the screen froze (#340). `patches/external/mesa3d/0007` gives them 256 bytes,
   and `kernel/patches/0052` refuses a plane whose linear pitch the display cannot read, so drm_hwcomposer composes
-  that layer on the GPU instead. Texture clears (`glClearTexImage`, used by Skia and Chrome) read a plain surface
+  that layer on the GPU instead. From Volta on, nouveau programmed a plane that did not fit within the screen's mode
+  with its full size: the first frame after a switch to a smaller mode, still composed at the old size, stopped the
+  display (`core notifier timeout`, `wndw-0: timeout`, every later commit `EBUSY`, no signal on the monitor, #533).
+  `kernel/patches/0097` refuses such a plane in the atomic check, so the commit fails instead. Texture clears (`glClearTexImage`, used by Skia and Chrome) read a plain surface
   template as nouveau's own surface and set up the render target from stack garbage: the GPU trapped
   (`RT_WIDTH_OVERRUN`, PTE write faults, `DATA_ERROR` on method `0x19d0`), the channel was killed and the app or
   SurfaceFlinger restarted, back to the login screen (#340). `patches/external/mesa3d/0008`-`0010` are Mesa's own
