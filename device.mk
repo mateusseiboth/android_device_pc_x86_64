@@ -46,9 +46,9 @@ PRODUCT_PACKAGES += \
     mapper.minigbm_gbm_mesa \
     android.hardware.composer.hwc3-service.drm
 
+# ro.opengles.version is the GPU's own OpenGL ES version, set at boot (rootdir/pc-opengles.sh, init.pc.rc), #454.
 PRODUCT_VENDOR_PROPERTIES += \
-    ro.hardware.egl=mesa \
-    ro.opengles.version=196610
+    ro.hardware.egl=mesa
 
 # Without a 3D GPU every process that draws runs llvmpipe, which compiles shaders to code in memory and
 # executes it (execmem). Apps and zygote may already; this lets system_server do it too, and
@@ -118,6 +118,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-modprobe.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-modprobe.sh \
     device/pc/pc_x86_64/rootdir/pc-drivers.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-drivers.sh \
     device/pc/pc_x86_64/rootdir/pc-gpu-power.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-gpu-power.sh \
+    device/pc/pc_x86_64/rootdir/pc-opengles.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-opengles.sh \
     device/pc/pc_x86_64/rootdir/pc-slow-modules.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-slow-modules.sh \
     device/pc/pc_x86_64/rootdir/pc-tablet.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-tablet.sh \
     device/pc/pc_x86_64/rootdir/pc-camera.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-camera.sh \
@@ -243,7 +244,8 @@ PRODUCT_PACKAGES += \
     com.android.hardware.thermal \
     android.hardware.drm-service-lazy.clearkey \
     vulkan.pc \
-    pc-vulkan-probe
+    pc-vulkan-probe \
+    pc-gles-probe
 
 # curl: pc-facetimehd-firmware.sh downloads the FaceTime HD camera's firmware from Apple with range requests,
 # pc-bt-firmware.sh the Bluetooth patches and pc-b43-firmware.sh Broadcom's driver for b43.

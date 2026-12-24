@@ -34,6 +34,9 @@ get_prop(system_app, vendor_pc_facetimehd_prop)
 # Whether /data is encrypted on this boot, set by pc-crypto.sh; init.pc.rc turns it into ro.crypto.state and ro.crypto.type.
 vendor_internal_prop(vendor_pc_crypto_prop)
 
+# The OpenGL ES version of the GPU, set by pc-opengles.sh; init.pc.rc turns it into ro.opengles.version.
+vendor_internal_prop(vendor_pc_opengles_prop)
+
 # What pc-gpu-power.sh did with the discrete GPU (off or back), for the log and the bug reports.
 vendor_internal_prop(vendor_pc_dgpu_prop)
 

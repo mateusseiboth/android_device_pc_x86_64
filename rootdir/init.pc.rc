@@ -24,6 +24,10 @@ on post-fs
     # The discrete GPU of a hybrid laptop off or suspended when it drives nothing, before the composer opens the cards
     # (pc-gpu-power.sh; a MacBook with gmux waits for its GPUs for up to 20 s).
     exec - root root -- /system/bin/sh /vendor/bin/pc-gpu-power.sh
+    # The OpenGL ES version of that GPU, which apps get as reqGlEsVersion (pc-opengles.sh, #454). 3.2 when the probe
+    # gives none. Only here: ro.opengles.version is set once, so no build.prop may set it.
+    exec - root root -- /system/bin/sh /vendor/bin/pc-opengles.sh
+    setprop ro.opengles.version ${vendor.pc.opengles.version:-196610}
     # Drivers that take seconds to probe, kept out of ueventd (pc-slow-modules.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-slow-modules.sh
     # The analog sound card as card 0 and its levels up, once the codecs answer (pc-audio.sh).
