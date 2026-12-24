@@ -43,11 +43,14 @@ constexpr int kMaxSkippedInARow = 300;
 // Parameter sets take a few hundred bytes: past this they are not parameter sets.
 constexpr size_t kMaxConfigBytes = 64 * 1024;
 
-// gralloc.h has no decoder usage; this is android.hardware.graphics.common BufferUsage::VIDEO_DECODER,
-// which minigbm turns into BO_USE_HW_VIDEO_DECODER.
-constexpr uint64_t kVideoDecoderUsage = 1ull << 22;
-constexpr uint64_t kBlockUsage =
-        kVideoDecoderUsage | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_COMPOSER;
+// The output buffers' usage. The buffer queue of the surface adds its consumer's, and only the
+// screen's (a SurfaceView) has HW_COMPOSER: on Intel minigbm gives those the driver's tiled layout and
+// the frames are decoded straight into them. The others (an app's SurfaceTexture or ImageReader,
+// ByteBuffers) are linear and get a tiled buffer to decode into (DecodeBuffers). The framework puts
+// HW_COMPOSER into the usage it tells the component for every surface (kDefaultConsumerUsage), so it
+// is taken out of that one.
+constexpr uint64_t kBlockUsage = kVideoDecoderUsage | GRALLOC_USAGE_HW_TEXTURE;
+constexpr uint64_t kComposerUsage = GRALLOC_USAGE_HW_COMPOSER;
 
 }  // namespace
 
@@ -117,6 +120,7 @@ c2_status_t PcDecoder::ensureOpen() {
         ALOGE("%s does not open a %s decoder", mRenderNode.c_str(), mTraits.label);
         return C2_CORRUPTED;
     }
+    mIsTiledWriter = pc_vadec_writes_tiled(mDec);
     mIsWaitingKey = true;
     mIsAllocFatal = false;
     mIsConfigDue = !mConfig.empty();
@@ -129,6 +133,7 @@ void PcDecoder::closeBridge() {
         mDec = nullptr;
     }
     mBlocks.clear();
+    mDecodeBuffers.clear();
     mFormat = {};
     mIsWaitingKey = true;
     mAwaiting.clear();
@@ -160,7 +165,7 @@ bool PcDecoder::allocBlock(pc_vadec_buffer *out) {
     // Before the FORMAT event there is no size to ask for: the bridge answers AGAIN, the events come,
     // and the next call has it.
     if (!mFormat.isKnown() || mPool == nullptr) return false;
-    const C2MemoryUsage usage(kBlockUsage | mIntf->getOutputUsage());
+    const C2MemoryUsage usage(kBlockUsage | (mIntf->getOutputUsage() & ~kComposerUsage));
     // A buffer the pool recycles while the decoder still reads it is held here until a free one
     // comes, so the pool cannot hand the same one out again meanwhile.
     std::vector<std::shared_ptr<C2GraphicBlock>> rejected;
@@ -188,15 +193,33 @@ bool PcDecoder::allocBlock(pc_vadec_buffer *out) {
             rejected.push_back(std::move(block));
             continue;
         }
+        std::unique_ptr<DecodeBuffer> decode;
+        if (isDecodedElsewhere(imported->info)) {
+            decode = mDecodeBuffers.take(mFormat.codedWidth, mFormat.codedHeight,
+                                         findBlockFormat(), findBlockFourcc());
+            if (decode == nullptr) {
+                freeImport(imported->imported);
+                mIsAllocFatal = true;
+                return false;
+            }
+        }
         *out = imported->info;
-        mBlocks.insert(out->id, std::move(block), imported->imported);
+        if (decode != nullptr) setDecodeBuffer(*decode, out);
+        mBlocks.insert(out->id, std::move(block), imported->imported, std::move(decode));
         return true;
     }
     return false;
 }
 
+// An app's linear buffer, on a driver that writes tiled frames whatever the buffer says (Intel, #62):
+// decoded into a tiled buffer, which the bridge copies into it with the video processor (#125). The
+// screen's buffers are tiled and decoded into directly, as are all of them on AMD.
+bool PcDecoder::isDecodedElsewhere(const pc_vadec_buffer &info) const {
+    return mIsTiledWriter && isLinear(info);
+}
+
 void PcDecoder::releaseBlock(uint64_t id) {
-    mBlocks.erase(id);
+    mDecodeBuffers.giveBack(mBlocks.erase(id));
 }
 
 // ---------------------------------------------------------------------------------------------

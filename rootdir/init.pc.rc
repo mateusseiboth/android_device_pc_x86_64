@@ -213,7 +213,7 @@ service pc_bootlog /system/bin/sh -c "umask 027; exec logcat -b all -v threadtim
 
 # The video decoders' own lines, apart (media.txt, 1 MB a file, 2 files a boot): an app that crashes over and
 # over fills the 16 MB of logcat.txt in a couple of minutes, and a video that failed before that was lost (#450).
-service pc_medialog /system/bin/sh -c "umask 027; exec logcat -b main -v threadtime -f /metadata/pc-logs/boot-1/media.txt -r 1024 -n 1 PcDecoder:V PcDecoderInterface:V PcComponentStore:V PcComponentBase:V PcProber:V PcOutputBlocks:V PcInputFrames:V PcPackageBlocklist:V PcEncoder:V PcEncoderInterface:V pc_vadec:V pc_vaenc:V android.hardware.media.c2-service.pc:V CCodec:V CCodecConfig:V CCodecBufferChannel:V Codec2Client:V MediaCodec:V MediaCodecList:V mpv:V *:S"
+service pc_medialog /system/bin/sh -c "umask 027; exec logcat -b main -v threadtime -f /metadata/pc-logs/boot-1/media.txt -r 1024 -n 1 PcDecoder:V PcDecoderInterface:V PcComponentStore:V PcComponentBase:V PcProber:V PcOutputBlocks:V PcInputFrames:V PcEncoder:V PcEncoderInterface:V pc_vadec:V pc_vaenc:V android.hardware.media.c2-service.pc:V CCodec:V CCodecConfig:V CCodecBufferChannel:V Codec2Client:V MediaCodec:V MediaCodecList:V mpv:V *:S"
     user root
     group root log
     oneshot
