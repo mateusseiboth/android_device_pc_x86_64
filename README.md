@@ -878,6 +878,17 @@ HAL kept opening the jack's PCM 0 (the DMIC lookup had the same exact match and 
 selects the RT1316 amplifier's `RX Channel Select` as the UCM profile does: `L,R` for a single amplifier (the mono topology),
 `L,L` and `R,R` for a pair.
 
+Chromebooks with a SOF card and an I2S headset codec (Gemini Lake, Comet Lake and Jasper Lake boards with a DA7219 or
+an RT5682, such as the Lenovo Chromebook 500e Gen 2, #555) have the speakers on PCM 0 ("Speakers") and the headset jack on
+a PCM of its own ("Headset", device 1, playback and capture). The jack was detected and Android routed to the wired
+headset, but the HAL opened device 0, so the sound stayed on the speakers and a headset microphone opened a capture
+device 0 that does not exist. `pc-audio.sh` sets `vendor.audio.headset.alsa` and `vendor.audio.headset_mic.alsa`
+(`CARD_0_DEV_1`; a SoundWire card's "Jack In" capture PCM too) and the HAL in the `hardware/interfaces` fork opens them
+for the wired headset, the headphones and the headset microphone. A DA7219 also comes out of its reset with the DAC
+muted and off the output mixers and the microphone path muted: `pc-mixer` sets the HiFi verb of its UCM profile
+(digital levels at 0 dB, DAC to the output filters, microphone, input mixer and ADC on, both recording channels from
+the ADC), without the jack pins, which the machine driver's jack drives.
+
 Bay Trail and Cherry Trail boards (the Atom's SST DSP, such as the Chuwi Hi12 with an ES8316, #328) have a mixer inside the DSP
 and the kernel leaves its routes off, so the HAL's PCM 0 failed with "no backend DAIs enabled" and nothing played. `pc-mixer`
 now turns on the DSP's media, `pcm0` and `codec_out0` routes and sets the levels of the ES8316, or of the NAU88L24 (`chtnau8824`, a Mobile Demand Flex10A, #294: speaker mixer, `Ext Spk Switch`, microphone), or of the RT5640 (`bytcr-rt5640`,

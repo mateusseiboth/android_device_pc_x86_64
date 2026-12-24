@@ -217,17 +217,39 @@ find_dmic_pcm() {
 # and the audio HAL opens device 0, the jack's. Hand the HAL the speakers' PCM (vendor.audio.speaker.alsa,
 # read each time a stream opens). A DSP (dynamic) PCM's id carries a " (*)" suffix, "Speaker (*)" in
 # /proc/asound/pcm (#162: matching "Speaker" alone published nothing). A card whose speakers are on device 0 (HD Audio) keeps the default.
-find_speaker() {
-    grep -lE '^id: (Speaker|CS35L41 Stereo Playback.*)( \(\*\))?$' /proc/asound/card0/pcm*p/info 2>/dev/null | head -n 1 | grep .
+SPEAKER_PCM='Speaker|CS35L41 Stereo Playback.*'
+
+# On a Chromebook's SOF card the headset jack is a PCM of its own, "Headset", after the speakers' on device 0
+# (#555: a Lenovo 500e Gen 2's sof-glkda7219max, DA7219 headset codec on device 1), and with headphones in the
+# HAL went on playing on the speakers; a headset microphone opened a capture device 0 that does not exist. A
+# SoundWire card records the headset microphone on "Jack In", device 1. Hand the HAL those PCMs
+# (vendor.audio.headset.alsa and vendor.audio.headset_mic.alsa, read each time a stream opens).
+HEADSET_PCM='Headset'
+HEADSET_MIC_PCM='Headset|Jack In'
+
+# Card 0's PCM in direction $1 (p or c) whose id is one of $2, the path of its info file.
+find_pcm() {
+    grep -lE "^id: ($2)( \(\*\))?$" /proc/asound/card0/pcm*"$1"/info 2>/dev/null | head -n 1 | grep .
+}
+
+# Sets property $3 to card 0's PCM in direction $1 named one of $2, unless it is device 0 (the HAL's default);
+# $4 names it in the log.
+publish_pcm() {
+    pcm=$(find_pcm "$1" "$2") || return 0
+    device=${pcm%"$1"/info}
+    device=${device##*/pcm}
+    [ "$device" = 0 ] && return 0
+    setprop "$3" "CARD_0_DEV_$device"
+    log "$4 on CARD_0_DEV_$device"
 }
 
 publish_speaker() {
-    pcm=$(find_speaker) || return 0
-    device=${pcm%p/info}
-    device=${device##*/pcm}
-    [ "$device" = 0 ] && return 0
-    setprop vendor.audio.speaker.alsa "CARD_0_DEV_$device"
-    log "speakers on CARD_0_DEV_$device"
+    publish_pcm p "$SPEAKER_PCM" vendor.audio.speaker.alsa speakers
+}
+
+publish_headset() {
+    publish_pcm p "$HEADSET_PCM" vendor.audio.headset.alsa "headset jack"
+    publish_pcm c "$HEADSET_MIC_PCM" vendor.audio.headset_mic.alsa "headset microphone"
 }
 
 # Whether card 0's codec has a microphone soldered in: a pin whose default configuration is Fixed (or Both)
@@ -480,6 +502,7 @@ restore_power_save
 publish_mic
 follow_usb_mic &
 publish_speaker
+publish_headset
 log_codec
 # The converters of a display's sound (HDMI, DisplayPort) send nothing until each PCM's IEC958 switch is on
 # (#283: the PCM opens and plays on a Steam Deck's USB-C monitor, in silence). Cards other than 0 get only
