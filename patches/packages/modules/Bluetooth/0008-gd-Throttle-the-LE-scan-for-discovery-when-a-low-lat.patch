@@ -1,0 +1,59 @@
+From 0c474f91a9366e2d9f3ee86215e4eff7ecdcc5e2 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Thu, 24 Dec 2026 13:56:47 -0400
+Subject: [PATCH] gd: Throttle the LE scan for discovery when a low latency
+ Java scan already runs
+
+The earlier change halved the scan duty cycle for BR/EDR inquiry on the
+legacy Intel ROM, but only when discovery started with no scan or with a
+Java scan that was not 1m low latency. Settings' pairing screen starts a
+SCAN_MODE_LOW_LATENCY Java scan first (100 ms window every 100 ms), so
+discovery took the keep-going branch and the radio stayed at a 100% duty
+cycle. The controller then ran every 12.8 s inquiry with no result.
+
+Reconfigure the already running low latency Java scan with the throttled
+interval when discovery starts. update_stop_scan already restores the
+Java parameters when discovery ends. Other controllers are unaffected,
+since their discovery interval equals the low latency interval.
+
+Change-Id: If54de88ad2a33e4771614b46b62d8405534b6e96
+---
+ system/gd/hci/le_scanning_manager_impl.cc | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/system/gd/hci/le_scanning_manager_impl.cc b/system/gd/hci/le_scanning_manager_impl.cc
+index 411a0fe..9e115b3 100644
+--- a/system/gd/hci/le_scanning_manager_impl.cc
++++ b/system/gd/hci/le_scanning_manager_impl.cc
+@@ -595,6 +595,10 @@ struct LeScanningManagerImpl::impl : public LeAddressManagerCallback {
+     return is_legacy_intel ? 2 * kLeScanIntervalLowLatency : kLeScanIntervalLowLatency;
+   }
+ 
++  bool is_discovery_scan_throttled() {
++    return discovery_scan_interval() != kLeScanIntervalLowLatency;
++  }
++
+   bool update_start_scan(ScanCallerType callerType) {
+     bool should_start_scan = true;
+     switch (callerType) {
+@@ -605,11 +609,15 @@ struct LeScanningManagerImpl::impl : public LeAddressManagerCallback {
+           configure_scan(kLeScanWindowLowLatency, discovery_scan_interval(), LeScanType::ACTIVE,
+                          kLeScanWindowNone, kLeScanIntervalNone, LeScanningFilterPolicy::ACCEPT_ALL,
+                          k1mPhyMask);
+-        } else if ((is_scan_active(ScanCallerType::JAVA) && !is_java_scan_1m_low_latency()) &&
++        } else if ((is_scan_active(ScanCallerType::JAVA) &&
++                    (!is_java_scan_1m_low_latency() || is_discovery_scan_throttled())) &&
+                    !is_scan_active(ScanCallerType::DISCOVERY) &&
+                    !is_scan_active(ScanCallerType::CSIS)) {
+           // If only Java scan exists and is non 1m low latency, configure 1m low latency while
+-          // keeping coded Java scan alive if it exists
++          // keeping coded Java scan alive if it exists. On the legacy Intel ROM a Java scan that is
++          // already 1m low latency (Settings' pairing screen) runs at a 100% duty cycle and would
++          // starve the inquiry, so it is reconfigured with the throttled interval as well. The
++          // Java parameters are restored in update_stop_scan once discovery ends.
+           configure_scan(kLeScanWindowLowLatency, discovery_scan_interval(), LeScanType::ACTIVE,
+                          window_ms_coded_, interval_ms_coded_, LeScanningFilterPolicy::ACCEPT_ALL,
+                          k1mPhyMask | phy_);
+-- 
+2.56.1
+
