@@ -30,6 +30,7 @@
  * the headphone jack of an RT5645 or RT5650, whose speaker goes off while headphones are in (#431), and the headset
  * jack of a Steam Deck or of an RT5645 or RT5650, whose internal microphone goes off while a headset is in (#548).
  * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517).
+ * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555).
  */
 #include <fcntl.h>
 #include <stdio.h>
@@ -251,7 +252,14 @@ static void set_jack_outputs(struct mixer *mixer, const struct jack_outputs *out
  * writes "Digital Playback Volume" at 252 first, past the control's top (alsa-lib clamps it), and then at 192: only
  * the 192 is kept. The microphones follow the headset jack (ACP5X_JACK), after the sequence.
  */
-static const struct { const char *name; int value; const char *item; } ACP5X_SEQUENCE[] = {
+/* A control written by name: an enum takes its item, any other control its value. */
+struct ctl_setting {
+	const char *name;
+	int value;
+	const char *item;	/* NULL: the value is written */
+};
+
+static const struct ctl_setting ACP5X_SEQUENCE[] = {
 	{ "Left Analog PCM Volume", 17, NULL }, { "Right Analog PCM Volume", 17, NULL },
 	{ "Left Digital PCM Volume", 870, NULL }, { "Right Digital PCM Volume", 870, NULL },
 	{ "Headphone Volume", 2, NULL }, { "Digital Playback Volume", 192, NULL },
@@ -293,17 +301,25 @@ static void set_item(struct mixer_ctl *ctl, const char *name, const char *item)
 	touched++;
 }
 
+static void set_setting(struct mixer *mixer, const struct ctl_setting *setting)
+{
+	struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, setting->name);
+	if (!ctl)
+		return;
+	if (setting->item) {
+		set_item(ctl, setting->name, setting->item);
+		return;
+	}
+	set_value(ctl, setting->name, setting->value);
+}
+
 static void set_acp5x(struct mixer *mixer)
 {
 	if (!is_card(mixer, "acp5x"))
 		return;
 	for (size_t i = 0; i < sizeof ACP5X_SEQUENCE / sizeof *ACP5X_SEQUENCE; i++) {
 		const char *name = ACP5X_SEQUENCE[i].name;
-		struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, name);
-		if (ctl && ACP5X_SEQUENCE[i].item)
-			set_item(ctl, name, ACP5X_SEQUENCE[i].item);
-		if (ctl && !ACP5X_SEQUENCE[i].item)
-			set_value(ctl, name, ACP5X_SEQUENCE[i].value);
+		set_setting(mixer, &ACP5X_SEQUENCE[i]);
 		if (!strcmp(name, "ADC Phase Switch"))
 			set_bytes(mixer, "BIQ Coefficients", ACP5X_BIQ, sizeof ACP5X_BIQ);
 	}
@@ -637,6 +653,33 @@ static void set_es8316(struct mixer *mixer)
 			if (!strcmp(name, ES8316_LEVELS[j].name))
 				set_value(ctl, name, ES8316_LEVELS[j].value);
 	}
+}
+
+/*
+ * A Chromebook's DA7219 headset codec (SOF sof-glkda7219max, sof-cmlda7219max, #555: a Lenovo 500e Gen 2) keeps its
+ * reset values: the DAC muted and off the output mixers, the microphone, input mixer and ADC muted, and the right
+ * channel of the recording taken from the tone generator. The headphones and the headset microphone stayed silent.
+ * The list is the HiFi verb of the DA7219 UCM profile (chromebook-ucm-conf, avs/avs_da7219/HiFi.conf) without its
+ * jack pins, which the machine driver's jack turns on and off. "Mic Switch" goes on with it (the profile's headset
+ * microphone device): the internal microphones are a PCM of their own.
+ */
+static const struct ctl_setting DA7219_SEQUENCE[] = {
+	{ "Playback Digital Volume", 111, NULL }, { "Playback Digital Switch", 1, NULL },
+	{ "Out DACL Mux", 0, "DAIL" }, { "Out DACR Mux", 0, "DAIR" },
+	{ "Mixer Out FilterL DACL Switch", 1, NULL }, { "Mixer Out FilterR DACR Switch", 1, NULL },
+	{ "ST Mixer Out FilterL Out FilterL Switch", 1, NULL }, { "ST Mixer Out FilterR Out FilterR Switch", 1, NULL },
+	{ "Mic Volume", 5, NULL }, { "Capture Digital Volume", 111, NULL }, { "Capture Digital Switch", 1, NULL },
+	{ "Mixin Volume", 10, NULL }, { "Mixin Switch", 1, NULL }, { "Mixer In Mic Switch", 1, NULL },
+	{ "Out DAIL Mux", 0, "ADC" }, { "Out DAIR Mux", 0, "ADC" },
+	{ "Gain Ramp Rate", 0, "Nominal Rate" }, { "Mic Switch", 1, NULL },
+};
+
+static void set_da7219(struct mixer *mixer)
+{
+	if (!has_ctl(mixer, "Mixer Out FilterL DACL Switch"))
+		return;
+	for (size_t i = 0; i < sizeof DA7219_SEQUENCE / sizeof *DA7219_SEQUENCE; i++)
+		set_setting(mixer, &DA7219_SEQUENCE[i]);
 }
 
 static void set_sst(struct mixer *mixer)
@@ -1208,6 +1251,7 @@ int main(int argc, char **argv)
 	check_acp5x_dsps(mixer, card);
 	set_sst(mixer);
 	set_es8316(mixer);
+	set_da7219(mixer);
 	if (!touched)
 		set_by_suffix(mixer);
 	printf("%u controls\n", mixer_get_num_ctls(mixer));
