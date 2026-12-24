@@ -52,7 +52,7 @@ enum pc_vadec_event_type {
 
 /*
  * An NV12 or P010 frame in one dmabuf (two planes, the second interleaved CbCr). The decoder
- * duplicates fd; the caller keeps its own.
+ * duplicates fd (and decode_fd); the caller keeps its own.
  */
 struct pc_vadec_buffer {
     int fd;
@@ -65,6 +65,18 @@ struct pc_vadec_buffer {
     uint32_t fourcc;
     /* The caller's name for the buffer, given back in events and in release. */
     uint64_t id;
+    /*
+     * A buffer of the same size and format to decode into, for a linear buffer on a driver that
+     * writes its frames tiled whatever the buffer says (pc_vadec_writes_tiled). The frame is decoded
+     * there, and the GPU's video processor copies it into this buffer, in this buffer's layout,
+     * before its FRAME event. The decoder keeps reading it (a reference frame) until release. With
+     * has_decode_buffer false, the usual case, the frame is decoded straight into this buffer.
+     */
+    bool has_decode_buffer;
+    int decode_fd;
+    uint64_t decode_modifier;
+    uint32_t decode_offset[2];
+    uint32_t decode_stride[2];
 };
 
 struct pc_vadec_event {
@@ -139,6 +151,13 @@ struct pc_vadec *pc_vadec_open(const char *render_node, enum pc_vadec_codec code
                                const struct pc_vadec_callbacks *callbacks);
 
 /*
+ * The driver writes its decoded frames tiled whatever the layout of the buffer it is given: Intel's
+ * iHD and i965 (#62). A linear buffer (DRM_FORMAT_MOD_LINEAR) then needs a decode buffer
+ * (pc_vadec_buffer.has_decode_buffer) in the layout the driver writes. Not from a callback.
+ */
+bool pc_vadec_writes_tiled(const struct pc_vadec *dec);
+
+/*
  * *used is how much of data was taken: when less than size, call again with the rest.
  *
  * What the decoder takes in a call: one NAL unit (H.264, HEVC), one OBU (AV1), one frame or
@@ -189,7 +208,8 @@ struct pc_vadec_debug_frame {
 
 /*
  * Reads the picture of buffer id's last FRAME event, which has not been given back yet. False when
- * debugging is off or there is no such event.
+ * debugging is off or there is no such event. For a buffer with a decode buffer
+ * (has_decode_buffer) it is the picture as decoded, in the decode buffer, not the copy.
  */
 bool pc_vadec_read_debug_frame(struct pc_vadec *dec, uint64_t id,
                                struct pc_vadec_debug_frame *out);
