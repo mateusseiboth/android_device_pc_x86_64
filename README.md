@@ -904,6 +904,12 @@ is now never selected. When the headphone jack is in, the source becomes `Headse
 the headphone pin stays an output and the speakers are muted), and on a codec without that item the jack is not
 followed. The front and rear microphone jacks work as before.
 
+An HD Audio laptop whose internal microphone is a DMIC (a codec pin `[Fixed] Mic` with `Conn = Digital`: a Dell
+Latitude 5290 2-in-1's Realtek ALC3253, #517) recorded with static. `pc-mixer` raises every capture level to its top, and
+on a DMIC the converter's `Capture Volume` is the only gain of the path: its top is +30 dB on the ALC225 family. On such a
+card `Capture Volume` now gets +12 dB, the value `alsactl init` gives it on Linux, read from the control's dB scale
+(75 % of the range, alsactl's fallback, when the control has none). A card with an analog microphone keeps the top level.
+
 The Steam Deck LCD (acp5x card: NAU8821 headset codec, two CS35L41 speaker amplifiers, #434) gets its UCM profile's
 settings from `pc-mixer`: each amplifier's DSP plays one channel, and the DSP firmware is preloaded. If the firmware
 does not load (no `Left DSP1 ...`/`Right DSP1 ...` coefficient controls within 5 s), both amplifiers go back to

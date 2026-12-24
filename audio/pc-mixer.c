@@ -29,12 +29,16 @@
  * "pc-mixer CARD jacks" follows the microphone jacks of a codec whose capture has one source at a time (#342, #387),
  * the headphone jack of an RT5645 or RT5650, whose speaker goes off while headphones are in (#431), and the headset
  * jack of a Steam Deck, whose internal microphone goes off while a headset is in.
+ * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517).
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sound/asound.h>
+#include <sound/tlv.h>
 #include <tinyalsa/asoundlib.h>
 
 static const char *const OUTPUTS[] = { "Master", "Speaker", "Headphone", "PCM", "Front", "Line Out", "Bass Speaker" };
@@ -990,6 +994,128 @@ static int follow_card_jacks(unsigned card)
 	}
 }
 
+/*
+ * An HD Audio codec's DMIC (a pin "[Fixed] Mic" whose connection is digital, as the internal microphone of a Dell Latitude
+ * 5290 2-in-1's ALC3253, #517) has no analog boost: the converter's "Capture Volume" is the only gain on its path, and at
+ * the top level set above (+30 dB on a Realtek ALC225 family codec) every recording was full of static. It gets +12 dB,
+ * the level alsactl's init gives "Capture Volume" on Linux (cvolume in alsa-utils' init/default), read from the control's
+ * dB scale, or 75 % of its range, alsactl's fallback, when the control has no dB scale. An analog microphone, whose boost
+ * stays where the kernel left it, keeps the top level.
+ */
+#define DMIC_CAPTURE_CDB 1200	/* +12 dB, in hundredths of a dB */
+#define DMIC_CAPTURE_PERCENT 75
+#define PIN_CONNECTIVITY_FIXED 2
+#define PIN_CONNECTIVITY_BOTH 3
+#define PIN_DEVICE_MIC 0xa
+#define PIN_CONNECTION_DIGITAL 0x6
+
+static int is_digital_mic(unsigned config)
+{
+	unsigned connectivity = config >> 30;
+	if (connectivity != PIN_CONNECTIVITY_FIXED && connectivity != PIN_CONNECTIVITY_BOTH)
+		return 0;
+	return ((config >> 20) & 0xf) == PIN_DEVICE_MIC && ((config >> 16) & 0xf) == PIN_CONNECTION_DIGITAL;
+}
+
+static int has_digital_mic_in(const char *path)
+{
+	char line[160];
+	unsigned config;
+	int found = 0;
+	FILE *codec = fopen(path, "re");
+	if (!codec)
+		return 0;
+	while (!found && fgets(line, sizeof line, codec))
+		found = sscanf(line, " Pin Default 0x%x:", &config) == 1 && is_digital_mic(config);
+	fclose(codec);
+	return found;
+}
+
+static int has_digital_mic(unsigned card)
+{
+	char path[48];
+	for (unsigned address = 0; address < 16; address++) {
+		snprintf(path, sizeof path, "/proc/asound/card%u/codec#%u", card, address);
+		if (has_digital_mic_in(path))
+			return 1;
+	}
+	return 0;
+}
+
+/* The numid of the card's mixer control NAME (index 0), or 0 when there is none. */
+static unsigned find_numid(int fd, const char *name)
+{
+	struct snd_ctl_elem_list list;
+	struct snd_ctl_elem_id *ids;
+	unsigned numid = 0;
+	memset(&list, 0, sizeof list);
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) < 0 || !list.count)
+		return 0;
+	ids = calloc(list.count, sizeof *ids);
+	if (!ids)
+		return 0;
+	list.space = list.count;
+	list.pids = ids;
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) == 0)
+		for (unsigned i = 0; !numid && i < list.used; i++)
+			if (ids[i].iface == SNDRV_CTL_ELEM_IFACE_MIXER && !ids[i].index &&
+			    !strcmp((const char *)ids[i].name, name))
+				numid = ids[i].numid;
+	free(ids);
+	return numid;
+}
+
+/* The dB scale of the card's control NAME: its lowest value is *min_cdb, and each step adds *step_cdb (0.01 dB). */
+static int read_db_scale(unsigned card, const char *name, int *min_cdb, int *step_cdb)
+{
+	char path[32];
+	unsigned buffer[2 + 16];
+	struct snd_ctl_tlv *tlv = (struct snd_ctl_tlv *)buffer;
+	int fd, ok;
+	snprintf(path, sizeof path, "/dev/snd/controlC%u", card);
+	fd = open(path, O_RDWR | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	memset(buffer, 0, sizeof buffer);
+	tlv->numid = find_numid(fd, name);
+	tlv->length = sizeof buffer - sizeof *tlv;
+	ok = tlv->numid && ioctl(fd, SNDRV_CTL_IOCTL_TLV_READ, tlv) == 0 &&
+	     tlv->tlv[SNDRV_CTL_TLVO_TYPE] == SNDRV_CTL_TLVT_DB_SCALE &&
+	     (tlv->tlv[SNDRV_CTL_TLVO_DB_SCALE_MUTE_AND_STEP] & SNDRV_CTL_TLVD_DB_SCALE_MASK);
+	close(fd);
+	if (!ok)
+		return 0;
+	*min_cdb = (int)tlv->tlv[SNDRV_CTL_TLVO_DB_SCALE_MIN];
+	*step_cdb = (int)(tlv->tlv[SNDRV_CTL_TLVO_DB_SCALE_MUTE_AND_STEP] & SNDRV_CTL_TLVD_DB_SCALE_MASK);
+	return 1;
+}
+
+static int clamp(int value, int min, int max)
+{
+	return value < min ? min : value > max ? max : value;
+}
+
+static int dmic_capture_value(unsigned card, struct mixer_ctl *ctl)
+{
+	int min = mixer_ctl_get_range_min(ctl), max = mixer_ctl_get_range_max(ctl);
+	int min_cdb, step_cdb;
+	if (!read_db_scale(card, "Capture Volume", &min_cdb, &step_cdb))
+		return min + (max - min) * DMIC_CAPTURE_PERCENT / 100;
+	if (DMIC_CAPTURE_CDB <= min_cdb)
+		return min;
+	return clamp(min + (DMIC_CAPTURE_CDB - min_cdb + step_cdb / 2) / step_cdb, min, max);
+}
+
+static void set_dmic_capture(struct mixer *mixer, unsigned card)
+{
+	struct mixer_ctl *ctl;
+	if (!hda_card || !has_digital_mic(card))
+		return;
+	ctl = mixer_get_ctl_by_name(mixer, "Capture Volume");
+	if (ctl && mixer_ctl_get_type(ctl) == MIXER_CTL_TYPE_INT)
+		set_value(ctl, "Capture Volume", dmic_capture_value(card, ctl));
+}
+
 int main(int argc, char **argv)
 {
 	char name[64];
@@ -1018,6 +1144,7 @@ int main(int argc, char **argv)
 		snprintf(name, sizeof name, "%sCapture Volume", CAPTURES[i]);
 		set_all(mixer, name, 1);
 	}
+	set_dmic_capture(mixer, card);
 	set_all(mixer, "Dmic0 Capture Switch", 0);
 	set_digital(mixer);
 	set_soundwire(mixer);
