@@ -788,6 +788,11 @@ should work through the sensors HAL below (not yet confirmed on those devices).
 
 Marvell Wi-Fi (`mwifiex`: every Surface Pro 3 to 7, Surface Book, Surface Laptop 1 and 2) names its
 interface `wlan0` here, not `mlan0` (`kernel/patches/`): Android's Wi-Fi only uses `wlan0`.
+When its firmware does not activate host sleep during a suspend (the Surface Pro 3 does not while the
+station is disconnected, which is always the case at that point: Android sets no WoWLAN trigger, so cfg80211
+disconnects first), the driver cancels the host sleep configuration and, as no WoWLAN trigger is set, suspends
+without it (`kernel/patches/0095`, #539). Before, the suspend was aborted with -14 again and again, and the
+configuration left in the firmware dropped broadcast frames (DHCP) after the wake until Wi-Fi was turned off and on.
 
 The Surface Pro 7's built-in microphones are DMICs behind the DSP, and its NHLT table is empty, so the kernel
 would leave the audio controller to legacy HDA (no microphone). A kernel patch (`kernel/patches/`) picks SOF

@@ -1,0 +1,120 @@
+From: LineageOS for PCs (issue #539)
+Subject: [PATCH] mwifiex: pcie: cancel a host sleep that did not activate, and suspend without it when no WoWLAN is set
+
+On the Surface Pro 3 (Marvell 88W8897 PCIe, firmware 15.68.19.p21, no
+entry in the pcie quirk table) nearly every s2idle attempt is aborted
+by the Wi-Fi card, and after the wake Wi-Fi is connected in the status
+bar but passes no traffic until it is turned off and on:
+
+  mwifiex_pcie 0000:01:00.0: hs_activate_wait_q terminated
+  mwifiex_pcie 0000:01:00.0: cmd: failed to suspend
+  mwifiex_pcie 0000:01:00.0: PM: pci_pm_suspend(): mwifiex_pcie_suspend [mwifiex_pcie] returns -14
+  Abort: Device 0000:01:00.0 failed to suspend: error -14
+
+Android sets no WoWLAN trigger, so cfg80211 leaves every network before
+the driver suspends (the first attempt logs "successfully disconnected
+... reason code 3"). mwifiex_enable_hs() then configures host sleep in
+the firmware and waits 5 s for it to activate; on this card it never
+does while the station is not connected, and the suspend fails with
+-EFAULT. The PM core retries, it fails again, a dozen times in one
+sleep.
+
+Two things go wrong on that error path:
+
+- The host sleep configuration stays in the firmware. The PM core does
+  not call resume for a device whose suspend failed, so nothing cancels
+  it. The firmware then enters host sleep at its next power save sleep
+  while the system runs and drops broadcast frames: after the wake the
+  station associates and completes the 4-way handshake, DHCP gets no
+  answer, Android gives up after about 18 s and reconnects, over and
+  over, until the driver is started again.
+
+- Without WoWLAN nothing in the firmware has to stay awake or wake the
+  system, and cfg80211 has already disconnected. Host sleep is only a
+  courtesy there; failing the whole system suspend for it keeps the
+  machine awake.
+
+On that path, cancel the host sleep configuration (a synchronous
+HS_CFG cancel, as resume sends), and when no WoWLAN trigger is set let
+the suspend go on without host sleep. The resume path is unchanged: it
+cancels host sleep again, which is then a no-op. With WoWLAN set the
+suspend still fails as before, now with the firmware cleaned up.
+
+---
+diff --git a/drivers/net/wireless/marvell/mwifiex/main.h b/drivers/net/wireless/marvell/mwifiex/main.h
+--- a/drivers/net/wireless/marvell/mwifiex/main.h
++++ b/drivers/net/wireless/marvell/mwifiex/main.h
+@@ -1481,6 +1481,7 @@ int mwifiex_bss_start(struct mwifiex_private *priv, struct cfg80211_bss *bss,
+ 		      struct cfg80211_ssid *req_ssid);
+ int mwifiex_cancel_hs(struct mwifiex_private *priv, int cmd_type);
+ int mwifiex_enable_hs(struct mwifiex_adapter *adapter);
++bool mwifiex_abort_hs(struct mwifiex_adapter *adapter);
+ int mwifiex_disable_auto_ds(struct mwifiex_private *priv);
+ int mwifiex_drv_get_data_rate(struct mwifiex_private *priv, u32 *rate);
+ int mwifiex_request_scan(struct mwifiex_private *priv,
+diff --git a/drivers/net/wireless/marvell/mwifiex/pcie.c b/drivers/net/wireless/marvell/mwifiex/pcie.c
+--- a/drivers/net/wireless/marvell/mwifiex/pcie.c
++++ b/drivers/net/wireless/marvell/mwifiex/pcie.c
+@@ -314,11 +314,16 @@ static int mwifiex_pcie_suspend(struct device *dev)
+ 
+ 	/* Enable the Host Sleep */
+ 	if (!mwifiex_enable_hs(adapter)) {
+-		mwifiex_dbg(adapter, ERROR,
+-			    "cmd: failed to suspend\n");
+-		clear_bit(MWIFIEX_IS_HS_ENABLING, &adapter->work_flags);
++		bool can_suspend = mwifiex_abort_hs(adapter);
++
+ 		mwifiex_disable_wake(adapter);
+-		return -EFAULT;
++		if (!can_suspend) {
++			mwifiex_dbg(adapter, ERROR,
++				    "cmd: failed to suspend\n");
++			return -EFAULT;
++		}
++		mwifiex_dbg(adapter, WARN,
++			    "host sleep not activated, no WoWLAN: suspending without it\n");
+ 	}
+ 
+ 	flush_workqueue(adapter->workqueue);
+diff --git a/drivers/net/wireless/marvell/mwifiex/sta_ioctl.c b/drivers/net/wireless/marvell/mwifiex/sta_ioctl.c
+--- a/drivers/net/wireless/marvell/mwifiex/sta_ioctl.c
++++ b/drivers/net/wireless/marvell/mwifiex/sta_ioctl.c
+@@ -624,6 +624,38 @@ int mwifiex_enable_hs(struct mwifiex_adapter *adapter)
+ }
+ EXPORT_SYMBOL_GPL(mwifiex_enable_hs);
+ 
++/*
++ * Host sleep did not activate during a system suspend (the firmware never
++ * asked for it or never went to sleep). The host sleep configuration is
++ * still in the firmware, and nothing cancels it later: the PM core does not
++ * call resume for a device whose suspend failed. With it left in place the
++ * firmware enters host sleep at its next power save sleep while the system
++ * runs and stops passing broadcast frames (DHCP), so the network is dead
++ * until the driver is loaded again. Cancel it here.
++ *
++ * Returns true when the suspend may go on without host sleep: no WoWLAN
++ * trigger is set, so cfg80211 has already left every network and nothing in
++ * the firmware has to stay awake or wake the system. Failing the suspend
++ * then only makes the PM core retry it forever.
++ */
++bool mwifiex_abort_hs(struct mwifiex_adapter *adapter)
++{
++	struct mwifiex_private *priv;
++
++	clear_bit(MWIFIEX_IS_HS_ENABLING, &adapter->work_flags);
++
++	priv = mwifiex_get_priv(adapter, MWIFIEX_BSS_ROLE_STA);
++	if (priv)
++		mwifiex_cancel_hs(priv, MWIFIEX_SYNC_CMD);
++
++#ifdef CONFIG_PM
++	return !adapter->wiphy->wowlan_config;
++#else
++	return true;
++#endif
++}
++EXPORT_SYMBOL_GPL(mwifiex_abort_hs);
++
+ /*
+  * IOCTL request handler to get BSS information.
+  *
