@@ -389,9 +389,12 @@ the misc partition: `boot-recovery` with `--wipe_data`), then restarts into reco
 setup BCB", and nothing happened.
 
 - **The message.** `misc.img` (1 MB) in the install folder is the misc partition. pc-init makes it on any boot that
-  finds none, attaches it to a loop device that stays after Android starts, and makes `/dev/block/by-name/misc` for it
+  finds none, attaches it to a loop device that stays after Android starts, and makes `/dev/block/pc-misc` for it
   (`rootdir/fstab.pc` has the `/misc` line, `sepolicy/vendor/file_contexts` labels the node `misc_block_device`). So
-  uncrypt, init and vold write the message as on any Android device. A persistent live stick keeps it in
+  uncrypt, init and vold write the message as on any Android device: they all find misc through the fstab's `/misc`
+  line. The name is our own, not `by-name/misc`, which ueventd gives a GPT partition called `misc` on a boot device
+  (a phone's disk, an Android-x86 install): the message never lands on another system's partition, and pc-init
+  replaces whatever has the name before Android starts. A persistent live stick keeps it in
   `LineageOS/misc.img`, next to `userdata.img`; the live ISO in RAM, where the restart alone starts a new session.
 - **The wipe.** On the next boot pc-init reads the message before anything mounts the data. With `--wipe_data` (or
   `--wipe_ab`) it does what recovery would: `data.img` (or the persistent stick's `userdata.img`) is formatted in

@@ -69,4 +69,4 @@
 
 # The bootloader message (fstab.pc's /misc): pc-init makes this node for the loop device of misc.img before Android
 # starts, and init's restorecon of /dev/block labels it, so uncrypt, init and vold reach it as on a phone (#531).
-/dev/block/by-name/misc u:object_r:misc_block_device:s0
+/dev/block/pc-misc u:object_r:misc_block_device:s0

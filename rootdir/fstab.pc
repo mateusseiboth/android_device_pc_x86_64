@@ -18,4 +18,4 @@
 # other reboots into recovery write through uncrypt and init. There is no misc partition: pc-init attaches misc.img
 # from the install folder (LineageOS/misc.img on a persistent live stick, a file in RAM on the live ISO) to a loop
 # device, makes this node for it, and on the next boot does the wipe the message asks for (initrd/pc_init.c, #531).
-/dev/block/by-name/misc   /misc   emmc   defaults   defaults
+/dev/block/pc-misc   /misc   emmc   defaults   defaults

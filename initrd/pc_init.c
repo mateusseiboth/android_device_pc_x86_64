@@ -1833,7 +1833,7 @@ static void mount_metadata(const struct options *o, struct plan *p)
  *
  * misc is now a file: misc.img in the install folder, LineageOS/misc.img on a persistent live stick, and a file in RAM
  * on the live ISO (its data is in RAM, gone with the restart anyway). pc-init makes it when it is missing, attaches it
- * to a loop device and makes /dev/block/by-name/misc for it before Android starts. On the next boot it reads the
+ * to a loop device and makes MISC_NODE for it before Android starts. On the next boot it reads the
  * message before anything mounts the data and does what recovery would: --wipe_data (and --wipe_ab) formats the user
  * data and /metadata; the system, the add-ons, the patches, the boot logs, the firmware downloaded on this PC, the
  * choice to encrypt and the install id stay. The wipe request goes once the new data is mounted, before Android starts
@@ -1845,8 +1845,12 @@ static void mount_metadata(const struct options *o, struct plan *p)
 #define MISC_IMAGE "misc.img"
 #define MISC_RAM_IMAGE "/misc.img"
 #define MISC_BYTES MIB
-#define MISC_NODE_DIR "/dev/block/by-name"
-#define MISC_NODE MISC_NODE_DIR "/misc"
+/* A name of our own, not /dev/block/by-name/misc: fstab.pc's /misc points here, and uncrypt, init, vold and mtectrl
+ * all find misc through that fstab line (bootloader_message.cpp, get_misc_blk_device), never by
+ * the name. by-name/misc is what ueventd makes for a GPT partition called "misc" on a boot device (a phone's disk, an
+ * Android-x86 install), and the message must never land on another system's partition. The kernel names no block
+ * device like this, and ueventd makes nothing else at the top of /dev/block, so nothing else can take it. */
+#define MISC_NODE "/dev/block/pc-misc"
 #define BCB_RECOVERY "boot-recovery"
 /* Ours, written in place of Android's arguments once the new data is mounted: /metadata is still to erase, with this
  * many attempts left. A file that will not go (exFAT, NTFS) would otherwise take Android's new /metadata at every boot. */
@@ -2343,11 +2347,14 @@ static void share_misc(struct misc *m)
 	close(loop);
 }
 
+/* On the /dev that FIRST_STAGE has just mounted, empty but for its own nodes: whatever had the name goes anyway, so
+ * the node is always the loop device of our misc.img. init's restorecon of /dev/block labels it misc_block_device
+ * (sepolicy/vendor/file_contexts). */
 static void expose_misc(const struct misc *m)
 {
 	if (!m->dev)
 		return;
-	int ok = (!mkdir("/dev/block", 0755) || errno == EEXIST) && (!mkdir(MISC_NODE_DIR, 0755) || errno == EEXIST) &&
+	int ok = (!mkdir("/dev/block", 0755) || errno == EEXIST) && (!unlink(MISC_NODE) || errno == ENOENT) &&
 		 !mknod(MISC_NODE, S_IFBLK | 0600, m->dev);
 	if (ok)
 		say("%s is %s (%u:%u)", MISC_NODE, m->path, major(m->dev), minor(m->dev));
