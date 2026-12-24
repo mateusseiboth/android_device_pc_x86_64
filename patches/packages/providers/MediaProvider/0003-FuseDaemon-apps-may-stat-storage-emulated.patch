@@ -1,0 +1,45 @@
+From 72b33470560c061dd197e0930a4ec7ad39adda56 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 22:01:02 -0400
+Subject: [PATCH] FuseDaemon: apps may stat /storage/emulated
+
+eca60c1 gave attributes a one second lifetime. The kernel used to keep
+the volume root's attributes forever, filled by the first stat of a
+system process, so pf_getattr never saw an app ask for
+/storage/emulated, which is_app_accessible_path() refuses with ENOENT.
+Now every app stat of it after a second reaches the daemon and fails.
+
+ExternalStorageProvider walks each path up to the root in
+isRestrictedPath() and takes any error as restricted: every document of
+the primary volume was hidden and DocumentsUI's root for the internal
+storage listed nothing, in every app's file picker and in the Linux
+apps' open and save dialogs (#486).
+
+pf_access already lets apps enter /storage/emulated; getattr now lets
+them stat it. Listing it stays refused (pf_opendir).
+
+Change-Id: I78dbae940d84010bb57472eb850be7443d454154
+---
+ jni/FuseDaemon.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index 8179454..1530ca9 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -1143,7 +1143,11 @@ static void pf_getattr(fuse_req_t req,
+         return;
+     }
+     const string& path = get_path(node);
+-    if (!is_app_accessible_path(fuse, path, req->ctx.uid)) {
++    // Apps may enter /storage/emulated (see pf_access), so they may stat it too. The kernel used to
++    // keep its attributes forever from the first stat of a system process; with kCacheTimeout an
++    // app's stat reaches us, and ENOENT made every path of the volume look out of reach to
++    // ExternalStorageProvider (isRestrictedPath walks up to it), whose roots then listed nothing.
++    if (path != PRIMARY_VOLUME_PREFIX && !is_app_accessible_path(fuse, path, req->ctx.uid)) {
+         fuse_reply_err(req, ENOENT);
+         logger.setLogMetric(false);
+         return;
+-- 
+2.56.1
+
