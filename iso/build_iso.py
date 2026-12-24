@@ -390,7 +390,8 @@ def require_modules_of_kernel(kernel, system):
 
 # The persistent data's template (pc-init's PERSIST_TEMPLATE): an empty ext4 of this size that pc-init
 # grows online to the size the user picks. 4 KiB blocks and the usual inode ratio, so the inode tables
-# stay in proportion once it grows.
+# stay in proportion once it grows. The factory reset formats data.img with it too (#531), so it has the
+# features of the installer's data.img: verity (apps installed with fs-verity) and encrypt.
 PERSIST_TEMPLATE = 'persist/userdata.pcx'
 PERSIST_FS_BYTES = 256 << 20
 PERSIST_BLOCK = 4096
@@ -431,7 +432,7 @@ def ext4_template(work, size, options):
 
 
 def persist_template(work):
-    return ext4_template(work, PERSIST_FS_BYTES, ['-L', 'data', '-O', 'encrypt'])
+    return ext4_template(work, PERSIST_FS_BYTES, ['-L', 'data', '-O', 'verity,encrypt'])
 
 
 def metadata_template(work):

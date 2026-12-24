@@ -357,6 +357,8 @@ keeps the previous system behind the GRUB entry "previous system". The format is
     system.old.img    previous system after an update (or system.old/)
     data.img          or userdata/ (created on first boot); encrypted only if asked at install (see Data encryption)
     install-<id>.id   written by the installer; GRUB and pc-init find the folder by it
+    misc.img          the bootloader message (1 MB, made by pc-init): how Erase all data reaches pc-init
+                      (see Factory reset)
     addons/           add-on images laid over the system (see Google services)
     patches/          patch images for one build, written by System updates
     metadata/pc-logs/ logs of the last three boots: boot-1 is the latest (kernel.txt, logcat.txt,
@@ -394,9 +396,66 @@ The GRUB entry **LineageOS (persistent: keep data on the USB stick)** keeps apps
 stick instead of RAM. The first boot asks the size in GB on the screen (Enter, or 60 seconds without an
 answer, takes the default: 8 GB or what fits) and creates `LineageOS/userdata.img` on the partition that
 holds the ISO: Ventoy's exFAT, or the stick Rufus made in ISO mode (FAT32 holds at most 4 GB). The next
-boots mount it again without asking. `pc-init` writes a small empty ext4 from the initrd (`build_iso.py`
+boots mount it again without asking. `LineageOS/misc.img` beside it holds the bootloader message, so Erase all data
+works on the stick too (see Factory reset). `pc-init` writes a small empty ext4 from the initrd (`build_iso.py`
 keeps only its non-zero blocks), grows the file and then the file system online. A stick written as a disk
 image (iso9660, DD mode) has no writable partition: that boot keeps the data in RAM and says so.
+
+## Factory reset
+
+**Settings > System > Reset options > Erase all data** works although there is no recovery and no misc partition
+(#531). On a phone the button makes system_server ask uncrypt to write the bootloader message (BCB, the first 2 KB of
+the misc partition: `boot-recovery` with `--wipe_data`), then restarts into recovery, which formats `/data` and
+`/metadata`. Here uncrypt found no `/misc` in the fstab, system_server stopped at "rebootRecoveryWithCommand failed to
+setup BCB", and nothing happened.
+
+- **The message.** `misc.img` (1 MB) in the install folder is the misc partition. pc-init makes it on any boot that
+  finds none, attaches it to a loop device that stays after Android starts, and makes `/dev/block/pc-misc` for it
+  (`rootdir/fstab.pc` has the `/misc` line, `sepolicy/vendor/file_contexts` labels the node `misc_block_device`). So
+  uncrypt, init and vold write the message as on any Android device: they all find misc through the fstab's `/misc`
+  line. The name is our own, not `by-name/misc`, which ueventd gives a GPT partition called `misc` on a boot device
+  (a phone's disk, an Android-x86 install): the message never lands on another system's partition, and pc-init
+  replaces whatever has the name before Android starts. A persistent live stick keeps it in
+  `LineageOS/misc.img`, next to `userdata.img`; the live ISO in RAM, where the restart alone starts a new session.
+- **The wipe.** On the next boot pc-init reads the message before anything mounts the data. With `--wipe_data` (or
+  `--wipe_ab`) it does what recovery would: `data.img` (or the persistent stick's `userdata.img`) is formatted in
+  place with the empty ext4 of `persist/userdata.pcx` (verity and encrypt, like the installer's), after freeing all
+  its old blocks, and grows back to the file's size once mounted (pc-init grows `data.img` on every boot, as it does
+  the stick's `userdata.img`, so a resize that failed is tried again on the next one); a `userdata/` folder is
+  emptied; `metadata.img` is made again from `persist/metadata.pcx`, and a `metadata/` folder loses everything except
+  `pc-logs`, `pc-firmware` and `pc-encrypt`. The system, `system.old`, the add-ons, the patches, the boot logs, the
+  install id and the startup menu stay. Encrypted data needs no keys to go: the new data is encrypted again on its
+  first start when the install asked for it (`pc-encrypt`, see Data encryption). `--shutdown_after` powers the PC off
+  at the end, as recovery would.
+- **The old blocks.** On ext4, btrfs and f2fs pc-init punches holes over the whole file, as recovery discards a
+  partition. FAT, exFAT and NTFS punch no holes, so there the file is cut to nothing and grown back to its size, as the
+  installer makes a new `data.img`: exFAT and NTFS read the new room as zeros without writing it (fast), FAT writes the
+  zeros itself (as slow as making the file; the screen says to wait). Nothing of the old data can then be read through
+  the file. The freed clusters keep their old bytes on the disk until something reuses them, as with any deleted file,
+  so unencrypted data on those disks is not erased against disk recovery tools. The size to keep is noted in the
+  message first (`--pc_data_size=`), so a power cut between the cut and the growth leaves no smaller `data.img`.
+- **Then** the message is cleared and the system starts as new, into the first-run setup. Before erasing anything
+  pc-init writes the request back to `misc.img` in its own words, and erases nothing when that write fails, so a
+  `misc.img` that takes no writes can never repeat the wipe. The request goes once the new data is mounted and before
+  Android starts on it: a power cut during the wipe makes the next boot start it again, and data Android has used is
+  never erased by the same request. When only `/metadata` could not be erased (no room for the new `metadata.img`, a
+  file that will not go on exFAT or NTFS), the message keeps that step alone, `--pc_metadata_tries=N`, and the next
+  boots erase `/metadata` again, three tries in all, without touching the new data. When the data itself could not be
+  erased and the old data still mounts, `/metadata` is kept, the request goes and Android starts as before.
+- **Other messages** are logged and cleared, and nothing is erased: `adb reboot recovery`, `adb reboot bootloader`,
+  a quiescent reboot, and `--prompt_and_wipe_data` (RescueParty's last step, or a failed encryption setup), for which
+  recovery would first ask the person.
+
+- **A request waits for the next boot, however late.** When the PC goes off after the button wrote the message but
+  before it restarted (a power cut, a forced power off), the wipe runs on the next boot, even days later.
+- **The label.** pc-init makes the node before SELinux is loaded, so it starts without a label; init's recursive
+  restorecon of `/dev/block` (`SelinuxRestoreContext`, second stage, before ueventd and any service) gives it
+  `misc_block_device` from `sepolicy/vendor/file_contexts`, the type uncrypt and init may write. On a running system
+  `ls -Z /dev/block/pc-misc` shows it.
+
+Every step is in the kernel log of that boot (`metadata/pc-logs/boot-1/kernel.txt`, the `pc-init:` lines with
+"bootloader message" and "factory reset"). The installer removes `misc.img` when it writes new data, so a request
+left by the system it replaces never reaches the new data, and on uninstall.
 
 ## Dual boot with Windows: the hardware clock
 
