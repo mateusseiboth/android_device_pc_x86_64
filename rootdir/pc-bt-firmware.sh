@@ -87,16 +87,21 @@ install() {
     echo 0 > "$dev/authorized" && sleep 1 && echo 1 > "$dev/authorized" || note "$2: cannot re-enumerate it"
 }
 
-while read -r ids name url hash; do
-    [ -n "$ids" ] || continue
-    usb_device "$ids" > /dev/null || continue
-    is_valid "$store/$name" "$hash" || rm -f "$store/$name"
-    if [ ! -f "$store/$name" ]; then
-        [ "$mode" = download ] || continue
-        for tool in curl sha256sum mktemp cut; do command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }; done
-        download "$name" "$url" "$hash" || continue
-    fi
-    install "$name" "$ids"
-done <<ENDTABLE
-$TABLE
-ENDTABLE
+# The table goes through a pipe, not a here-document: sh (mksh) writes a here-document to a file in /data/local, which
+# an encrypted /data cannot take at post-fs (no key yet), and the run at post-fs exited with status 1 doing nothing
+# (pc-ish-firmware.sh, #448).
+printf '%s\n' "$TABLE" | {
+    status=0
+    while read -r ids name url hash; do
+        [ -n "$ids" ] || continue
+        usb_device "$ids" > /dev/null || continue
+        is_valid "$store/$name" "$hash" || rm -f "$store/$name"
+        if [ ! -f "$store/$name" ]; then
+            [ "$mode" = download ] || continue
+            for tool in curl sha256sum mktemp cut; do command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }; done
+            download "$name" "$url" "$hash" || continue
+        fi
+        install "$name" "$ids" || status=1
+    done
+    exit "$status"
+}

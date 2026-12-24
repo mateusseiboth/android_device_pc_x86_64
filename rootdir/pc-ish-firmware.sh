@@ -121,18 +121,25 @@ install() {
     done
 }
 
-while read -r board name url zip_sha file_sha; do
-    [ -n "$name" ] || continue
-    is_board "$board" || continue
-    is_valid "$store/$name" "$file_sha" || rm -f "$store/$name"
-    if [ ! -f "$store/$name" ]; then
-        [ "$mode" = download ] && has_ish || continue
-        for tool in curl sha256sum mktemp cut unzip; do
-            command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
-        done
-        download "$name" "$url" "$zip_sha" "$file_sha" || exit 1
-    fi
-    install "$name"
-done <<ENDTABLE
-$TABLE
-ENDTABLE
+# The table goes through a pipe, not a here-document: sh (mksh) writes a here-document to a file in /data/local, and at
+# post-fs an encrypted /data has no key yet, so the file cannot be made and the loop never ran. The run exited with
+# status 1 and logged nothing: the stored file was not bound, the ISH was not bound again, the sensors HAL saw only the
+# empty placeholder and gave SensorService an empty list, and the hub came up only with the download run at
+# boot_completed, too late for that list (#448).
+printf '%s\n' "$TABLE" | {
+    status=0
+    while read -r board name url zip_sha file_sha; do
+        [ -n "$name" ] || continue
+        is_board "$board" || continue
+        is_valid "$store/$name" "$file_sha" || rm -f "$store/$name"
+        if [ ! -f "$store/$name" ]; then
+            [ "$mode" = download ] && has_ish || continue
+            for tool in curl sha256sum mktemp cut unzip; do
+                command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
+            done
+            download "$name" "$url" "$zip_sha" "$file_sha" || exit 1
+        fi
+        install "$name" || status=1
+    done
+    exit "$status"
+}
