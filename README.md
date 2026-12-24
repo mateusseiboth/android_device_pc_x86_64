@@ -425,6 +425,13 @@ setup BCB", and nothing happened.
   a quiescent reboot, and `--prompt_and_wipe_data` (RescueParty's last step, or a failed encryption setup), for which
   recovery would first ask the person.
 
+- **A request waits for the next boot, however late.** When the PC goes off after the button wrote the message but
+  before it restarted (a power cut, a forced power off), the wipe runs on the next boot, even days later.
+- **The label.** pc-init makes the node before SELinux is loaded, so it starts without a label; init's recursive
+  restorecon of `/dev/block` (`SelinuxRestoreContext`, second stage, before ueventd and any service) gives it
+  `misc_block_device` from `sepolicy/vendor/file_contexts`, the type uncrypt and init may write. On a running system
+  `ls -Z /dev/block/pc-misc` shows it.
+
 Every step is in the kernel log of that boot (`metadata/pc-logs/boot-1/kernel.txt`, the `pc-init:` lines with
 "bootloader message" and "factory reset"). The installer removes `misc.img` when it writes new data, so a request
 left by the system it replaces never reaches the new data, and on uninstall.
