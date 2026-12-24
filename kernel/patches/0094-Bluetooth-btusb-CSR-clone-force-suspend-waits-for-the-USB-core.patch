@@ -1,0 +1,68 @@
+From: LineageOS for PCs (issue #513)
+Subject: [PATCH] Bluetooth: btusb: wait for the USB core before force-suspending a CSR clone
+
+A dongle sold as the CSR8510 (USB 0a12:0001, bcdDevice 88.91, "BT
+DONGLE10", HCI and LMP version 10, subversion 0x0201) is detected as a
+clone by btusb_setup_csr(). The force suspend that the clone workaround
+needs (the bulk RX endpoint of these clones reports nothing until the
+device was suspended once) fails every time the dongle is plugged in
+while the system runs:
+
+  Bluetooth: hci0: CSR: Unbranded CSR clone detected; adding workarounds and force-suspending once...
+  Bluetooth: hci0: CSR: Couldn't suspend the device for our Barrot 8041a02 receive-issue workaround
+
+At boot, when btusb is loaded after the device was added, the same
+dongle suspends and resumes fine.
+
+hci_register_dev() queues the power on, and with it this setup, before
+the probe returns. On a hot plug the probe runs inside usb_new_device(),
+which holds a runtime PM reference on the device until it is done adding
+it, and usb_probe_interface() holds another one for the probe itself.
+pm_runtime_suspend() is refused with -EAGAIN while they are held.
+
+Retry the suspend while it is refused with -EAGAIN or -EBUSY, every
+50 ms for up to a second. Other errors and a suspend that works at once
+behave as before.
+
+---
+diff --git a/drivers/bluetooth/btusb.c b/drivers/bluetooth/btusb.c
+--- a/drivers/bluetooth/btusb.c
++++ b/drivers/bluetooth/btusb.c
+@@ -2545,6 +2545,28 @@ static int btusb_setup_bcm92035(struct hci_dev *hdev)
+ 	return 0;
+ }
+ 
++/*
++ * The HCI core powers the controller on, and so runs this setup, as soon as
++ * the probe registers it. Until the USB core is done adding the device, the
++ * probe and the adding hold a runtime PM reference on it, and a suspend is
++ * refused with -EAGAIN, as it is when the dongle is plugged in while the
++ * system runs. Wait for those references to go, for up to a second.
++ */
++static int btusb_csr_force_suspend(struct btusb_data *data)
++{
++	int tries = 20;
++	int ret;
++
++	do {
++		ret = pm_runtime_suspend(&data->udev->dev);
++		if (ret != -EAGAIN && ret != -EBUSY)
++			break;
++		msleep(50);
++	} while (--tries);
++
++	return ret;
++}
++
+ static int btusb_setup_csr(struct hci_dev *hdev)
+ {
+ 	struct btusb_data *data = hci_get_drvdata(hdev);
+@@ -2681,7 +2703,7 @@ static int btusb_setup_csr(struct hci_dev *hdev)
+ 		 */
+ 		pm_runtime_allow(&data->udev->dev);
+ 
+-		ret = pm_runtime_suspend(&data->udev->dev);
++		ret = btusb_csr_force_suspend(data);
+ 		if (ret >= 0)
+ 			msleep(200);
+ 		else
