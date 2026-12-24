@@ -1,0 +1,129 @@
+From 54ad3efdf48153864afbeca22ad05f0fda964287 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 23 Dec 2026 21:58:59 -0400
+Subject: [PATCH] gd: Treat the commands a CSR8510 clone never answers as
+ unsupported
+
+A USB dongle sold as the CSR8510 (0a12:0001, bcdDevice 88.91, "BT
+DONGLE10") reports Cambridge Silicon Radio as manufacturer, HCI and LMP
+version 10 (5.1) and firmware build 0x0201. It lists Read Default
+Erroneous Data Reporting among its supported commands but never answers
+it. Bluetooth timed out on it at every start and aborted in
+gd_stack_thread; from then on the dongle did not even answer HCI Reset
+until it was unplugged, and after a reboot the kernel could not read its
+local version either (issue #513).
+
+Linux spots these clones in btusb_setup_csr() and sets quirks for the
+commands they do not answer, but the HAL opens the controller as an HCI
+user channel, which skips the kernel's init and its quirks.
+
+- Recognize the clone the way btusb_setup_csr() does: manufacturer CSR
+  with an HCI revision that differs from the LMP subversion, or an LMP
+  subversion of an old CSR firmware build together with a newer HCI
+  version than that build supported. A real CSR controller keeps both.
+- On a clone, clear Delete Stored Link Key, Read and Write Default
+  Erroneous Data Reporting, Read Voice Setting and Read Page Scan Type
+  from the supported commands, the commands Linux marks broken there.
+  Where the stack sends one of them, it checks for support first.
+
+Other controllers are not affected.
+
+Change-Id: I646ff2639054d7504e73cdd7a37412d13451711f
+---
+ system/gd/hci/controller_impl.cc | 66 ++++++++++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
+
+diff --git a/system/gd/hci/controller_impl.cc b/system/gd/hci/controller_impl.cc
+index 63b9037..0063785 100644
+--- a/system/gd/hci/controller_impl.cc
++++ b/system/gd/hci/controller_impl.cc
+@@ -48,6 +48,34 @@ static const std::string kPropertyRpaOffload = "bluetooth.core.le.rpa_offload";
+ 
+ using os::Handler;
+ 
++// Cambridge Silicon Radio, the manufacturer the CSR8510 (USB 0a12:0001) reports.
++constexpr uint16_t kManufacturerCsr = 10;
++
++// Firmware builds of real CSR controllers, each with the newest HCI version it supports, as listed
++// in btusb_setup_csr() of Linux: a CSR LMP subversion up to max_lmp_subversion never goes past
++// max_hci_version, so a controller claiming more is not a CSR.
++struct CsrFirmwareLimit {
++  uint16_t max_lmp_subversion;
++  HciVersion max_hci_version;
++};
++constexpr CsrFirmwareLimit kCsrFirmwareLimits[] = {
++        {0x034e, HciVersion::V_1_1}, {0x0529, HciVersion::V_1_2}, {0x0c5c, HciVersion::V_2_0},
++        {0x1899, HciVersion::V_2_1}, {0x22bb, HciVersion::V_4_0},
++};
++
++// Commands that controllers sold as the CSR8510 list as supported but never answer. After one of
++// them the controller answers nothing more, not even a Reset, until it loses power. Linux sets
++// these as quirks in btusb_setup_csr() (HCI_QUIRK_BROKEN_STORED_LINK_KEY,
++// HCI_QUIRK_BROKEN_ERR_DATA_REPORTING, HCI_QUIRK_BROKEN_READ_VOICE_SETTING and
++// HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE).
++constexpr OpCodeIndex kCsrCloneBrokenCommands[] = {
++        OpCodeIndex::DELETE_STORED_LINK_KEY,
++        OpCodeIndex::READ_DEFAULT_ERRONEOUS_DATA_REPORTING,
++        OpCodeIndex::WRITE_DEFAULT_ERRONEOUS_DATA_REPORTING,
++        OpCodeIndex::READ_VOICE_SETTING,
++        OpCodeIndex::READ_PAGE_SCAN_TYPE,
++};
++
+ struct ControllerImpl::impl {
+   Handler* handler_;
+   impl(ControllerImpl& module, Handler* handler, hci::HciInterface* hci) : module_(module) {
+@@ -366,6 +394,17 @@ struct ControllerImpl::impl {
+     log::assert_that(status == ErrorCode::SUCCESS, "Status {}", ErrorCodeText(status));
+     local_supported_commands_ = complete_view.GetSupportedCommands();
+ 
++    // The local version was read right before, so it is known here.
++    if (is_csr_clone()) {
++      log::warn(
++              "Controller is not a CSR but reports CSR as manufacturer (HCI rev 0x{:04x}, "
++              "LMP subversion 0x{:04x}); treating the commands it does not answer as unsupported",
++              local_version_information_.hci_revision_, local_version_information_.lmp_subversion_);
++      for (OpCodeIndex index : kCsrCloneBrokenCommands) {
++        clear_supported_command(index);
++      }
++    }
++
+     if (com_android_bluetooth_flags_check_set_event_mask_p2_support_before_writing()) {
+       if (is_supported(OpCode::SET_EVENT_MASK_PAGE_2)) {
+         set_event_mask_page_2(kDefaultEventMaskPage2);
+@@ -517,6 +556,33 @@ struct ControllerImpl::impl {
+     promise.set_value();
+   }
+ 
++  // Linux tells these clones apart in btusb_setup_csr() and sets quirks for them, but the
++  // Bluetooth HAL opens the controller as an HCI user channel, which skips the kernel's init and
++  // its quirks, so the stack has to recognize them itself. A real CSR controller keeps its firmware
++  // build in both the HCI revision and the LMP subversion, and old builds stay within the HCI
++  // version of their time.
++  bool is_csr_clone() const {
++    const LocalVersionInformation& version = local_version_information_;
++    if (version.manufacturer_name_ != kManufacturerCsr) {
++      return false;
++    }
++    if (version.hci_revision_ != version.lmp_subversion_) {
++      return true;
++    }
++    for (const CsrFirmwareLimit& limit : kCsrFirmwareLimits) {
++      if (version.lmp_subversion_ <= limit.max_lmp_subversion &&
++          version.hci_version_ > limit.max_hci_version) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  void clear_supported_command(OpCodeIndex index) {
++    uint16_t bit = static_cast<uint16_t>(index);
++    local_supported_commands_[bit / 10] &= static_cast<uint8_t>(~(1 << (bit % 10)));
++  }
++
+   void le_set_host_feature_handler(CommandCompleteView view) {
+     auto complete_view = LeSetHostFeatureCompleteView::Create(view);
+     log::assert_that(complete_view.IsValid(), "Complete view is invalid");
+-- 
+2.56.1
+

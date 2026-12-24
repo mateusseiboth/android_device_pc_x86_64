@@ -1338,6 +1338,14 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   stayed off. A V2 answer that still fails now falls back to V1 instead of aborting
   ([#464](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/464), not confirmed yet;
   `patches/packages/modules/Bluetooth/0006`).
+  Dongles sold as the CSR8510 (USB 0a12:0001) that are clones list commands they never answer, and after
+  one of them they answer nothing, not even a Reset, until they are unplugged. Linux spots them and works
+  around those commands, but the HAL uses an HCI user channel, which skips that, so the stack crashed on
+  Read Default Erroneous Data Reporting at every start. The stack now spots the clones the same way and
+  treats those commands as unsupported (`patches/packages/modules/Bluetooth/0007`). `kernel/patches/0094`
+  lets the kernel's suspend cycle for these clones (without it their ACL data never arrives) also work
+  when the dongle is plugged in while the PC runs
+  ([#513](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/513), not confirmed yet).
 - **Samsung Galaxy Book 12 (SM-W720)** ([#154](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/154), 🔧 not
   confirmed on the PC yet):
   - Speakers: the ALC298 has two smart amplifiers on the codec's I2C bus that none of the other Samsung fixups
