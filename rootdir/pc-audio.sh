@@ -498,8 +498,9 @@ apply_digital() {
 # becomes the source while no detected jack is in, on a card with no internal microphone; "Internal Mic" stays.
 # A Chromebook's RT5650 (#431) kept its speaker on with headphones in. "pc-mixer 0 jacks" follows the microphone
 # jacks and selects the one plugged in, turns the RT5645 or RT5650 speaker off while the headphone jack is in, and
-# a Steam Deck's internal microphone off while a headset is in (#434, pc-mixer.c); on a card with none of these
-# it returns at once. It starts again with the levels (a codec driver that binds late makes the controls again),
+# the internal microphone of a Steam Deck or an RT5645 or RT5650 off while a headset is in (#434, #548, pc-mixer.c);
+# on a card with none of these it returns at once. It starts again with the levels (a codec driver that binds late
+# makes the controls again),
 # and the script waits for it at the end: init kills what is left of a oneshot service once its script exits.
 follow_jacks() {
     /vendor/bin/pc-mixer 0 jacks 2>&1 | while read -r line; do log "jacks: $line"; done
