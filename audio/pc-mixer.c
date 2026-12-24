@@ -28,7 +28,7 @@
  * "pc-mixer CARD digital" sets only those switches, for the cards that have no analog output.
  * "pc-mixer CARD jacks" follows the microphone jacks of a codec whose capture has one source at a time (#342, #387),
  * the headphone jack of an RT5645 or RT5650, whose speaker goes off while headphones are in (#431), and the headset
- * jack of a Steam Deck, whose internal microphone goes off while a headset is in.
+ * jack of a Steam Deck or of an RT5645 or RT5650, whose internal microphone goes off while a headset is in (#548).
  * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517).
  */
 #include <fcntl.h>
@@ -516,7 +516,7 @@ static const struct { const char *name; int value; } RT5640_LEVELS[] = {
  * start with the DAC routes, the output mixers and the speaker and headphone switches off. alsa-ucm-conf
  * codecs/rt5645 EnableSeq, SpeakerEnableSeq and HeadphonesEnableSeq, Intel/chtrt5650/HiFi.conf (Mic1: the
  * internal DMIC through the ADC2 path). The speaker and the headphones are set after the table, from the
- * headphone jack (RT5645_JACK). The headset microphone (IN1) is not set here.
+ * headphone jack (RT5645_JACK), and the microphone from the headset microphone jack (RT5645_MIC_JACK).
  */
 static const struct { const char *name; int value; } RT5645_LEVELS[] = {
 	{ "DAC1 L Mux", 0 /* IF1 DAC */ }, { "DAC1 R Mux", 0 /* IF1 DAC */ },
@@ -568,6 +568,25 @@ static const struct jack_outputs RT5645_JACK = {
 	"Headphone Jack", RT5645_OUTPUTS, sizeof RT5645_OUTPUTS / sizeof *RT5645_OUTPUTS,
 };
 
+/*
+ * The internal microphone and the headset's record one at a time, as the chtrt5650 UCM profile's Mic1 and Mic2
+ * devices do (Mic2: JackControl "Headset Mic Jack", JackHWMute "Mic1"; codecs/rt5645 HSMicEnableSeq and
+ * HSMicDisableSeq, "IN1 Boost" 1 and 0). The internal DMIC goes to the ADC through ADC2, the headset microphone
+ * (IN1, through BST1 and the record mixer) through ADC1. Only the DMIC path was set, so with a headset in
+ * Android recorded from "the headset" and got the DMIC path (#548: a Dell Chromebook 11 3189). The machine
+ * driver's "Headset Mic Jack" is in only while a headset with a microphone is in; plain headphones leave the
+ * internal microphone on.
+ */
+static const struct jack_output RT5645_MIC_OUTPUTS[] = {
+	{ "Sto1 ADC MIXL ADC2 Switch", 0 }, { "Sto1 ADC MIXR ADC2 Switch", 0 }, { "Int Mic Switch", 0 },
+	{ "Headset Mic Switch", 1 }, { "Sto1 ADC MIXL ADC1 Switch", 1 }, { "Sto1 ADC MIXR ADC1 Switch", 1 },
+	{ "RECMIXL BST1 Switch", 1 }, { "RECMIXR BST1 Switch", 1 }, { "IN1 Boost", 1 },
+};
+
+static const struct jack_outputs RT5645_MIC_JACK = {
+	"Headset Mic Jack", RT5645_MIC_OUTPUTS, sizeof RT5645_MIC_OUTPUTS / sizeof *RT5645_MIC_OUTPUTS,
+};
+
 static int is_rt5645(struct mixer *mixer)
 {
 	return has_sst(mixer) && has_ctl(mixer, "DAC1 MIXL DAC1 Switch");
@@ -584,6 +603,21 @@ static const unsigned char RT5650_SPEAKER_HWEQ[] = {
 	1, 196, 31, 180, 1, 197, 0, 75, 1, 198, 31, 180, 1, 199, 31, 180,
 	1, 200, 0, 75, 1, 201, 31, 180, 0, 177, 51, 224,
 };
+
+/*
+ * The internal microphone of an RT5650 card is on the codec's second DMIC: the machine driver routes "Int Mic" to
+ * DMIC L2 and R2 (cht_rt5650_audio_map), and the kernel gives DMIC2 its data pin (IN2P, intel_braswell_platform_data).
+ * The table's "Stereo1 DMIC Mux" = DMIC1 is the RT5645 boards' (DMIC L1 and R1), and with it the microphone path of a
+ * Dell Chromebook 11 3180 or 3189 stayed open. ChromeOS sets 1 in the UCM profile of these Chromebooks (Kefka, Wizpig,
+ * Celes: "Stereo1 DMIC Mux" 1).
+ */
+static void set_rt5650(struct mixer *mixer)
+{
+	struct mixer_ctl *dmic = mixer_get_ctl_by_name(mixer, "Stereo1 DMIC Mux");
+	set_bytes(mixer, "Speaker HWEQ", RT5650_SPEAKER_HWEQ, sizeof RT5650_SPEAKER_HWEQ);
+	if (dmic)
+		set_value(dmic, "Stereo1 DMIC Mux", 1 /* DMIC2 */);
+}
 
 /*
  * The ES8316/ES8336 levels on every card with that codec, SST (bytcht_es8316) and SOF (sof-essx8336, #458)
@@ -629,9 +663,11 @@ static void set_sst(struct mixer *mixer)
 				set_value(ctl, name, RT5645_LEVELS[j].value);
 	}
 	if (rt5645 && is_card(mixer, "chtrt5650"))
-		set_bytes(mixer, "Speaker HWEQ", RT5650_SPEAKER_HWEQ, sizeof RT5650_SPEAKER_HWEQ);
-	if (rt5645)
+		set_rt5650(mixer);
+	if (rt5645) {
 		set_jack_outputs(mixer, &RT5645_JACK);
+		set_jack_outputs(mixer, &RT5645_MIC_JACK);
+	}
 }
 
 /*
@@ -901,8 +937,8 @@ static int is_controls_change(const struct ctl_event *event)
 
 /*
  * A jack that switches outputs (struct jack_outputs), read on the same control events as the microphone jacks: the
- * headphone jack of an RT5645 or RT5650 picks its speaker or its headphones, and the headset jack of a Steam Deck's
- * acp5x picks the headset microphone or the internal one.
+ * headphone jack of an RT5645 or RT5650 picks its speaker or its headphones, and the headset microphone jack of an
+ * RT5645 or RT5650 and the headset jack of a Steam Deck's acp5x pick the headset microphone or the internal one.
  */
 struct output_jack {
 	struct mixer *mixer;
@@ -911,26 +947,39 @@ struct output_jack {
 	int plugged;	/* -1 until the jack was read */
 };
 
-static const struct jack_outputs *jack_outputs_of(struct mixer *mixer)
+/* An RT5645 or RT5650 has two: the headphone jack and the headset microphone jack. */
+#define MAX_OUTPUT_JACKS 2
+
+struct output_jacks {
+	struct output_jack jacks[MAX_OUTPUT_JACKS];
+	unsigned count;
+};
+
+static const struct jack_outputs *const RT5645_JACKS[] = { &RT5645_JACK, &RT5645_MIC_JACK, NULL };
+static const struct jack_outputs *const ACP5X_JACKS[] = { &ACP5X_JACK, NULL };
+
+static const struct jack_outputs *const *jack_outputs_of(struct mixer *mixer)
 {
 	if (is_rt5645(mixer))
-		return &RT5645_JACK;
-	return is_card(mixer, "acp5x") ? &ACP5X_JACK : NULL;
+		return RT5645_JACKS;
+	return is_card(mixer, "acp5x") ? ACP5X_JACKS : NULL;
 }
 
-static int find_output_jack(struct mixer *mixer, struct output_jack *output_jack)
+static int find_output_jacks(struct mixer *mixer, struct output_jacks *output_jacks)
 {
-	const struct jack_outputs *outputs = jack_outputs_of(mixer);
-	*output_jack = (struct output_jack){ mixer, outputs, outputs ? jack_ctl(mixer, outputs->jack) : NULL, -1 };
-	return output_jack->jack != NULL;
+	const struct jack_outputs *const *outputs = jack_outputs_of(mixer);
+	output_jacks->count = 0;
+	for (; outputs && *outputs && output_jacks->count < MAX_OUTPUT_JACKS; outputs++) {
+		struct mixer_ctl *jack = jack_ctl(mixer, (*outputs)->jack);
+		if (jack)
+			output_jacks->jacks[output_jacks->count++] = (struct output_jack){ mixer, *outputs, jack, -1 };
+	}
+	return output_jacks->count > 0;
 }
 
 static void follow_output_jack(struct output_jack *output_jack)
 {
-	int plugged;
-	if (!output_jack->jack)
-		return;
-	plugged = is_plugged(output_jack->jack);
+	int plugged = is_plugged(output_jack->jack);
 	if (plugged == output_jack->plugged)
 		return;
 	output_jack->plugged = plugged;
@@ -938,16 +987,22 @@ static void follow_output_jack(struct output_jack *output_jack)
 	set_outputs(output_jack->mixer, output_jack->outputs, plugged);
 }
 
+static void follow_output_jacks(struct output_jacks *output_jacks)
+{
+	for (unsigned i = 0; i < output_jacks->count; i++)
+		follow_output_jack(&output_jacks->jacks[i]);
+}
+
 /* Looks for both kinds of jacks: false when the card has neither. */
-static int find_jacks(struct mixer *mixer, struct mic_jacks *jacks, struct output_jack *output_jack)
+static int find_jacks(struct mixer *mixer, struct mic_jacks *jacks, struct output_jacks *output_jacks)
 {
 	int mics = find_mic_jacks(mixer, jacks);
-	int outputs = find_output_jack(mixer, output_jack);
+	int outputs = find_output_jacks(mixer, output_jacks);
 	return mics || outputs;
 }
 
 /* Follows the jacks until the card's controls change (true) or the card goes away (false). */
-static int wait_for_jacks(struct mixer *mixer, struct mic_jacks *jacks, struct output_jack *output_jack)
+static int wait_for_jacks(struct mixer *mixer, struct mic_jacks *jacks, struct output_jacks *output_jacks)
 {
 	struct ctl_event event;
 	while (mixer_wait_event(mixer, -1) > 0 && mixer_read_event(mixer, &event) == 0) {
@@ -955,7 +1010,7 @@ static int wait_for_jacks(struct mixer *mixer, struct mic_jacks *jacks, struct o
 			return 1;
 		if (jacks->num_mics)
 			follow_jacks(jacks);
-		follow_output_jack(output_jack);
+		follow_output_jacks(output_jacks);
 	}
 	return 0;
 }
@@ -973,19 +1028,19 @@ static int follow_card_jacks(unsigned card)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	for (;;) {
 		struct mic_jacks jacks;
-		struct output_jack output_jack;
+		struct output_jacks output_jacks;
 		int changed;
 		struct mixer *mixer = mixer_open(card);
 		if (!mixer)
 			return 1;
-		if (mixer_subscribe_events(mixer, 1) < 0 || !find_jacks(mixer, &jacks, &output_jack)) {
+		if (mixer_subscribe_events(mixer, 1) < 0 || !find_jacks(mixer, &jacks, &output_jacks)) {
 			mixer_close(mixer);
 			return 0;
 		}
 		if (jacks.num_mics)
 			select_at_start(&jacks);
-		follow_output_jack(&output_jack);
-		changed = wait_for_jacks(mixer, &jacks, &output_jack);
+		follow_output_jacks(&output_jacks);
+		changed = wait_for_jacks(mixer, &jacks, &output_jacks);
 		if (changed)
 			wait_until_quiet(mixer);
 		mixer_close(mixer);
