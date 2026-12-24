@@ -1,0 +1,326 @@
+From: LineageOS for PCs (issue #340)
+Subject: [PATCH] drm/nouveau/gk104: name the PGRAPH units that are not idle on a CTXSW_TIMEOUT
+
+On the GK106 of #340 the dump of 0082 shows FECS in the first wait of
+hub.fuc's ctx_xfer: trace "auto save", ENGINE_STATUS 0x409c00 = 0x2003
+(CHSW_PENDING, CHAN_VALID, IDLE_BUSY).  The firmware has asked PGRAPH to
+go idle (ENGINE_TRIGGER.IDLE) and spins until IDLE_BUSY clears, which
+never happens; the GPCCS have not started.  The PGRAPH status and the raw
+activity words show units still busy, but not which ones by name nor
+inside which GPC or ROP.
+
+Print, next to the 0056/0082 lines:
+
+- PGRAPH_STATUS (0x400700) decoded into unit names, the busy GPC and ROP
+  masks (0x400604, 0x400608), FECS ENGINE_STATUS decoded and the FECS
+  RED_SWITCH (0x409614) pause/power/enable bits;
+- the hub activity registers (0x400380, 0x400384, 0x400388, 0x400390)
+  decoded field by field into unit=state for every unit that is not
+  empty (pd, pdb, scc, rastwod, ssync, cwd, memfmt, semaphore, be0..,
+  gpc0.. = active/paused/quiescent/preempted/stalled/faulted/halted),
+  plus SKED activity, the GR FIFO, FE go_idle and DS status words;
+- for every GPC: GPCCS 0x502c00 and its ctxsw status 0x502c04, CPUCTL,
+  the GPC exception, the GPCCS idle state and RED_SWITCH decoded, the
+  four GPC activity words decoded per field, and each TPC's activity and
+  exception;
+- for every ROP: its activity decoded, exception, RED_SWITCH, CROP and
+  ZROP status.
+
+Unit and state names of the hub registers are NVIDIA's (open-gpu-doc,
+gv100 dev_graphics.ref.txt); on Kepler they sit at the bits envytools
+lists, and the logs of #340 agree (rastwod stalled with PGRAPH_STATUS
+bit 14, scc with bit 11, gpc0..2 on a 3-GPC GK106).  GPC and ROP fields
+have no public names and use envytools' unkN.  The GPC, TPC and BE
+offsets are those of nvgpu's gk20a headers.
+
+Read only, same rate limit as 0056, recovery unchanged, gk104_fifo only
+(GK104, GK106, GK107).
+---
+diff --git a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+index 63c7ef1..9eb2e0b 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
++++ b/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gk104.c
+@@ -919,13 +919,261 @@ gk104_fifo_ctxsw_timeout_fecs(struct nvkm_subdev *subdev)
+ 		   nvkm_rd32(device, 0x404170));
+ }
+ 
++/*
++ * Which PGRAPH unit holds up the context switch.
++ *
++ * hub.fuc's ctx_xfer starts by asking for idle (ENGINE_TRIGGER 0x409c08 = 4)
++ * and spins until ENGINE_STATUS.IDLE_BUSY (bit 13 of 0x409c00) clears, that
++ * is until every PGRAPH unit has drained.  Each unit reports its state in a
++ * 3-bit field of an activity register: the hub units in 0x400380..0x400390,
++ * the units of each GPC in GPCCS 0x502c80..0x502c8c, each TPC in 0x504500 and
++ * each ROP (BE) in 0x410200.  The pause/power/enable bits FECS and GPCCS set
++ * are in the RED_SWITCH registers.
++ *
++ * State, PGRAPH_STATUS and hub activity names are NVIDIA's
++ * (open-gpu-doc, gv100 dev_graphics.ref.txt): on Kepler the same bits are
++ * the ones envytools lists in gf100_pgraph.xml, and they agree with the
++ * PGRAPH_STATUS bit set in the same dump.  The units inside a GPC and a ROP
++ * have no public names and carry envytools' (unkN).  Register offsets of
++ * the GPC, TPC and BE status words are those of nvgpu's gk20a headers.
++ *
++ * Only registers are read.
++ */
++static const char * const
++gk104_fifo_ctxsw_timeout_state_names[8] = {
++	"empty", "active", "paused", "quiescent", "preempted", "stalled", "faulted", "halted",
++};
++
++static const char * const
++gk104_fifo_ctxsw_timeout_status_names[32] = {
++	[0] = "busy", [1] = "fe_method_upper", [2] = "fe_method_lower", [3] = "fe_funnel",
++	[4] = "fe_notify", [5] = "semaphore", [6] = "memfmt", [7] = "ctxsw", [8] = "pd",
++	[9] = "pdb", [11] = "scc", [12] = "ssync", [13] = "cwd", [14] = "rastwod",
++	[15] = "pcounter_main", [16] = "pcounter", [17] = "fb", [18] = "sked",
++	[19] = "fe_const", [21] = "fe_gi", [22] = "tpc_mgr", [24] = "gpc", [25] = "be",
++};
++
++/* FECS ENGINE_STATUS 0x409c00 (envytools gf100_hub_ctxctl). */
++static const char * const
++gk104_fifo_ctxsw_timeout_engine_names[16] = {
++	[0] = "chsw_pending", [1] = "chan_valid", [3] = "chsw_pulse", [4] = "unk4",
++	[7] = "daemon2ctxctl_req", [8] = "daemon2ctxctl_ack", [9] = "ctxctl2daemon_req",
++	[10] = "ctxctl2daemon_ack", [11] = "firmware_mthd", [12] = "illegal_mthd",
++	[13] = "idle_busy", [15] = "pause_busy",
++};
++
++/* RED_SWITCH of FECS 0x409614, GPCCS 0x502614 and ROP 0x410210 (envytools). */
++static const char * const
++gk104_fifo_ctxsw_timeout_red_switch_names[12] = {
++	[0] = "pause_main", [1] = "pause_gpc", [2] = "pause_rop", [4] = "power_main",
++	[5] = "power_gpc", [6] = "power_rop", [8] = "enable_main", [9] = "enable_gpc",
++	[10] = "enable_rop", [11] = "unk11",
++};
++
++/* IDLE_STATUS of FECS/GPCCS, 0x420 (envytools gf100_ctxctl). */
++static const char * const
++gk104_fifo_ctxsw_timeout_idle_names[4] = {
++	"uc", "user", "strand", "mmio",
++};
++
++struct gk104_fifo_ctxsw_timeout_activity {
++	u32 addr;
++	const char *unit[8];
++};
++
++static const struct gk104_fifo_ctxsw_timeout_activity
++gk104_fifo_ctxsw_timeout_hub_activity[] = {
++	{ 0x400380, { "pd", "pdb", "scc", "rastwod", "ssync", "cwd", "sked" } },
++	{ 0x400384, { "pcounter_main", "pcounter", "memfmt", "semaphore", "funnel", "feconst",
++		      "tpcmgr" } },
++	{ 0x400388, { "be0", "be1", "be2", "be3", "be4", "be5", "be6", "be7" } },
++	{ 0x400390, { "gpc0", "gpc1", "gpc2", "gpc3", "gpc4", "gpc5" } },
++};
++
++static const struct gk104_fifo_ctxsw_timeout_activity
++gk104_fifo_ctxsw_timeout_gpc_activity[] = {
++	{ 0xc80, { "unk0", "unk1", "unk2", "unk3", "unk4", "unk5", "unk6", "unk7" } },
++	{ 0xc84, { "unk8", "unk9", "unk10", "unk11", "unk12", "unk13", "unk14", "pcounter" } },
++	{ 0xc88, { "unk15", "unk16" } },
++	{ 0xc8c, { "unk17", "unk18", "unk19", "unk20" } },
++};
++
++static const char * const
++gk104_fifo_ctxsw_timeout_rop_activity[8] = {
++	"unk0", "unk1", "unk2", "pcounter", "unk4", "unk5",
++};
++
++/* Append the name of every set bit of @val, or bitN for bits without one. */
++static int
++gk104_fifo_ctxsw_timeout_bits(char *buf, int size, int len, u32 val,
++			      const char * const *name, int names)
++{
++	int i;
++
++	for (i = 0; i < 32; i++) {
++		if (!(val & BIT(i)))
++			continue;
++		if (i < names && name[i])
++			len += scnprintf(buf + len, size - len, " %s", name[i]);
++		else
++			len += scnprintf(buf + len, size - len, " bit%d", i);
++	}
++
++	return len;
++}
++
++/*
++ * Append unit=state for every 3-bit field of activity register @reg that is
++ * not empty; a field without a name is printed as a<reg>.f<field>.
++ */
++static int
++gk104_fifo_ctxsw_timeout_states(char *buf, int size, int len, u32 val, int reg,
++				const char * const *unit, int units)
++{
++	u32 state;
++	int i;
++
++	for (i = 0; i < 10; i++) {
++		state = (val >> (i * 3)) & 7;
++		if (!state)
++			continue;
++		if (i < units && unit[i])
++			len += scnprintf(buf + len, size - len, " %s=%s", unit[i],
++					 gk104_fifo_ctxsw_timeout_state_names[state]);
++		else
++			len += scnprintf(buf + len, size - len, " a%d.f%d=%s", reg, i,
++					 gk104_fifo_ctxsw_timeout_state_names[state]);
++	}
++
++	return len;
++}
++
++static noinline_for_stack void
++gk104_fifo_ctxsw_timeout_hub_units(struct nvkm_subdev *subdev)
++{
++	struct nvkm_device *device = subdev->device;
++	u32 status = nvkm_rd32(device, 0x400700);
++	u32 engine = nvkm_rd32(device, 0x409c00);
++	u32 red = nvkm_rd32(device, 0x409614);
++	char buf[384];
++	int i, len;
++
++	len = gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), 0, status,
++					    gk104_fifo_ctxsw_timeout_status_names,
++					    ARRAY_SIZE(gk104_fifo_ctxsw_timeout_status_names));
++	nvkm_error(subdev, "ctxsw timeout: gr busy [%s ] gpc busy %08x be busy %08x\n",
++		   buf, nvkm_rd32(device, 0x400604), nvkm_rd32(device, 0x400608));
++
++	len = gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), 0, engine,
++					    gk104_fifo_ctxsw_timeout_engine_names,
++					    ARRAY_SIZE(gk104_fifo_ctxsw_timeout_engine_names));
++	len += scnprintf(buf + len, sizeof(buf) - len, " ] red switch %08x [", red);
++	gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), len, red,
++				      gk104_fifo_ctxsw_timeout_red_switch_names,
++				      ARRAY_SIZE(gk104_fifo_ctxsw_timeout_red_switch_names));
++	nvkm_error(subdev, "ctxsw timeout: fecs engine status %08x [%s ]\n", engine, buf);
++
++	len = 0;
++	buf[0] = '\0';
++	for (i = 0; i < ARRAY_SIZE(gk104_fifo_ctxsw_timeout_hub_activity); i++) {
++		const struct gk104_fifo_ctxsw_timeout_activity *act =
++			&gk104_fifo_ctxsw_timeout_hub_activity[i];
++
++		len = gk104_fifo_ctxsw_timeout_states(buf, sizeof(buf), len,
++						      nvkm_rd32(device, act->addr), i,
++						      act->unit, ARRAY_SIZE(act->unit));
++	}
++	nvkm_error(subdev, "ctxsw timeout: gr units not empty [%s ]\n", buf);
++
++	nvkm_error(subdev, "ctxsw timeout: gr sked %08x grfifo ctl %08x status %08x "
++			   "fe go_idle on %08x check %08x info %08x ds mpipe %08x\n",
++		   nvkm_rd32(device, 0x407054), nvkm_rd32(device, 0x400500),
++		   nvkm_rd32(device, 0x400504), nvkm_rd32(device, 0x404150),
++		   nvkm_rd32(device, 0x404158), nvkm_rd32(device, 0x404194),
++		   nvkm_rd32(device, 0x405858));
++}
++
++static noinline_for_stack void
++gk104_fifo_ctxsw_timeout_gpc_units(struct nvkm_subdev *subdev, int gpc)
++{
++	struct nvkm_device *device = subdev->device;
++	u32 base = 0x502000 + (gpc * 0x8000);
++	u32 idle = nvkm_rd32(device, base + 0x420);
++	u32 red = nvkm_rd32(device, base + 0x614);
++	u32 tpcnr, tpc;
++	char buf[384];
++	int i, len;
++
++	len = gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), 0, idle,
++					    gk104_fifo_ctxsw_timeout_idle_names,
++					    ARRAY_SIZE(gk104_fifo_ctxsw_timeout_idle_names));
++	len += scnprintf(buf + len, sizeof(buf) - len, " ] red switch %08x [", red);
++	gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), len, red,
++				      gk104_fifo_ctxsw_timeout_red_switch_names,
++				      ARRAY_SIZE(gk104_fifo_ctxsw_timeout_red_switch_names));
++	nvkm_error(subdev, "ctxsw timeout: gpc%d engine status %08x ctxsw status %08x cpuctl %08x "
++			   "exception %08x idlestate %08x [%s ]\n",
++		   gpc, nvkm_rd32(device, base + 0xc00), nvkm_rd32(device, base + 0xc04),
++		   nvkm_rd32(device, base + 0x100), nvkm_rd32(device, base + 0xc90), idle, buf);
++
++	len = 0;
++	buf[0] = '\0';
++	for (i = 0; i < ARRAY_SIZE(gk104_fifo_ctxsw_timeout_gpc_activity); i++) {
++		const struct gk104_fifo_ctxsw_timeout_activity *act =
++			&gk104_fifo_ctxsw_timeout_gpc_activity[i];
++
++		len = gk104_fifo_ctxsw_timeout_states(buf, sizeof(buf), len,
++						      nvkm_rd32(device, base + act->addr), i,
++						      act->unit, ARRAY_SIZE(act->unit));
++	}
++	nvkm_error(subdev, "ctxsw timeout: gpc%d activity %08x %08x %08x %08x not empty [%s ]\n",
++		   gpc, nvkm_rd32(device, base + 0xc80), nvkm_rd32(device, base + 0xc84),
++		   nvkm_rd32(device, base + 0xc88), nvkm_rd32(device, base + 0xc8c), buf);
++
++	len = 0;
++	buf[0] = '\0';
++	tpcnr = min_t(u32, nvkm_rd32(device, base + 0x608) & 0x1f, 8);
++	for (tpc = 0; tpc < tpcnr; tpc++) {
++		u32 tbase = 0x504000 + (gpc * 0x8000) + (tpc * 0x800);
++
++		len += scnprintf(buf + len, sizeof(buf) - len, " tpc%d %08x/%08x", tpc,
++				 nvkm_rd32(device, tbase + 0x500),
++				 nvkm_rd32(device, tbase + 0x508));
++	}
++	nvkm_error(subdev, "ctxsw timeout: gpc%d tpc activity/exception%s\n", gpc, buf);
++}
++
++static noinline_for_stack void
++gk104_fifo_ctxsw_timeout_rop_units(struct nvkm_subdev *subdev, int rop)
++{
++	struct nvkm_device *device = subdev->device;
++	u32 base = 0x410000 + (rop * 0x400);
++	u32 act = nvkm_rd32(device, base + 0x200);
++	u32 red = nvkm_rd32(device, base + 0x210);
++	char buf[256];
++	int len;
++
++	len = gk104_fifo_ctxsw_timeout_states(buf, sizeof(buf), 0, act, 0,
++					      gk104_fifo_ctxsw_timeout_rop_activity,
++					      ARRAY_SIZE(gk104_fifo_ctxsw_timeout_rop_activity));
++	len += scnprintf(buf + len, sizeof(buf) - len, " ] red switch %08x [", red);
++	gk104_fifo_ctxsw_timeout_bits(buf, sizeof(buf), len, red,
++				      gk104_fifo_ctxsw_timeout_red_switch_names,
++				      ARRAY_SIZE(gk104_fifo_ctxsw_timeout_red_switch_names));
++	nvkm_error(subdev, "ctxsw timeout: be%d activity %08x [%s ] exception %08x "
++			   "crop status1 %08x zrop status %08x %08x\n",
++		   rop, act, buf, nvkm_rd32(device, base + 0x204),
++		   nvkm_rd32(device, base + 0x134), nvkm_rd32(device, base + 0x048),
++		   nvkm_rd32(device, base + 0x04c));
++}
++
+ static void
+ gk104_fifo_ctxsw_timeout_gr(struct nvkm_subdev *subdev)
+ {
+ 	struct nvkm_device *device = subdev->device;
+ 	u32 addr = nvkm_rd32(device, 0x400704);
+ 	u32 subc = (addr & 0x00070000) >> 16;
+-	u32 gpcnr, gpc, base;
++	u32 gpcnr, gpc, base, ropnr, rop;
+ 
+ 	/* PGRAPH disabled in PMC: its registers can't be read. */
+ 	if (!(nvkm_rd32(device, 0x000200) & 0x00001000)) {
+@@ -951,6 +1199,7 @@ gk104_fifo_ctxsw_timeout_gr(struct nvkm_subdev *subdev)
+ 		   nvkm_rd32(device, 0x409810), nvkm_rd32(device, 0x409814));
+ 
+ 	gk104_fifo_ctxsw_timeout_fecs(subdev);
++	gk104_fifo_ctxsw_timeout_hub_units(subdev);
+ 
+ 	gpcnr = min_t(u32, nvkm_rd32(device, 0x409604) & 0xffff, 8);
+ 	for (gpc = 0; gpc < gpcnr; gpc++) {
+@@ -960,7 +1209,12 @@ gk104_fifo_ctxsw_timeout_gr(struct nvkm_subdev *subdev)
+ 			   nvkm_rd32(device, base + 0x800), nvkm_rd32(device, base + 0x804),
+ 			   nvkm_rd32(device, base + 0x808), nvkm_rd32(device, base + 0x80c));
+ 		gk104_fifo_ctxsw_timeout_trace(subdev, "gpccs", gpc, base);
++		gk104_fifo_ctxsw_timeout_gpc_units(subdev, gpc);
+ 	}
++
++	ropnr = min_t(u32, (nvkm_rd32(device, 0x409604) >> 16) & 0x1f, 8);
++	for (rop = 0; rop < ropnr; rop++)
++		gk104_fifo_ctxsw_timeout_rop_units(subdev, rop);
+ }
+ 
+ static void
