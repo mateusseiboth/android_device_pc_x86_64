@@ -1160,6 +1160,21 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   `pm list features | grep vulkan` lists `android.hardware.vulkan.version` and `android.hardware.vulkan.level`.
   Apps made for Vulkan 1.0 (Payback 3) crashed setting up their swapchain: Android's loader asked about the R8G8B8
   format through a function a 1.0 instance does not have (frameworks/native, #378).
+- **OpenGL ES version** (`gles/`, #454): `ro.opengles.version`, which apps get as `reqGlEsVersion` and Play uses to
+  pick what a PC can install, is the version the GPU's Mesa driver runs. It was 3.2 for every PC, and on an Intel HD
+  4000 (crocus, OpenGL ES 3.0) My Talking Tom 2 asked for 3.2, `eglCreateContext` failed and the game stayed on its
+  splash screen. In post-fs, after `pc-gpu-power.sh` has chosen the GPU, `pc-opengles.sh` runs `pc-gles-probe`: it
+  loads Mesa's EGL on `EGL_PLATFORM_DEVICE_EXT` (no window, no gralloc), takes the GPU Mesa gives apps
+  (`vendor.pc.gpu.render_node`, else the first GPU of `drm.gpu.vendor_name`, else the first that loads, else
+  llvmpipe), makes an OpenGL ES 2 context and reads `GL_VERSION`, which Mesa sets to the highest version the driver
+  can do. `init.pc.rc` copies the answer to `ro.opengles.version`, or 3.2 when there is none (10 s timeout; a GPU
+  whose OpenGL runs on Zink, NVIDIA Blackwell, can wait there for the allocator service). No build.prop sets it any
+  more: the property is set once. From the source: Intel GMA X4500 and Ironlake 2.0, Sandy Bridge and Ivy Bridge
+  3.0, Haswell and iris (Broadwell on) 3.2; radeonsi 3.2; r600 3.0 on HD 2000-4000 and 3.1 on Evergreen and Cayman;
+  Radeon X300-X1950 (r300, not built) llvmpipe; nouveau 2.0 on GeForce 6/7, 3.0 on G80-GT200, 3.1 on GT21x and
+  Fermi, 3.2 from Kepler on; llvmpipe 3.2; virgl, svga and Zink depend on the host or the Vulkan driver. Check:
+  `dmesg | grep pc-opengles` shows `exit 0: 196608 /dev/dri/renderD128 OpenGL ES 3.0 Mesa ...`, and `getprop
+  ro.opengles.version` gives the same number (196608 is 3.0, 196609 3.1, 196610 3.2, 131072 2.0).
 - **NVIDIA** (nouveau, #257): Vulkan runs on NVK from Turing (RTX 20, GTX 16) on. `vulkan_pc.c` asks the render node
   for nouveau's chipset (`NOUVEAU_GETPARAM_CHIPSET_ID`, 0x160 and up); older GeForce cards (Tesla to Volta) keep
   nouveau's OpenGL and no Vulkan, so `pc-drivers.sh` takes the Vulkan features away there as before. Turing and
@@ -2973,8 +2988,9 @@ Not started, in rough order:
 | `iso/` | `build_iso.py`: live ISO (BIOS and UEFI with Secure Boot); also builds the installed system's GRUB (`grubx64.efi`, and `grub-pc/` for BIOS) |
 | `secureboot/` | `make_keys.sh` (your key pair), `fetch_shim.sh` (Fedora's shim), `secureboot.py` (key and shim lookup, SBAT, layout), `sb_boot_test.py` (QEMU check) |
 | `vulkan/` | `vulkan.pc`: picks the Mesa Vulkan driver from the GPU's DRM driver (Intel: anv Gen9+, hasvk Gen7/8, none Gen6-; NVIDIA: NVK from Turing, none before; virtio-gpu: Venus when the host has it); `pc-vulkan-probe`: the same lookup, for the Vulkan features at boot |
+| `gles/` | `pc-gles-probe`: the highest OpenGL ES version the GPU's Mesa driver runs, for `ro.opengles.version` at boot (`rootdir/pc-opengles.sh`) |
 | `gbm_mesa_wrapper/` | builds minigbm's wrapper around Mesa's GBM |
-| `rootdir/` | `init.pc.rc`, `ueventd.rc`, fstab and the boot scripts (`pc-drivers`, `pc-gpu-power`, `pc-modprobe`, `pc-audio`, `pc-wakeup`, `pc-bootlog`) |
+| `rootdir/` | `init.pc.rc`, `ueventd.rc`, fstab and the boot scripts (`pc-drivers`, `pc-gpu-power`, `pc-opengles`, `pc-modprobe`, `pc-audio`, `pc-wakeup`, `pc-bootlog`) |
 | `terminal/` | KVM detection (`pc-hypervisor.sh`) and default permissions for the AVF terminal |
 | `sensors/`, `lights/` | the sensors HAL (IIO accelerometer, gyroscope, magnetometer, rotation vector and light sensor) and the backlight HAL |
 | `codec2/` | hardware video: `bridge/` (cros-codecs' VA-API decoders behind a C interface), `encoder/` (H.264 on libva) and `service/`, the Codec2 HAL on top of both. `pc_vadec_try` and `pc_vaenc_try` try a driver without it; `tools/av1-check/` is the AV1 check kit of #472: `pc-av1-check.sh` runs `pc_vadec_try` (the VA driver's read, and with `gl` the GPU's read through an EGL dmabuf import) and `pc_av1_bq_try` (system_ext, the Codec2 decoder into an AImageReader as Chrome does) over a few streams and says which step corrupts the picture |

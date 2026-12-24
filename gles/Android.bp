@@ -1,0 +1,9 @@
+// The highest OpenGL ES version the GPU's Mesa driver runs, for ro.opengles.version (see pc_gles_probe.c).
+cc_binary {
+    name: "pc-gles-probe",
+    vendor: true,
+    srcs: ["pc_gles_probe.c"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+    header_libs: ["gl_headers"],
+    shared_libs: ["libdl"],
+}
