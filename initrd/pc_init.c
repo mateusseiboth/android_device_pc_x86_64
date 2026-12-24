@@ -1635,7 +1635,10 @@ static int create_persist_image(void)
 }
 
 /* The image mounted on /data may be larger than its file system: the persistent live data on its first boot or after
- * one cut short, and a data image a factory reset formatted. Growing to the size it has is a no-op. */
+ * one cut short, and a data image a factory reset formatted. Both grow on every boot, so a resize that failed (an I/O
+ * error, a power cut in the middle) is tried again; growing to the size it has is a no-op. Past the 1024 times the
+ * template's size that its reserved GDT blocks allow, the kernel turns the file system to meta_bg and goes on in the
+ * same call (ext4_resize_fs, ext4_convert_meta_bg), so a large data.img needs no steps. */
 static void grow_data_image(const char *image)
 {
 	struct stat st;
@@ -1647,7 +1650,7 @@ static void grow_data_image(const char *image)
 		close(fd);
 }
 
-/* An installed data image (data.img) on /data. */
+/* An installed data image (data.img) on /data, on every boot like the persistent live one. */
 static void grow_installed_data(const struct options *o, const struct plan *p)
 {
 	char image[PATH_MAX * 3];
@@ -3510,8 +3513,7 @@ static int stage1(void)
 	apply_factory_reset(&o, &p, &misc);
 	if (mount_data(&o, &p))
 		halt_with("cannot mount the user data");
-	if (misc.data_erased)
-		grow_installed_data(&o, &p);
+	grow_installed_data(&o, &p);
 	finish_factory_reset(&misc);
 	drop_stale_decompressed_apexes();
 	recover_decompressed_apexes(&o);

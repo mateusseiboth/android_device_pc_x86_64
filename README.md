@@ -397,7 +397,8 @@ setup BCB", and nothing happened.
   `--wipe_ab`) it does what recovery would: `data.img` (or the persistent stick's `userdata.img`) is formatted in place
   with the empty ext4 of `persist/userdata.pcx` (verity and encrypt, like the installer's), after freeing its old
   blocks where the file system can punch holes (zeroing the start elsewhere), and grows back to the file's size once
-  mounted; a `userdata/` folder is emptied; `metadata.img` is made again from `persist/metadata.pcx`, and a `metadata/`
+  mounted (pc-init grows `data.img` on every boot, as it does the stick's `userdata.img`, so a resize that failed is
+  tried again on the next one); a `userdata/` folder is emptied; `metadata.img` is made again from `persist/metadata.pcx`, and a `metadata/`
   folder loses everything except `pc-logs`, `pc-firmware` and `pc-encrypt`. The system, `system.old`, the add-ons, the
   patches, the boot logs, the install id and the startup menu stay. Encrypted data needs no keys to go: the new data
   is encrypted again on its first start when the install asked for it (`pc-encrypt`, see Data encryption).
