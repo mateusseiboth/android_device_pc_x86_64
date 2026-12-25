@@ -1454,6 +1454,12 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   lets the kernel's suspend cycle for these clones (without it their ACL data never arrives) also work
   when the dongle is plugged in while the PC runs
   ([#513](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/513), not confirmed yet).
+  A Command Complete or Command Status for an opcode other than the command in flight is logged and dropped,
+  as Linux does: the Qualcomm QCA6174 of the Surface Go (USB 0cf3:e302) answers LE Set Random Address twice,
+  and the second answer, arriving while Write Extended Inquiry Response was in flight, aborted the Bluetooth
+  process at every start, so Bluetooth turned itself off and on in a loop
+  ([#556](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/556), not confirmed yet;
+  `patches/packages/modules/Bluetooth/0009`, next to `0004` for a response with no command in flight).
 - **Samsung Galaxy Book 12 (SM-W720)** ([#154](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/154), 🔧 not
   confirmed on the PC yet):
   - Speakers: the ALC298 has two smart amplifiers on the codec's I2C bus that none of the other Samsung fixups
