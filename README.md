@@ -1798,6 +1798,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   the policy has only the primary output, so AudioFlinger logs `mismatch between requested flags` for Oboe/AAudio
   low-latency streams and serves them from the normal mixer. A second output on the same HDA PCM would need the HAL to
   mix, so it is not offered yet.
+- Two loud sounds at once no longer crackle (#585: TalkBack's speech over its earcons or a notification). The primary
+  output is offered in float first, so AudioFlinger hands its mix to the HAL with headroom over full scale, and the HAL
+  (`hardware/interfaces`, branch `fix-585-output-limiter`) limits a float stream's peaks to -0.2 dBFS before writing the
+  PCM in its own format, instead of the 16-bit format clipping every sample above full scale.
 - **Slow drivers**: `kernel/modules.blocklist` keeps modules whose probe takes seconds out of ueventd, which loads
   one module at a time and makes no device node meanwhile; `rootdir/pc-slow-modules.sh` loads them in the
   background. hp-wmi took 2 s on an HP Pavilion x360, long enough for apexd to give up and Android to reboot in a
