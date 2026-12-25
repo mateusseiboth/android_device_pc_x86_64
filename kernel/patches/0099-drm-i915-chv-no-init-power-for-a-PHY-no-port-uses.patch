@@ -1,0 +1,187 @@
+From: LineageOS for PCs (issue #579)
+Subject: [PATCH] drm/i915/chv: the INIT domain leaves a PHY no port uses unpowered
+
+On a Cherry Trail tablet whose only output is a DSI panel (Xiaomi Mi Pad 2,
+x5-Z8500, VBT with one MIPI child device, no DP/HDMI on ports B and C) the
+boot froze while i915 loaded:
+
+  i915 0000:00:02.0: [drm] *ERROR* timeout setting power well state 00000000 (fffff3ff)
+
+then nothing. With a serial console Hans de Goede saw "Display PHY 0 is
+not power up", DPIO reads of PHY0 returning 0xffffffff, and the next
+P-Unit request (PHY1) timing out too before the system froze
+(https://gitlab.freedesktop.org/drm/intel/-/issues/4385). The board has
+nothing behind PHY0, which drives ports B and C, and asking the P-Unit to
+power its common lane hangs the P-Unit.
+
+Nothing asked for that PHY. The INIT domain takes every power well during
+probe and resume, so that whatever the firmware left on stays on until its
+state is read out. A PHY common lane that the firmware left off has no
+state to read out, and when no port of the VBT is on it, nothing needs it
+at init; a port that is found later gets it through its own domain, as at
+any other time. Ville Syrjala asked for the VBT to avoid a quirk for this
+tablet; this is that rule, for every Cherryview:
+
+At the first init, before INIT is taken, a CHV PHY common lane well
+(dpio-common-bc for ports B and C, dpio-common-d for port D) that is off
+in the hardware and has no port in the VBT is marked; the INIT domain's
+get, put and runtime PM state check skip it. A board whose VBT lists a DP,
+HDMI or eDP port on the PHY, or whose firmware powered the PHY, keeps the
+old behaviour. Without a VBT the default child devices cover every port,
+so nothing changes there either. dmesg says "dpio-common-bc: no port uses
+PHY0, not powered for init" when the rule applies.
+---
+diff --git a/drivers/gpu/drm/i915/display/intel_display_power.c b/drivers/gpu/drm/i915/display/intel_display_power.c
+index 2e51dfc..3e0d4c7 100644
+--- a/drivers/gpu/drm/i915/display/intel_display_power.c
++++ b/drivers/gpu/drm/i915/display/intel_display_power.c
+@@ -11,6 +11,7 @@
+ #include <drm/intel/step.h>
+ 
+ #include "intel_backlight_regs.h"
++#include "intel_bios.h"
+ #include "intel_cdclk.h"
+ #include "intel_clock_gating.h"
+ #include "intel_combo_phy.h"
+@@ -516,6 +517,18 @@ out_verify:
+ 	return ret;
+ }
+ 
++/* The INIT domain's get, put and state check all skip the same wells. */
++static bool skip_init_power_well(struct intel_display *display,
++				 enum intel_display_power_domain domain,
++				 struct i915_power_well *power_well)
++{
++	struct i915_power_domains *power_domains = &display->power.domains;
++
++	return domain == POWER_DOMAIN_INIT &&
++	       test_bit(power_well - power_domains->power_wells,
++			&power_domains->init_unused_wells);
++}
++
+ static void
+ __intel_display_power_get_domain(struct intel_display *display,
+ 				 enum intel_display_power_domain domain)
+@@ -526,8 +539,11 @@ __intel_display_power_get_domain(struct intel_display *display,
+ 	if (intel_display_power_grab_async_put_ref(display, domain))
+ 		return;
+ 
+-	for_each_power_domain_well(display, power_well, domain)
++	for_each_power_domain_well(display, power_well, domain) {
++		if (skip_init_power_well(display, domain, power_well))
++			continue;
+ 		intel_power_well_get(display, power_well);
++	}
+ 
+ 	power_domains->domain_use_count[domain]++;
+ }
+@@ -622,8 +638,11 @@ __intel_display_power_put_domain(struct intel_display *display,
+ 
+ 	power_domains->domain_use_count[domain]--;
+ 
+-	for_each_power_domain_well_reverse(display, power_well, domain)
++	for_each_power_domain_well_reverse(display, power_well, domain) {
++		if (skip_init_power_well(display, domain, power_well))
++			continue;
+ 		intel_power_well_put(display, power_well);
++	}
+ }
+ 
+ static void __intel_display_power_put(struct intel_display *display,
+@@ -1856,6 +1875,56 @@ static void chv_phy_control_init(struct intel_display *display)
+ 	/* Defer application of initial phy_control to enabling the powerwell */
+ }
+ 
++static bool chv_phy_has_port(struct intel_display *display, enum dpio_phy phy)
++{
++	if (phy == DPIO_PHY0)
++		return intel_bios_is_port_present(display, PORT_B) ||
++		       intel_bios_is_port_present(display, PORT_C);
++
++	return intel_bios_is_port_present(display, PORT_D);
++}
++
++/*
++ * The INIT domain holds every power well, so that the hardware the firmware
++ * left on stays on until its state is read out. A PHY's common lane that the
++ * firmware left off and that no port of the VBT uses (PHY0 drives ports B and
++ * C, PHY1 port D) has nothing to read out: it is powered when a port asks for
++ * it, as any other time. Powering it here anyway hangs the P-Unit when the
++ * board has no supply for that PHY: "timeout setting power well state",
++ * "Display PHY 0 is not power up", DPIO reads of 0xffffffff, and every later
++ * P-Unit request times out until the system freezes (a DSI only tablet with
++ * no DP or HDMI port, drm/intel#4385). A VBT that lists a port on the PHY, or
++ * a PHY the firmware powered, keeps it in INIT as before.
++ */
++static void chv_init_unused_phy_wells(struct intel_display *display)
++{
++	static const struct {
++		enum i915_power_well_id id;
++		enum dpio_phy phy;
++	} phys[] = {
++		{ VLV_DISP_PW_DPIO_CMN_BC, DPIO_PHY0 },
++		{ CHV_DISP_PW_DPIO_CMN_D, DPIO_PHY1 },
++	};
++	struct i915_power_domains *power_domains = &display->power.domains;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(phys); i++) {
++		struct i915_power_well *power_well =
++			lookup_power_well(display, phys[i].id);
++		long idx = power_well - power_domains->power_wells;
++
++		if (chv_phy_has_port(display, phys[i].phy) ||
++		    intel_power_well_is_enabled(display, power_well) ||
++		    drm_WARN_ON(display->drm, idx >= BITS_PER_LONG))
++			continue;
++
++		__set_bit(idx, &power_domains->init_unused_wells);
++		drm_info(display->drm,
++			 "%s: no port uses PHY%d, not powered for init\n",
++			 intel_power_well_name(power_well), phys[i].phy);
++	}
++}
++
+ static void vlv_cmnlane_wa(struct intel_display *display)
+ {
+ 	struct i915_power_well *cmn =
+@@ -1932,6 +2001,9 @@ static void __intel_display_power_init_hw(struct intel_display *display, bool re
+ 	} else if (display->platform.cherryview) {
+ 		mutex_lock(&power_domains->lock);
+ 		chv_phy_control_init(display);
++		/* once: INIT must get and put the same wells */
++		if (!resume)
++			chv_init_unused_phy_wells(display);
+ 		mutex_unlock(&power_domains->lock);
+ 		assert_isp_power_gated(display);
+ 	} else if (display->platform.valleyview) {
+@@ -2221,8 +2293,11 @@ static void intel_power_domains_verify_state(struct intel_display *display)
+ 				intel_power_well_refcount(power_well), enabled);
+ 
+ 		domains_count = 0;
+-		for_each_power_domain(domain, intel_power_well_domains(power_well))
++		for_each_power_domain(domain, intel_power_well_domains(power_well)) {
++			if (skip_init_power_well(display, domain, power_well))
++				continue;
+ 			domains_count += power_domains->domain_use_count[domain];
++		}
+ 
+ 		if (intel_power_well_refcount(power_well) != domains_count) {
+ 			drm_err(display->drm,
+diff --git a/drivers/gpu/drm/i915/display/intel_display_power.h b/drivers/gpu/drm/i915/display/intel_display_power.h
+index 56dc89e..69235d4 100644
+--- a/drivers/gpu/drm/i915/display/intel_display_power.h
++++ b/drivers/gpu/drm/i915/display/intel_display_power.h
+@@ -156,6 +156,12 @@ struct i915_power_domains {
+ 	int async_put_next_delay;
+ 
+ 	struct i915_power_well *power_wells;
++
++	/*
++	 * Wells the INIT domain leaves alone, by index in power_wells: a PHY
++	 * common lane no port uses (chv_init_unused_phy_wells()).
++	 */
++	unsigned long init_unused_wells;
+ };
+ 
+ struct intel_display_power_domain_set {
