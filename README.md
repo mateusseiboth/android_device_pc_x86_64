@@ -878,6 +878,13 @@ HAL kept opening the jack's PCM 0 (the DMIC lookup had the same exact match and 
 selects the RT1316 amplifier's `RX Channel Select` as the UCM profile does: `L,R` for a single amplifier (the mono topology),
 `L,L` and `R,R` for a pair.
 
+The Surface Laptop for Business 7th Edition with Intel (Lunar Lake, #562) had no sound card at all. Its BIOS declares the
+RT1320 amplifier twice on SoundWire link 0, once per class id the part may report (`0x000030025d132000` and
+`...132001`), and only one of them attaches. SOF built the default machine from ACPI with both, their two `SmartMic`
+endpoints made two DAI links named `SDW0-Capture-SmartMic`, and the card failed with `-EEXIST`. `kernel/patches/0103`
+leaves out such an alias (same link, version, manufacturer, part and unique id, another class) when it has not
+attached and the other one has, waiting up to 2 s for the other to attach.
+
 Chromebooks with a SOF card and an I2S headset codec (Gemini Lake, Comet Lake and Jasper Lake boards with a DA7219 or
 an RT5682, such as the Lenovo Chromebook 500e Gen 2, #555) have the speakers on PCM 0 ("Speakers") and the headset jack on
 a PCM of its own ("Headset", device 1, playback and capture). The jack was detected and Android routed to the wired

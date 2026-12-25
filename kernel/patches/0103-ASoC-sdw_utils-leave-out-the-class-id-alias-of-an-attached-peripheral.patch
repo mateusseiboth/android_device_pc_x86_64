@@ -1,0 +1,150 @@
+From: LineageOS for PCs (issue #562)
+Subject: [PATCH] ASoC: sdw_utils: leave out the class id alias of an attached peripheral
+
+The Surface Laptop for Business 7th Edition with Intel (Lunar Lake)
+declares its RT1320 amplifier twice on SoundWire link 0, as
+0x000030025d132000 (SWRA, class 0) and 0x000030025d132001 (SWRB,
+class 1): the RT1320 revisions after A/B report class 1, and the BIOS
+covers both. The chip answers enumeration with one class only, so the
+other address never attaches.
+
+No machine table matches the board, and SOF builds the default machine
+from ACPI with both addresses, each with its amplifier and "SmartMic"
+endpoints. The two SmartMic endpoints of link 0 make two DAI links
+named SDW0-Capture-SmartMic and the card never registers:
+
+  sysfs: cannot create duplicate filename '/devices/pci0000:00/0000:00:1f.3/sof_sdw/SDW0-Capture-SmartMic'
+  sof_sdw sof_sdw: probe with driver sof_sdw failed with error -12
+
+so the laptop has no sound card at all, speakers, jack and microphones.
+
+Two addresses on one link with the same version, manufacturer, part and
+unique id cannot be two chips, since enumeration could not tell them
+apart: they are aliases of one peripheral. When asoc_sdw_parse_sdw_endpoints()
+meets such an address that has not attached while its alias has, it
+leaves its endpoints out. When neither has attached yet it waits up to
+2 s for the alias to; with neither attached nothing is left out and the
+card is built as before.
+
+---
+ sound/soc/sdw_utils/soc_sdw_utils.c | 101 ++++++++++++++++++++++++++++
+ 1 file changed, 101 insertions(+)
+
+diff --git a/sound/soc/sdw_utils/soc_sdw_utils.c b/sound/soc/sdw_utils/soc_sdw_utils.c
+--- a/sound/soc/sdw_utils/soc_sdw_utils.c
++++ b/sound/soc/sdw_utils/soc_sdw_utils.c
+@@ -2013,6 +2013,97 @@
+ 	return ret;
+ }
+ 
++/*
++ * Some BIOSes describe one SoundWire peripheral twice on its link, once for each
++ * class id the part may report: a Surface Laptop 7 (Intel) declares its RT1320
++ * amplifier as 0x000030025d132000 and 0x000030025d132001, since the RT1320
++ * revisions after A/B report class 1. The chip answers enumeration with one class
++ * only, so the other address never attaches, yet a default machine built from
++ * ACPI gets both: the two "SmartMic" endpoints of one link make two DAI links of
++ * the same name and the card fails to register (-EEXIST), with no sound at all.
++ *
++ * Two addresses on a link with the same version, manufacturer, part and unique
++ * id cannot be two chips (enumeration could not tell them apart), so they are
++ * aliases of one. The alias that has not attached while the other one has is left
++ * out. When neither has attached yet, the other alias gets some time to; with
++ * neither attached nothing is left out.
++ */
++#define ASOC_SDW_ALIAS_ATTACH_MS	2000
++
++static struct sdw_slave *asoc_sdw_find_slave(struct device *dev,
++					     const struct snd_soc_acpi_link_adr *adr_link,
++					     int adr_index)
++{
++	const char *name = _asoc_sdw_get_codec_name(dev, adr_link, adr_index);
++	struct device *sdw_dev;
++
++	if (!name)
++		return ERR_PTR(-ENOMEM);
++
++	sdw_dev = bus_find_device_by_name(&sdw_bus_type, NULL, name);
++	return sdw_dev ? dev_to_sdw_dev(sdw_dev) : NULL;
++}
++
++static bool asoc_sdw_is_alias(u64 adr, u64 other)
++{
++	return SDW_VERSION(adr) == SDW_VERSION(other) &&
++	       SDW_MFG_ID(adr) == SDW_MFG_ID(other) &&
++	       SDW_PART_ID(adr) == SDW_PART_ID(other) &&
++	       SDW_UNIQUE_ID(adr) == SDW_UNIQUE_ID(other) &&
++	       SDW_CLASS_ID(adr) != SDW_CLASS_ID(other);
++}
++
++static int asoc_sdw_find_alias(const struct snd_soc_acpi_link_adr *adr_link, int adr_index)
++{
++	u64 adr = adr_link->adr_d[adr_index].adr;
++	int i;
++
++	for (i = 0; i < adr_link->num_adr; i++)
++		if (i != adr_index && asoc_sdw_is_alias(adr, adr_link->adr_d[i].adr))
++			return i;
++
++	return -ENOENT;
++}
++
++/* 1 when the address at adr_index is an alias that never attached, 0 to keep it. */
++static int asoc_sdw_is_unattached_alias(struct device *dev,
++					const struct snd_soc_acpi_link_adr *adr_link,
++					int adr_index)
++{
++	struct sdw_slave *slave, *alias;
++	int alias_index, ret = 0;
++
++	alias_index = asoc_sdw_find_alias(adr_link, adr_index);
++	if (alias_index < 0)
++		return 0;
++
++	slave = asoc_sdw_find_slave(dev, adr_link, adr_index);
++	if (IS_ERR_OR_NULL(slave))
++		return PTR_ERR_OR_ZERO(slave);
++
++	alias = asoc_sdw_find_slave(dev, adr_link, alias_index);
++	if (IS_ERR_OR_NULL(alias)) {
++		ret = PTR_ERR_OR_ZERO(alias);
++		goto put_slave;
++	}
++
++	if (slave->status != SDW_SLAVE_UNATTACHED)
++		goto put_alias;
++
++	if (alias->status == SDW_SLAVE_UNATTACHED)
++		wait_for_completion_timeout(&alias->enumeration_complete,
++					    msecs_to_jiffies(ASOC_SDW_ALIAS_ATTACH_MS));
++
++	ret = slave->status == SDW_SLAVE_UNATTACHED &&
++	      alias->status != SDW_SLAVE_UNATTACHED;
++
++put_alias:
++	put_device(&alias->dev);
++put_slave:
++	put_device(&slave->dev);
++	return ret;
++}
++
+ int asoc_sdw_parse_sdw_endpoints(struct device *dev,
+ 				 struct asoc_sdw_mc_private *ctx,
+ 				 struct snd_soc_aux_dev *soc_aux,
+@@ -2049,6 +2140,16 @@
+ 				return -EINVAL;
+ 			}
+ 
++			ret = asoc_sdw_is_unattached_alias(dev, adr_link, i);
++			if (ret < 0)
++				return ret;
++			if (ret) {
++				dev_info(dev, "codec 0x%llx (%s) is another class id of an attached peripheral, skipping it\n",
++					 adr_dev->adr, adr_dev->name_prefix);
++				*num_devs -= adr_dev->num_endpoints;
++				continue;
++			}
++
+ 			codec_info = asoc_sdw_find_codec_info_part(adr_dev->adr);
+ 			if (!codec_info)
+ 				return -EINVAL;
