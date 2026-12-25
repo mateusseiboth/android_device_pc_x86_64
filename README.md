@@ -902,6 +902,12 @@ woke it, or aborted a suspend still in progress (`Abort: Last active Wakeup Sour
 key and slept again 200 ms later, so the screen took several presses to come on (#570). The driver now reports such
 a press on resume as `KEY_WAKEUP` (`kernel/patches-on-surface/0009`); volume and Home presses still only wake it.
 
+The Surface Laptop for Business 7th Edition with Intel (`MSHW0551`, #576) showed no battery: its ACPI tables have no
+control method battery or AC adapter, the battery is behind the Surface Aggregator Module, and linux-surface's ACPI entry
+for `MSHW0551` reused the device group of the Snapdragon Surface Laptop 7, which takes its battery from the Qualcomm
+battery manager. `kernel/patches-on-surface/0010` gives the ACPI entry its own group with the SAM battery and AC adapter
+(`surface_battery`, `surface_charger`); the devicetree models keep theirs.
+
 The Surface Pro 7's built-in microphones are DMICs behind the DSP, and its NHLT table is empty, so the kernel
 would leave the audio controller to legacy HDA (no microphone). A kernel patch (`kernel/patches/`) picks SOF
 for it by DMI and sets two DMICs. `rootdir/pc-audio.sh` then finds the card's `DMIC` capture PCM and sets
