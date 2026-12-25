@@ -3465,6 +3465,10 @@ Both are in `/product/app` (`PcBackTalk`, `PcEspeak`) and keep their upstream si
   Android needs the first-use warning confirmed first, so a blind person could not start the reader there). The login
   screen (`PcLogin`) has a "Screen reader" button that does the same as the shortcut. BackTalk's `TalkBackService` and
   eSpeak NG's `TtsService` are `directBootAware`, so they start before the first unlock.
+- **Ctrl+Alt+Shift+L** saves the logs zip into Download, and onto any USB drive plugged in, without the screen (#540):
+  a beep when it starts, a rising
+  double beep when it is saved, a low buzz when it failed (`KEY_GESTURE_TYPE_PC_SAVE_LOGS` in `KeyGestureController`,
+  Diagnostics' `SaveLogsActivity` and `LogSaveService`). For a person whose screen reader stopped speaking.
 - eSpeak NG is the default voice: `PcPreferredApps` (`SpeechEngine`) sets `tts_default_synth` to it once per person when
   nothing was chosen (with no value Android would take the highest ranked engine, and eSpeak NG is the only one in the
   microG edition). A choice in Settings > Accessibility > Text-to-speech wins.
