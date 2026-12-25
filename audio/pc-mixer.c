@@ -32,7 +32,8 @@
  * jack of a Steam Deck or of an RT5645 or RT5650, whose internal microphone goes off while a headset is in (#548).
  * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517), and so does
  * the DMIC of a Chromebook's SOF card recorded through pipeline 4 (#514).
- * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555).
+ * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555), and a
+ * CS42L42 its headphone mixer level, which its reset leaves at the mute step (#568).
  */
 #include <fcntl.h>
 #include <stdio.h>
@@ -684,6 +685,28 @@ static void set_da7219(struct mixer *mixer)
 		set_setting(mixer, &DA7219_SEQUENCE[i]);
 }
 
+/*
+ * A Chromebook's CS42L42 headset codec (SOF sof-cs42l42: a Dell Chromebook 3110, Google Cret, #568) comes out of its
+ * reset with its headphone mixer at the mute step ("Mixer Volume" 0, register 0x3f), and the headphones stayed silent
+ * while the jack was detected and the HAL played on the headset PCM. On Linux the sound server moves that level (the
+ * profile's PlaybackMixerElem "Mixer"): it goes to its top, 0 dB. The rest is the CS42L42 UCM profile's
+ * (chromebook-ucm-conf, codecs/cs42l42/init.conf and the Headphones device of sof-cs42l42/HiFi.conf): the DAC's
+ * high-pass filter, and the headset microphone's ADC at +12 dB with its digital boost. The jack pins stay with the
+ * machine driver's jack.
+ */
+static const struct ctl_setting CS42L42_SEQUENCE[] = {
+	{ "DAC HPF Switch", 1, NULL }, { "ADC Volume", 109, NULL }, { "ADC Boost Switch", 1, NULL },
+};
+
+static void set_cs42l42(struct mixer *mixer)
+{
+	if (!has_ctl(mixer, "ADC Weak Force Switch"))
+		return;
+	set_all(mixer, "Mixer Volume", 1);
+	for (size_t i = 0; i < sizeof CS42L42_SEQUENCE / sizeof *CS42L42_SEQUENCE; i++)
+		set_setting(mixer, &CS42L42_SEQUENCE[i]);
+}
+
 static void set_sst(struct mixer *mixer)
 {
 	if (!has_sst(mixer))
@@ -1288,6 +1311,7 @@ int main(int argc, char **argv)
 	set_sst(mixer);
 	set_es8316(mixer);
 	set_da7219(mixer);
+	set_cs42l42(mixer);
 	if (!touched)
 		set_by_suffix(mixer);
 	printf("%u controls\n", mixer_get_num_ctls(mixer));

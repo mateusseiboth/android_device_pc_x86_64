@@ -887,7 +887,10 @@ device 0 that does not exist. `pc-audio.sh` sets `vendor.audio.headset.alsa` and
 for the wired headset, the headphones and the headset microphone. A DA7219 also comes out of its reset with the DAC
 muted and off the output mixers and the microphone path muted: `pc-mixer` sets the HiFi verb of its UCM profile
 (digital levels at 0 dB, DAC to the output filters, microphone, input mixer and ADC on, both recording channels from
-the ADC), without the jack pins, which the machine driver's jack drives.
+the ADC), without the jack pins, which the machine driver's jack drives. A CS42L42 (`sof-cs42l42`, a Dell Chromebook
+3110, #568) comes out of its reset with its headphone `Mixer Volume` at the mute step, so the headphones stayed silent
+with the jack detected: `pc-mixer` sets it to 0 dB and applies its UCM profile's DAC high-pass filter and headset
+microphone level (`ADC Volume` +12 dB with `ADC Boost Switch`).
 
 Bay Trail and Cherry Trail boards (the Atom's SST DSP, such as the Chuwi Hi12 with an ES8316, #328) have a mixer inside the DSP
 and the kernel leaves its routes off, so the HAL's PCM 0 failed with "no backend DAIs enabled" and nothing played. `pc-mixer`
