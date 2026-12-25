@@ -1,0 +1,515 @@
+From fd60eb24071058246f6a8dff8f05f6372b75b9f8 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 25 Dec 2026 15:52:57 -0400
+Subject: [PATCH] Picker: open as its own window in a desktop window
+
+An app in a desktop window that asks for a file got the picker inside its
+own window, because an activity started for a result stays in the
+caller's task.
+
+The picking intents now go to PickProxyActivity, an invisible activity in
+the caller's task. In a desktop (freeform) window it starts the picker,
+PickWindowActivity, in a new task with launch bounds centered on the
+caller's window, and hands the picker's result back to the caller. When
+the caller's window gets the focus the picker window comes back to the
+front, closing the caller's window closes the picker, and a pick handed
+to another app starts that app in the caller's task as before.
+PickWindowActivity is not exported and reports the proxy's caller as its
+calling package, so per app state, EXTRA_EXCLUDE_SELF and the cross user
+checks see the same app as before. Outside a desktop window the intent
+goes on to PickActivity in the caller's task, as before.
+
+Change-Id: Ia84cd0850a28804acd5e3ad4727633d915de7e22
+---
+ AndroidManifest.xml                           |  20 +-
+ .../documentsui/picker/ActionHandler.java     |  14 ++
+ .../documentsui/picker/PickActivity.java      |  47 +++++
+ .../documentsui/picker/PickProxyActivity.kt   | 178 ++++++++++++++++++
+ .../android/documentsui/picker/PickWindow.kt  |  77 ++++++++
+ .../documentsui/picker/PickWindowActivity.kt  |  29 +++
+ .../documentsui/picker/TrampolineActivity.kt  |   8 +-
+ 7 files changed, 371 insertions(+), 2 deletions(-)
+ create mode 100644 src/com/android/documentsui/picker/PickProxyActivity.kt
+ create mode 100644 src/com/android/documentsui/picker/PickWindow.kt
+ create mode 100644 src/com/android/documentsui/picker/PickWindowActivity.kt
+
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index b2d04ef..bd5adaf 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -92,7 +92,25 @@
+             android:exported="true"
+             android:theme="@style/LauncherTheme"
+             android:visibleToInstantApps="true"
+-            android:featureFlag="!com.android.documentsui.flags.desktop_ux_phase_2_ro">
++            android:featureFlag="!com.android.documentsui.flags.desktop_ux_phase_2_ro" />
++
++        <!-- PickActivity in a window of its own, started by PickProxyActivity. -->
++        <activity
++            android:name=".picker.PickWindowActivity"
++            android:exported="false"
++            android:theme="@style/LauncherTheme"
++            android:featureFlag="!com.android.documentsui.flags.desktop_ux_phase_2_ro" />
++
++        <!-- The picking intents of the feature off PickActivity come here first: in a desktop window
++             PickActivity opens as its own window and this invisible activity stays in the caller's
++             task to hand the result back; elsewhere the intent goes on to PickActivity. -->
++        <activity
++            android:name=".picker.PickProxyActivity"
++            android:exported="true"
++            android:theme="@android:style/Theme.Translucent.NoTitleBar"
++            android:visibleToInstantApps="true"
++            android:featureFlag="!com.android.documentsui.flags.desktop_ux_phase_2_ro"
++            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode">
+             <!-- LINT.IfChange(pick_activity_feature_off) -->
+             <intent-filter android:priority="100">
+                 <action android:name="android.intent.action.OPEN_DOCUMENT" />
+diff --git a/src/com/android/documentsui/picker/ActionHandler.java b/src/com/android/documentsui/picker/ActionHandler.java
+index e59e11a..ebd4def 100644
+--- a/src/com/android/documentsui/picker/ActionHandler.java
++++ b/src/com/android/documentsui/picker/ActionHandler.java
+@@ -408,6 +408,12 @@ public class ActionHandler<T extends FragmentActivity & Addons> extends Abstract
+         intent.addFlags(Intent.FLAG_ACTIVITY_PREVIOUS_IS_TOP);
+         intent.setComponent(new ComponentName(
+                 info.activityInfo.applicationInfo.packageName, info.activityInfo.name));
++        // A picker in its own window has no caller in its task: the caller's task starts the app.
++        if (mActivity.relayToCaller(intent, userId)) {
++            Metrics.logLaunchOtherApp(!UserId.CURRENT_USER.equals(userId));
++            mActivity.finish();
++            return;
++        }
+         try {
+             boolean isCurrentUser = UserId.CURRENT_USER.equals(userId);
+             if (isCurrentUser) {
+@@ -667,5 +673,13 @@ public class ActionHandler<T extends FragmentActivity & Addons> extends Abstract
+          */
+         @VisibleForTesting
+         void setResult(int resultCode, Intent result, int notUsed);
++
++        /**
++         * Hands {@code intent}, which forwards the pick to another app, to the caller's task when
++         * the picker runs in its own window. Returns false when the picker is in the caller's task.
++         */
++        default boolean relayToCaller(Intent intent, UserId userId) {
++            return false;
++        }
+     }
+ }
+\ No newline at end of file
+diff --git a/src/com/android/documentsui/picker/PickActivity.java b/src/com/android/documentsui/picker/PickActivity.java
+index f4fe0e4..8c75327 100644
+--- a/src/com/android/documentsui/picker/PickActivity.java
++++ b/src/com/android/documentsui/picker/PickActivity.java
+@@ -37,6 +37,7 @@ import android.graphics.Color;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
++import android.os.ResultReceiver;
+ import android.os.SystemClock;
+ import android.os.UserHandle;
+ import android.os.UserManager;
+@@ -104,6 +105,12 @@ public class PickActivity extends BaseActivity implements ActionHandler.Addons {
+     @VisibleForTesting protected Injector<ActionHandler<PickActivity>> mInjector;
+     private SharedInputHandler mSharedInputHandler;
+ 
++    // Set when this picker runs in its own window (PickWindowActivity): the proxy left in the
++    // caller's task (PickProxyActivity) gets the result through it.
++    private ResultReceiver mWindowReceiver;
++    private int mWindowResultCode = RESULT_CANCELED;
++    private Intent mWindowResultData;
++
+     public PickActivity() {
+         super(getRes(R.layout.pick_activity), TAG);
+     }
+@@ -196,6 +203,11 @@ public class PickActivity extends BaseActivity implements ActionHandler.Addons {
+         initInjector();
+         super.onCreate(icicle);
+ 
++        mWindowReceiver = findWindowReceiver();
++        if (mWindowReceiver != null) {
++            PickWindow.sendTask(mWindowReceiver, getTaskId());
++        }
++
+         // The customizations here plus the PickDialogTheme style PickActivity styled as a dialog.
+         // * Margins: by default the root view (coordinator_layout) will occupy the whole activity
+         //            window, adding additional margins here between the root view and the window
+@@ -467,6 +479,39 @@ public class PickActivity extends BaseActivity implements ActionHandler.Addons {
+     @Override
+     protected void onDestroy() {
+         super.onDestroy();
++        // Closing the picker's window finishes it without finish().
++        if (isFinishing()) {
++            sendWindowResult();
++        }
++    }
++
++    @Override
++    public void finish() {
++        sendWindowResult();
++        super.finish();
++    }
++
++    /** The proxy's receiver when this picker runs in its own window, null in the caller's task. */
++    protected ResultReceiver findWindowReceiver() {
++        return null;
++    }
++
++    private void sendWindowResult() {
++        if (mWindowReceiver == null) {
++            return;
++        }
++        PickWindow.sendResult(mWindowReceiver, mWindowResultCode, mWindowResultData);
++        mWindowReceiver = null;
++    }
++
++    @Override
++    public boolean relayToCaller(Intent intent, UserId userId) {
++        if (mWindowReceiver == null) {
++            return false;
++        }
++        PickWindow.sendForward(mWindowReceiver, intent, userId.getIdentifier());
++        mWindowReceiver = null;
++        return true;
+     }
+ 
+     @Override
+@@ -653,6 +698,8 @@ public class PickActivity extends BaseActivity implements ActionHandler.Addons {
+     @Override
+     public void setResult(int resultCode, Intent intent, int notUsed) {
+         setResult(resultCode, intent);
++        mWindowResultCode = resultCode;
++        mWindowResultData = intent;
+     }
+ 
+     public static PickActivity get(Fragment fragment) {
+diff --git a/src/com/android/documentsui/picker/PickProxyActivity.kt b/src/com/android/documentsui/picker/PickProxyActivity.kt
+new file mode 100644
+index 0000000..9df1319
+--- /dev/null
++++ b/src/com/android/documentsui/picker/PickProxyActivity.kt
+@@ -0,0 +1,178 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.documentsui.picker
++
++import android.app.Activity
++import android.app.ActivityManager
++import android.app.ActivityOptions
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.graphics.Rect
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.os.ResultReceiver
++import androidx.core.os.BundleCompat
++import com.android.documentsui.base.UserId
++import kotlin.math.min
++
++/**
++ * Entry point of the picking intents (OPEN_DOCUMENT, CREATE_DOCUMENT, GET_CONTENT and
++ * OPEN_DOCUMENT_TREE).
++ *
++ * In a desktop window the picker opens as a window of its own: PickWindowActivity starts in a new
++ * task, placed over the caller's window. An activity started for a result has to stay in the
++ * caller's task, so this invisible activity stays there, hands the picker's result back to the
++ * caller and brings the picker window to the front when the caller's window is focused, like the
++ * file dialog of a desktop system.
++ *
++ * Elsewhere the intent goes on to PickActivity in the caller's task, as before.
++ */
++class PickProxyActivity : Activity() {
++    private var pickerTaskId = NO_TASK
++    private var isAnswered = false
++
++    private val relays: Map<Int, (Bundle) -> Unit> =
++        mapOf(
++            PickWindow.RELAY_TASK to ::onPickerTask,
++            PickWindow.RELAY_RESULT to ::onPickerResult,
++            PickWindow.RELAY_FORWARD to ::onPickerForward,
++        )
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++
++        // Restored after the process died: the picker window and its receiver died with it.
++        if (savedInstanceState != null) {
++            answer(RESULT_CANCELED, null)
++            return
++        }
++        if (!isInDesktopWindow()) {
++            forwardToPicker()
++            return
++        }
++        openPickerWindow()
++    }
++
++    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
++        super.onTopResumedActivityChanged(isTopResumedActivity)
++        if (isAnswered || !isTopResumedActivity || pickerTaskId == NO_TASK) {
++            return
++        }
++        // The caller's window got the focus while the picker is open: the picker goes back on top.
++        // A picker window that is gone without an answer cancels the pick.
++        findPickerTask()?.moveToFront() ?: answer(RESULT_CANCELED, null)
++    }
++
++    override fun onDestroy() {
++        super.onDestroy()
++        if (isAnswered || !isFinishing) {
++            return
++        }
++        // The caller's window was closed while the picker was open.
++        findPickerTask()?.finishAndRemoveTask()
++    }
++
++    private fun isInDesktopWindow(): Boolean =
++        isInMultiWindowMode &&
++            packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
++
++    private fun forwardToPicker() {
++        startActivity(
++            Intent(intent)
++                .setClass(this, PickActivity::class.java)
++                .addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
++                .addFlags(Intent.FLAG_ACTIVITY_PREVIOUS_IS_TOP)
++        )
++        isAnswered = true
++        finish()
++    }
++
++    private fun openPickerWindow() {
++        val receiver =
++            object : ResultReceiver(Handler(Looper.getMainLooper())) {
++                override fun onReceiveResult(relay: Int, data: Bundle?) {
++                    relays[relay]?.invoke(data ?: Bundle.EMPTY)
++                }
++            }
++        val window =
++            Intent(intent)
++                .setClass(this, PickWindowActivity::class.java)
++                .setFlags(
++                    (intent.flags and PickWindow.GRANT_FLAGS) or
++                        Intent.FLAG_ACTIVITY_NEW_TASK or
++                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
++                )
++                .putExtra(PickWindow.EXTRA_RECEIVER, receiver)
++                .putExtra(PickWindow.EXTRA_CALLER, callingPackage)
++        val options = ActivityOptions.makeBasic().setLaunchBounds(buildPickerBounds())
++        startActivity(window, options.toBundle())
++    }
++
++    /** A dialog-sized window centered on the caller's window, kept inside the screen. */
++    private fun buildPickerBounds(): Rect {
++        val caller = windowManager.currentWindowMetrics.bounds
++        val screen = windowManager.maximumWindowMetrics.bounds
++        val density = resources.displayMetrics.density
++        val width = min((PICKER_WIDTH_DP * density).toInt(), screen.width() * 9 / 10)
++        val height = min((PICKER_HEIGHT_DP * density).toInt(), screen.height() * 9 / 10)
++        val left = (caller.centerX() - width / 2).coerceIn(screen.left, screen.right - width)
++        val top = (caller.centerY() - height / 2).coerceIn(screen.top, screen.bottom - height)
++        return Rect(left, top, left + width, top + height)
++    }
++
++    private fun findPickerTask(): ActivityManager.AppTask? =
++        getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull {
++            runCatching { it.taskInfo?.taskId == pickerTaskId }.getOrDefault(false)
++        }
++
++    private fun onPickerTask(data: Bundle) {
++        pickerTaskId = data.getInt(PickWindow.EXTRA_TASK_ID, NO_TASK)
++    }
++
++    private fun onPickerResult(data: Bundle) {
++        answer(
++            data.getInt(PickWindow.EXTRA_RESULT_CODE, RESULT_CANCELED),
++            BundleCompat.getParcelable(data, PickWindow.EXTRA_RESULT_DATA, Intent::class.java),
++        )
++    }
++
++    /** The picker hands the pick to another app: it starts in the caller's task, as before. */
++    private fun onPickerForward(data: Bundle) {
++        val forward = BundleCompat.getParcelable(data, PickWindow.EXTRA_FORWARD_INTENT, Intent::class.java)
++        val userId = data.getInt(PickWindow.EXTRA_FORWARD_USER, UserId.CURRENT_USER.identifier)
++        forward?.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)?.let {
++            UserId.of(userId).startActivityAsUser(this, it)
++        }
++        isAnswered = true
++        finish()
++    }
++
++    private fun answer(resultCode: Int, data: Intent?) {
++        if (isAnswered) {
++            return
++        }
++        isAnswered = true
++        setResult(resultCode, data)
++        finish()
++    }
++
++    private companion object {
++        const val PICKER_WIDTH_DP = 960
++        const val PICKER_HEIGHT_DP = 680
++        const val NO_TASK = -1
++    }
++}
+diff --git a/src/com/android/documentsui/picker/PickWindow.kt b/src/com/android/documentsui/picker/PickWindow.kt
+new file mode 100644
+index 0000000..c60a0df
+--- /dev/null
++++ b/src/com/android/documentsui/picker/PickWindow.kt
+@@ -0,0 +1,77 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.documentsui.picker
++
++import android.content.Intent
++import android.os.Bundle
++import android.os.ResultReceiver
++import androidx.core.content.IntentCompat
++
++/**
++ * What a picker in its own window (see [PickProxyActivity]) sends back to the proxy that stayed in
++ * the caller's task: its task, its result, or an app it hands the pick to.
++ */
++object PickWindow {
++    const val EXTRA_RECEIVER = "com.android.documentsui.picker.extra.WINDOW_RECEIVER"
++    const val EXTRA_CALLER = "com.android.documentsui.picker.extra.WINDOW_CALLER"
++
++    const val RELAY_TASK = 1
++    const val RELAY_RESULT = 2
++    const val RELAY_FORWARD = 3
++
++    const val EXTRA_TASK_ID = "task_id"
++    const val EXTRA_RESULT_CODE = "result_code"
++    const val EXTRA_RESULT_DATA = "result_data"
++    const val EXTRA_FORWARD_INTENT = "forward_intent"
++    const val EXTRA_FORWARD_USER = "forward_user"
++
++    const val GRANT_FLAGS =
++        Intent.FLAG_GRANT_READ_URI_PERMISSION or
++            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
++            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
++            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
++
++    @JvmStatic
++    fun findReceiver(intent: Intent?): ResultReceiver? =
++        intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_RECEIVER, ResultReceiver::class.java) }
++
++    @JvmStatic
++    fun sendTask(receiver: ResultReceiver, taskId: Int) {
++        receiver.send(RELAY_TASK, Bundle().apply { putInt(EXTRA_TASK_ID, taskId) })
++    }
++
++    @JvmStatic
++    fun sendResult(receiver: ResultReceiver, resultCode: Int, data: Intent?) {
++        receiver.send(
++            RELAY_RESULT,
++            Bundle().apply {
++                putInt(EXTRA_RESULT_CODE, resultCode)
++                putParcelable(EXTRA_RESULT_DATA, data)
++            },
++        )
++    }
++
++    @JvmStatic
++    fun sendForward(receiver: ResultReceiver, intent: Intent, userId: Int) {
++        receiver.send(
++            RELAY_FORWARD,
++            Bundle().apply {
++                putParcelable(EXTRA_FORWARD_INTENT, intent)
++                putInt(EXTRA_FORWARD_USER, userId)
++            },
++        )
++    }
++}
+diff --git a/src/com/android/documentsui/picker/PickWindowActivity.kt b/src/com/android/documentsui/picker/PickWindowActivity.kt
+new file mode 100644
+index 0000000..a29bed3
+--- /dev/null
++++ b/src/com/android/documentsui/picker/PickWindowActivity.kt
+@@ -0,0 +1,29 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.android.documentsui.picker
++
++import android.os.ResultReceiver
++
++/**
++ * The picker in a window of its own, started only by [PickProxyActivity]. It is not exported, so
++ * the receiver and the caller it gets from the proxy can be trusted.
++ */
++class PickWindowActivity : PickActivity() {
++    override fun findWindowReceiver(): ResultReceiver? = PickWindow.findReceiver(intent)
++
++    // Not started for a result: the caller is the app that started the proxy.
++    override fun getCallingPackage(): String? = intent?.getStringExtra(PickWindow.EXTRA_CALLER)
++}
+diff --git a/src/com/android/documentsui/picker/TrampolineActivity.kt b/src/com/android/documentsui/picker/TrampolineActivity.kt
+index b01b27f..174daa3 100644
+--- a/src/com/android/documentsui/picker/TrampolineActivity.kt
++++ b/src/com/android/documentsui/picker/TrampolineActivity.kt
+@@ -19,6 +19,7 @@ import android.content.Intent
+ import android.content.Intent.ACTION_GET_CONTENT
+ import android.os.Bundle
+ import androidx.appcompat.app.AppCompatActivity
++import com.android.documentsui.flags.Flags
+ import com.android.documentsui.util.getPhotopickerGetContentComponentNameForType
+ 
+ /**
+@@ -64,7 +65,12 @@ class TrampolineActivity : AppCompatActivity() {
+     }
+ 
+     private fun forwardIntentToDocumentsUI() {
+-        intent.setClass(applicationContext, PickActivity::class.java)
++        // Without the desktop dialog, the picking intents go through PickProxyActivity, which opens
++        // the picker as its own window in a desktop window.
++        val picker =
++            if (Flags.desktopUxPhase2Ro()) PickActivity::class.java
++            else PickProxyActivity::class.java
++        intent.setClass(applicationContext, picker)
+         startActivity(intent)
+         finish()
+     }
+-- 
+2.56.1
+
