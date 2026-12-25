@@ -1,0 +1,49 @@
+From: LineageOS for PCs (issue #588)
+Subject: [PATCH] drm/nouveau: request a privileged CE channel only on Kepler and later
+
+Since commit 04e0481526e3 ("nouveau/dmem: Fix privileged error in copy
+engine channel"), nouveau_accel_ce_init() always asks for a privileged
+channel. Only the Kepler and later FIFO code implements those, so on
+GPUs with a copy engine but an older FIFO (GT21x, MCP89, Fermi)
+nvkm_chan_new_() refuses it and every boot logs:
+
+  nouveau 0000:01:00.0: drm: failed to create ce channel, -22
+
+seen on a Dell Latitude E6410 (NVS 3100M, GT218). Fermi then loses its
+COPY classes for TTM buffer moves and falls back to M2MF on the graphics
+channel; GT21x creates the copy object on the main channel, so there only
+the error shows.
+
+The privileged channel is only needed by nouveau_dmem (Pascal and
+later). Ask for it only where the FIFO supports it.
+
+Pending upstream: https://lore.freedesktop.org/nouveau/20261003223244.63133-1-hamin@saltyming.net/
+---
+diff --git a/drivers/gpu/drm/nouveau/nouveau_drm.c b/drivers/gpu/drm/nouveau/nouveau_drm.c
+index 4f92131..462351a 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_drm.c
++++ b/drivers/gpu/drm/nouveau/nouveau_drm.c
+@@ -337,6 +337,7 @@ static void
+ nouveau_accel_ce_init(struct nouveau_drm *drm)
+ {
+ 	struct nvif_device *device = &drm->client.device;
++	bool priv;
+ 	u64 runm;
+ 	int ret = 0;
+ 
+@@ -349,7 +350,14 @@ nouveau_accel_ce_init(struct nouveau_drm *drm)
+ 		return;
+ 	}
+ 
+-	ret = nouveau_channel_new(&drm->client, true, runm, NvDmaFB, NvDmaTT, &drm->cechan);
++	/*
++	 * nouveau_dmem copies need a privileged channel, but only the Kepler
++	 * and later FIFO implementations support those; older ones reject the
++	 * request.
++	 */
++	priv = device->info.family >= NV_DEVICE_INFO_V0_KEPLER;
++
++	ret = nouveau_channel_new(&drm->client, priv, runm, NvDmaFB, NvDmaTT, &drm->cechan);
+ 	if (ret)
+ 		NV_ERROR(drm, "failed to create ce channel, %d\n", ret);
+ }

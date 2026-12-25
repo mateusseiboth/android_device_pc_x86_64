@@ -1220,7 +1220,14 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   that layer on the GPU instead. From Volta on, nouveau programmed a plane that did not fit within the screen's mode
   with its full size: the first frame after a switch to a smaller mode, still composed at the old size, stopped the
   display (`core notifier timeout`, `wndw-0: timeout`, every later commit `EBUSY`, no signal on the monitor, #533).
-  `kernel/patches/0097` refuses such a plane in the atomic check, so the commit fails instead. Texture clears (`glClearTexImage`, used by Skia and Chrome) read a plain surface
+  `kernel/patches/0097` refuses such a plane in the atomic check, so the commit fails instead. GT21x, MCP89 and Fermi
+  logged `drm: failed to create ce channel, -22` on every boot, since nouveau asked their FIFO for a privileged copy
+  channel only Kepler and later have (#588); `kernel/patches/0098`, pending upstream, asks for it only there.
+  Mesa did not offer `EGL_ANDROID_native_fence_sync` on nouveau, which Chrome and WebView create without checking:
+  every `eglCreateSync` failed with `0x3004`, the GPU process restarted in a loop and quit, and pages flickered
+  (#588, GT218). Our Mesa now exports a nouveau fence as a sync file (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE` on the
+  fence's own buffer, which the submission writes) and waits on imported ones on the CPU, on nv50 and nvc0.
+  Check: `dumpsys SurfaceFlinger | grep 'Sync configuration'` names `EGL_ANDROID_native_fence_sync`. Texture clears (`glClearTexImage`, used by Skia and Chrome) read a plain surface
   template as nouveau's own surface and set up the render target from stack garbage: the GPU trapped
   (`RT_WIDTH_OVERRUN`, PTE write faults, `DATA_ERROR` on method `0x19d0`), the channel was killed and the app or
   SurfaceFlinger restarted, back to the login screen (#340). `patches/external/mesa3d/0008`-`0010` are Mesa's own
