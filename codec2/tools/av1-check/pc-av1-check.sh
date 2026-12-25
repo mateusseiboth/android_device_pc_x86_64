@@ -68,15 +68,35 @@ if [ -z "$streams" ]; then
     done
 fi
 out=$dir/pc-av1-check.txt
-vatool=$(command -v pc_vadec_try || echo /vendor/bin/pc_vadec_try)
-bqtool=$(command -v pc_av1_bq_try || echo /system_ext/bin/pc_av1_bq_try)
 tmp=/data/local/tmp/pc-av1-check
 mkdir -p "$tmp"
+
+# The tools: the kit's copies in bin/ beside this script when they run here (they are newer than the
+# system's), else the system's. A vendor binary finds the vendor's libraries (libpc_vadec.so) only when it
+# runs from a vendor directory, so the kit's pc_vadec_try runs from /data/local/tests/vendor, which the
+# linker treats as one: from the kit's folder it did not even start (kit 4, "library libpc_vadec.so not
+# found"). A copy built against a newer libpc_vadec than the system's does not start either, and then the
+# system's tool is used.
+here=$(cd "$(dirname "$0")" && pwd)
+vendor_tmp=/data/local/tests/vendor/pc-av1-check
+is_running() { "$1" 2>&1 | grep -q "usage: $(basename "$1")"; }
+vatool=/vendor/bin/pc_vadec_try
+if [ -f "$here/bin/pc_vadec_try" ] && mkdir -p "$vendor_tmp" &&
+        cp "$here/bin/pc_vadec_try" "$vendor_tmp/" && chmod 755 "$vendor_tmp/pc_vadec_try" &&
+        is_running "$vendor_tmp/pc_vadec_try"; then
+    vatool=$vendor_tmp/pc_vadec_try
+fi
+bqtool=/system_ext/bin/pc_av1_bq_try
+if [ -f "$here/bin/pc_av1_bq_try" ] && chmod 755 "$here/bin/pc_av1_bq_try" &&
+        is_running "$here/bin/pc_av1_bq_try"; then
+    bqtool=$here/bin/pc_av1_bq_try
+fi
 
 say() { echo "$*"; echo "$*" >> "$out"; }
 
 : > "$out"
 say "build: $(getprop ro.build.version.incremental)  gpu: $(getprop vendor.pc.gpu.render_node) $(cat /sys/class/drm/card*/device/uevent 2> /dev/null | grep -m1 PCI_ID)"
+say "tools: $vatool $bqtool"
 [ -x "$vatool" ] || { say "pc_vadec_try is missing ($vatool)"; exit 1; }
 HAS_BQ=1
 [ -x "$bqtool" ] || { HAS_BQ=0; say "pc_av1_bq_try is missing ($bqtool): no bq mode"; }
@@ -106,6 +126,16 @@ verdict() {
     esac
 }
 
+# Marks mode VAR (VA, GL or BQ) as VALUE: bad or error. A bad mode stays bad: a tool that decoded nothing
+# for one stream does not hide a wrong picture in another.
+mark() {
+    eval "current=\$$1"
+    case "$current/$2" in
+        bad/*) ;;
+        *) eval "$1=$2" ;;
+    esac
+}
+
 # How many pictures differ in column COL, to tell one bad picture from all of them.
 count_bad() {
     awk -v col="$3" 'NR == FNR { want[FNR] = $1; next } want[FNR] != $col { bad++ } END { print bad + 0 }' "$1" "$2"
@@ -129,27 +159,34 @@ for stream in $streams; do
         fi
         status=$?
         say "$name decode: exit $status ($(tail -n 1 "$tmp/$name.linear.err"))"
-        if [ ! -f "$ref" ]; then
-            # No reference: the CPU's reading through gralloc stands for it (it is the older, simpler one).
-            ref=$tmp/$name.md5
-            awk '{ print $1 }' "$tmp/$name.linear" > "$ref"
-            say "$name: no .md5 beside it, the gralloc reading is the reference"
-        fi
-        line=$(verdict "$ref" "$tmp/$name.linear" 2 driver) || VA=bad
-        say "$name va linear: $line"
-        if [ "$HAS_GL" = 1 ]; then
-            line=$(verdict "$ref" "$tmp/$name.linear" 7 gl) || GL=bad
-            say "$name gl linear: $line"
-            "$vatool" av1 native "$stream" gl > "$tmp/$name.native" 2> "$tmp/$name.native.err"
-            say "$name native: exit $? ($(tail -n 1 "$tmp/$name.native.err"))"
-            line=$(verdict "$ref" "$tmp/$name.native" 2 driver) || VA=bad
-            say "$name va native: $line"
-            line=$(verdict "$ref" "$tmp/$name.native" 7 gl) || GL=bad
-            say "$name gl native: $line"
-            bad=$(count_bad "$ref" "$tmp/$name.native" 7)
-            if [ "$bad" != 0 ]; then
-                say "$name gl native: $bad of $(wc -l < "$ref") pictures differ; the first lines of the tool's output:"
-                head -n 3 "$tmp/$name.native" | while read -r row; do say "    $row"; done
+        if [ "$status" != 0 ] && [ ! -s "$tmp/$name.linear" ]; then
+            # The tool did not run or stopped before a picture: nothing about the GPU in that.
+            say "$name va: the tool decoded nothing, so this stream is not judged"
+            mark VA error
+            [ "$HAS_GL" = 1 ] && mark GL error
+        else
+            if [ ! -f "$ref" ]; then
+                # No reference: the CPU's reading through gralloc stands for it (it is the older, simpler one).
+                ref=$tmp/$name.md5
+                awk '{ print $1 }' "$tmp/$name.linear" > "$ref"
+                say "$name: no .md5 beside it, the gralloc reading is the reference"
+            fi
+            line=$(verdict "$ref" "$tmp/$name.linear" 2 driver) || mark VA bad
+            say "$name va linear: $line"
+            if [ "$HAS_GL" = 1 ]; then
+                line=$(verdict "$ref" "$tmp/$name.linear" 7 gl) || mark GL bad
+                say "$name gl linear: $line"
+                "$vatool" av1 native "$stream" gl > "$tmp/$name.native" 2> "$tmp/$name.native.err"
+                say "$name native: exit $? ($(tail -n 1 "$tmp/$name.native.err"))"
+                line=$(verdict "$ref" "$tmp/$name.native" 2 driver) || mark VA bad
+                say "$name va native: $line"
+                line=$(verdict "$ref" "$tmp/$name.native" 7 gl) || mark GL bad
+                say "$name gl native: $line"
+                bad=$(count_bad "$ref" "$tmp/$name.native" 7)
+                if [ "$bad" != 0 ]; then
+                    say "$name gl native: $bad of $(wc -l < "$ref") pictures differ; the first lines of the tool's output:"
+                    head -n 3 "$tmp/$name.native" | while read -r row; do say "    $row"; done
+                fi
             fi
         fi
     fi
@@ -160,8 +197,12 @@ for stream in $streams; do
         dropped=$(awk '$5 == 1 { n++ } END { print n + 0 }' "$tmp/$name.bq")
         kept=$(awk '$5 == 0 { n++ } END { print n + 0 }' "$tmp/$name.bq")
         say "$name bq: exit $status, $kept images read, $dropped dropped, $changed changed while held ($(tail -n 1 "$tmp/$name.bq.err"))"
-        if [ "$status" != 0 ] || [ "$changed" != 0 ]; then
-            BQ=bad
+        if [ $((kept + dropped)) = 0 ]; then
+            # No picture came out at all (kit 4's tool took no binder calls): nothing about the GPU.
+            say "$name bq: no picture came out, so this stream is not judged"
+            mark BQ error
+        elif [ "$status" != 0 ] || [ "$changed" != 0 ]; then
+            mark BQ bad
             grep CHANGED "$tmp/$name.bq" | head -n 5 | while read -r line; do say "    $line"; done
         fi
     fi
@@ -173,8 +214,10 @@ case "$VA/$GL/$BQ" in
     bad/*) say "va fails: the decoder itself writes wrong pictures (driver or bridge); nothing past it can be judged." ;;
     ok/bad/bad) say "gl and bq fail, va passes: the GPU reads the buffers differently from how the decoder wrote them (layout, iHD vs iris); bq fails for the same reason." ;;
     ok/bad/ok) say "only gl fails: the decoder is right and the Chrome path works, but a direct import reads the layout wrong: the layout the video driver (iHD) writes is not what the graphics driver (iris) reads." ;;
+    ok/bad/*) say "gl fails, va passes: the GPU reads the buffers differently from how the decoder wrote them (layout, iHD vs iris); bq: $BQ." ;;
     ok/ok/bad) say "only bq fails: the buffers and their layout are right, but a picture changes while the app holds it: the AImageReader path (rotation of its buffers, or the surface cache dropping a frame)." ;;
     ok/ok/ok) say "all three pass: the pictures are right at every step the bridge can see; look at Chrome and SurfaceFlinger (composition, overlay)." ;;
+    *error*) say "a tool decoded nothing here (va $VA, gl $GL, bq $BQ), so those steps are not judged; the lines above say which stream." ;;
     *) say "a mode was skipped (its tool is missing from this build): the verdict is partial." ;;
 esac
 say "done; driver messages: logcat -d -s pc_vadec | tail -50"

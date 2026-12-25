@@ -75,6 +75,7 @@ cc_binary {
     shared_libs: [
         "libEGL",
         "libGLESv3",
+        "libbinder_ndk",
         "libcrypto",
         "libmediandk",
         "libnativewindow",

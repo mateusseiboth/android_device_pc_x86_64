@@ -33,6 +33,7 @@
  * the whole file was decoded and no image changed.
  */
 
+#include <android/binder_process.h>
 #include <android/hardware_buffer.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -380,6 +381,13 @@ int main(int argc, char **argv) {
     int32_t width = 0, height = 0;
     AMediaFormat_getInt32(source->format(), AMEDIAFORMAT_KEY_WIDTH, &width);
     AMediaFormat_getInt32(source->format(), AMEDIAFORMAT_KEY_HEIGHT, &height);
+
+    // The Codec2 HAL hands each decoded frame back with a binder call into this process (the
+    // component listener's onWorkDone), and the output surface's buffer queue is served from here
+    // too: without threads to take those calls the decoder took the input, gave no frame and the
+    // test ended after kPatienceSeconds with 0 frames on every GPU (kit 4). An app has these threads
+    // from its runtime; a native tool starts them, as screenrecord and the codec2 tool do.
+    ABinderProcess_startThreadPool();
 
     glprobe::Context gl;
     if (!gl.open()) return 1;
