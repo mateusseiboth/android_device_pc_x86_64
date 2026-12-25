@@ -171,10 +171,15 @@ struct BoardMount {
 };
 
 // From systemd's hwdb.d/60-sensor.hwdb, which Linux desktops follow, written the same way.
-constexpr std::array<BoardMount, 1> kBoardMounts = {{
+constexpr std::array<BoardMount, 3> kBoardMounts = {{
         // Lenovo Legion Go (83E1): a portrait panel shown landscape. amd_sfh gives no mount matrix;
         // two poses of #477 (landscape, and standing on its left side) agree with the hwdb's.
         {"LENOVO", "83E1", {0, 1, 0, -1, 0, 0, 0, 0, 1}},
+        // Lenovo IdeaPad Miix 510 (80U1, 80XE): the BMA222E (BOSC0200) gives no usable mount matrix
+        // and the screen turned 90 degrees off in every pose; #566 set the hwdb's by property and
+        // every pose came out right.
+        {"LENOVO", "80U1", {0, -1, 0, -1, 0, 0, 0, 0, 1}},
+        {"LENOVO", "80XE", {0, -1, 0, -1, 0, 0, 0, 0, 1}},
 }};
 
 std::optional<Matrix> readBoardMountMatrix(const std::string& dir) {
