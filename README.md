@@ -1279,7 +1279,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   reads it when it starts. An invalid value is logged and ignored.
   Boards whose firmware gives none have one in the HAL (`kBoardMounts` in `IioSensors.cpp`, by DMI vendor and
   product, from systemd's `60-sensor.hwdb`): the Lenovo Legion Go (`83E1`, portrait panel shown landscape) gets
-  `0, 1, 0; -1, 0, 0; 0, 0, 1` (#477). The property still wins over it, and it wins over the driver's.
+  `0, 1, 0; -1, 0, 0; 0, 0, 1` (#477), and the Lenovo IdeaPad Miix 510 (`80U1`, `80XE`, BMA222E) gets
+  `0, -1, 0; -1, 0, 0; 0, 0, 1` (#566, the screen turned 90 degrees off in every pose without it). The property
+  still wins over it, and it wins over the driver's.
   The IIO devices are taken in number order (`iio:device2` before `iio:device10`), and on a convertible with an
   accelerometer in the lid and one in the base, the display's (`label` `accel-display`, or `location` `lid`)
   comes first, so it is the one that turns the screen; the base's (`accel-base`, `base`) comes last.
