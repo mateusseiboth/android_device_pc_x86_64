@@ -856,6 +856,11 @@ disconnects first), the driver cancels the host sleep configuration and, as no W
 without it (`kernel/patches/0095`, #539). Before, the suspend was aborted with -14 again and again, and the
 configuration left in the firmware dropped broadcast frames (DHCP) after the wake until Wi-Fi was turned off and on.
 
+The Surface Pro 3's buttons (`MSHW0028`, `surface_pro3_button`) report nothing while the system sleeps: a power press
+woke it, or aborted a suspend still in progress (`Abort: Last active Wakeup Source: MSHW0028:00`), but Android saw no
+key and slept again 200 ms later, so the screen took several presses to come on (#570). The driver now reports such
+a press on resume as `KEY_WAKEUP` (`kernel/patches-on-surface/0009`); volume and Home presses still only wake it.
+
 The Surface Pro 7's built-in microphones are DMICs behind the DSP, and its NHLT table is empty, so the kernel
 would leave the audio controller to legacy HDA (no microphone). A kernel patch (`kernel/patches/`) picks SOF
 for it by DMI and sets two DMICs. `rootdir/pc-audio.sh` then finds the card's `DMIC` capture PCM and sets

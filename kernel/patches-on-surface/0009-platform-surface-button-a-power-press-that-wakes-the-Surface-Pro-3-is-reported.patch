@@ -1,0 +1,67 @@
+From: LineageOS for PCs (issue #570)
+Subject: [PATCH] platform/surface: button: a power press that wakes the Surface Pro 3 is reported
+
+On a Surface Pro 3 (MSHW0028), one press of the power button after the
+screen timed out usually left the screen dark; it took several presses.
+While the driver is suspended, surface_button_notify() signals the PM core
+on a press and reports nothing, and resume only clears the flag. The press
+wakes the system, or aborts a suspend still in progress ("Abort: Last
+active Wakeup Source: MSHW0028:00"), but userspace never sees a key: Android
+counts no user activity and suspends again about 200 ms later.
+
+Remember a power press that came while suspended, and report it on resume
+as one KEY_WAKEUP press and release, as the ACPI button does for its power
+button. Volume and Home presses still only wake the system.
+---
+diff --git a/drivers/platform/surface/surfacepro3_button.c b/drivers/platform/surface/surfacepro3_button.c
+index f94510d..1827d71 100644
+--- a/drivers/platform/surface/surfacepro3_button.c
++++ b/drivers/platform/surface/surfacepro3_button.c
+@@ -71,6 +71,8 @@ struct surface_button {
+ 	char phys[32];			/* for input device */
+ 	unsigned long pushed;
+ 	bool suspended;
++	/* a power press woke the system, or aborted its suspend */
++	bool wake_press;
+ };
+ 
+ static void surface_button_notify(acpi_handle handle, u32 event, void *data)
+@@ -122,8 +124,16 @@ static void surface_button_notify(acpi_handle handle, u32 event, void *data)
+ 		return;
+ 	if (pressed)
+ 		pm_wakeup_dev_event(dev, 0, button->suspended);
+-	if (button->suspended)
++	if (button->suspended) {
++		/*
++		 * The press is not reported while suspended, so userspace
++		 * would not know the power button woke the system and puts
++		 * it back to sleep: resume reports it as KEY_WAKEUP.
++		 */
++		if (pressed && key_code == KEY_POWER)
++			WRITE_ONCE(button->wake_press, true);
+ 		return;
++	}
+ 	input_report_key(input, key_code, pressed?1:0);
+ 	input_sync(input);
+ }
+@@ -142,6 +152,12 @@ static int surface_button_resume(struct device *dev)
+ 	struct surface_button *button = dev_get_drvdata(dev);
+ 
+ 	button->suspended = false;
++	if (xchg(&button->wake_press, false)) {
++		input_report_key(button->input, KEY_WAKEUP, 1);
++		input_sync(button->input);
++		input_report_key(button->input, KEY_WAKEUP, 0);
++		input_sync(button->input);
++	}
+ 	return 0;
+ }
+ #endif
+@@ -202,6 +218,7 @@ static int surface_button_probe(struct platform_device *pdev)
+ 	input->id.bustype = BUS_HOST;
+ 	input->dev.parent = &pdev->dev;
+ 	input_set_capability(input, EV_KEY, KEY_POWER);
++	input_set_capability(input, EV_KEY, KEY_WAKEUP);
+ 	input_set_capability(input, EV_KEY, KEY_LEFTMETA);
+ 	input_set_capability(input, EV_KEY, KEY_VOLUMEUP);
+ 	input_set_capability(input, EV_KEY, KEY_VOLUMEDOWN);
