@@ -1934,7 +1934,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   (#525); the software codecs keep `IComponentStore/software`. HEVC Main 10 is decoded too, when the driver has
   `VAProfileHEVCMain10` (`vainfo`): the frames are P010 (`HAL_PIXEL_FORMAT_YCBCR_P010`), a 10-bit stream is told to the
   framework as the output format `color-format` P010, and a driver without Main 10 does not declare the profile. VP9
-  profile 2 is not decoded. After a seek or a loop the decoders start again at the next key frame (H.264 IDR,
+  profile 2 is not decoded. Every H.264 Baseline stream is decoded as Constrained Baseline, whatever its constraint
+  flags say (system/desktop/cros-codecs): the clips WhatsApp sends, `avc1.42001F`, set none and closed the decoder (#565).
+  After a seek or a loop the decoders start again at the next key frame (H.264 IDR,
   HEVC IDR, CRA or BLA, VP8, VP9 and AV1 key frames): the HEVC pictures that lean on the frames before a CRA
   (RASL) are dropped, not decoded against missing references (#357).
   `logcat -s PcDecoder PcOutputBlocks minigbm` shows `10-bit stream: frames are P010`.
