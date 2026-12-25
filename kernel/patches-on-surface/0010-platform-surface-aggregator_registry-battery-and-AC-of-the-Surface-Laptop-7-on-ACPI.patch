@@ -1,0 +1,54 @@
+From: LineageOS for PCs (issue #576)
+Subject: [PATCH] platform/surface: aggregator_registry: battery and AC of the Surface Laptop 7 on ACPI
+
+The Surface Laptop 7 for Business (Intel Lunar Lake, MSHW0551) showed no
+battery at all: /sys/class/power_supply was empty and healthd logged "No
+battery devices found". Its ACPI tables (DSDT and all 19 SSDTs) declare no
+control method battery (PNP0C0A) and no AC adapter (ACPI0003); the battery
+is behind the Surface Aggregator Module, as on the Surface Laptop 6. The
+ACPI entry for MSHW0551 reused ssam_node_group_sl7, written for the
+Snapdragon models, which take the battery from the Qualcomm battery
+manager, so no SAM battery or charger device was ever created and
+surface_battery and surface_charger never loaded.
+
+Give the ACPI entry its own group with the SAM battery and AC adapter
+nodes. The devicetree entries (romulus13, romulus15) keep the old group.
+
+---
+diff --git a/drivers/platform/surface/surface_aggregator_registry.c b/drivers/platform/surface/surface_aggregator_registry.c
+index e0c07e5..f02d32b 100644
+--- a/drivers/platform/surface/surface_aggregator_registry.c
++++ b/drivers/platform/surface/surface_aggregator_registry.c
+@@ -302,6 +302,23 @@ static const struct software_node *ssam_node_group_sl7[] = {
+ 	NULL,
+ };
+ 
++/*
++ * Devices for Surface Laptop 7 described through ACPI (MSHW0551, Intel/x86).
++ * Its ACPI tables have no control method battery (PNP0C0A) or AC adapter
++ * (ACPI0003): the battery and the charger are reported by SAM, as on the
++ * Surface Laptop 6. The Snapdragon models, described through the devicetree,
++ * get them from the Qualcomm battery manager and keep ssam_node_group_sl7.
++ */
++static const struct software_node *ssam_node_group_sl7_acpi[] = {
++	&ssam_node_root,
++	&ssam_node_bat_ac,
++	&ssam_node_bat_main,
++	&ssam_node_tmp_perf_profile_with_fan,
++	&ssam_node_fan_speed,
++	&ssam_node_hid_sam_keyboard,
++	NULL,
++};
++
+ /* Devices for Surface Laptop Studio 1. */
+ static const struct software_node *ssam_node_group_sls1[] = {
+ 	&ssam_node_root,
+@@ -488,7 +505,7 @@ static const struct acpi_device_id ssam_platform_hub_acpi_match[] = {
+ 	{ "MSHW0530", (unsigned long)ssam_node_group_sl6 },
+ 
+ 	/* Surface Laptop 7 */
+-	{ "MSHW0551", (unsigned long)ssam_node_group_sl7 },
++	{ "MSHW0551", (unsigned long)ssam_node_group_sl7_acpi },
+ 
+ 	/* Surface Laptop Go 1 */
+ 	{ "MSHW0118", (unsigned long)ssam_node_group_slg1 },
