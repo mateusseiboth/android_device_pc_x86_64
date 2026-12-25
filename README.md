@@ -892,6 +892,15 @@ the ADC), without the jack pins, which the machine driver's jack drives. A CS42L
 with the jack detected: `pc-mixer` sets it to 0 dB and applies its UCM profile's DAC high-pass filter and headset
 microphone level (`ADC Volume` +12 dB with `ADC Boost Switch`).
 
+Intel AVS Chromebooks (Sky Lake to Apollo Lake) have a card per codec: the speaker amplifiers (`Built-in Speakers`:
+MAX98357A, SSM4567) and the headset codec (`Headset`: DA7219, NAU8825) are separate cards, and `pc-audio.sh` makes the
+first of them card 0. With a NAU8825 as card 0 and SSM4567 amplifiers as card 3 (#578) the speakers stayed silent,
+and with the speakers as card 0 (#59) the headset had no PCM. A speaker or headset PCM that card 0 lacks is now taken
+from the other AVS card (`vendor.audio.speaker.alsa`, `vendor.audio.headset.alsa`, `vendor.audio.headset_mic.alsa` as
+`CARD_<n>_DEV_<m>`), and `pc-mixer` sets that card's levels too. The SSM4567 amplifiers get their UCM profile's
+settings: boost, DAC filter and low-power mode on, speaker pins on, the amplifier at +10.875 dB and the topology's
+`DSP Volume` at about -8 dB.
+
 Bay Trail and Cherry Trail boards (the Atom's SST DSP, such as the Chuwi Hi12 with an ES8316, #328) have a mixer inside the DSP
 and the kernel leaves its routes off, so the HAL's PCM 0 failed with "no backend DAIs enabled" and nothing played. `pc-mixer`
 now turns on the DSP's media, `pcm0` and `codec_out0` routes and sets the levels of the ES8316, or of the NAU88L24 (`chtnau8824`, a Mobile Demand Flex10A, #294: speaker mixer, `Ext Spk Switch`, microphone), or of the RT5640 (`bytcr-rt5640`,

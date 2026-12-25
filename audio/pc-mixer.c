@@ -33,7 +33,8 @@
  * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517), and so does
  * the DMIC of a Chromebook's SOF card recorded through pipeline 4 (#514).
  * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555), and a
- * CS42L42 its headphone mixer level, which its reset leaves at the mute step (#568).
+ * CS42L42 its headphone mixer level, which its reset leaves at the mute step (#568). The SSM4567 speaker amplifiers of
+ * an Intel AVS Chromebook get the levels of their UCM profile (#578).
  */
 #include <fcntl.h>
 #include <stdio.h>
@@ -707,6 +708,38 @@ static void set_cs42l42(struct mixer *mixer)
 		set_setting(mixer, &CS42L42_SEQUENCE[i]);
 }
 
+/*
+ * A Chromebook's SSM4567 speaker amplifiers (Intel AVS, avs_ssm4567: a card of their own, the amplifiers named Left
+ * and Right, #578) get the verb and the Speaker device of their UCM profile (chromebook-ucm-conf, avs/avs_ssm4567):
+ * each amplifier's boost, DAC high-pass filter and low-power mode, the speaker pins, and the amplifier level at
+ * +10.875 dB (219) with the topology's "DSP Volume" at about -8 dB (858993480). The two levels go together: the kernel
+ * starts the DSP volume at its top (kernel/patches 0013), where the amplifier level alone would clip, so a topology
+ * without that control leaves the amplifiers at their reset level, 0 dB.
+ */
+static const struct ctl_setting SSM4567_SEQUENCE[] = {
+	{ "Left Amplifier Boost Switch", 1, NULL }, { "Right Amplifier Boost Switch", 1, NULL },
+	{ "Left DAC High Pass Filter Switch", 1, NULL }, { "Right DAC High Pass Filter Switch", 1, NULL },
+	{ "Left DAC Low Power Mode Switch", 1, NULL }, { "Right DAC Low Power Mode Switch", 1, NULL },
+	{ "Left Speaker Switch", 1, NULL }, { "Right Speaker Switch", 1, NULL },
+};
+
+static const struct ctl_setting SSM4567_LEVELS[] = {
+	{ "DSP Volume", 858993480, NULL },
+	{ "Left Master Playback Volume", 219, NULL }, { "Right Master Playback Volume", 219, NULL },
+};
+
+static void set_ssm4567(struct mixer *mixer)
+{
+	if (!has_ctl(mixer, "Left Amplifier Boost Switch"))
+		return;
+	for (size_t i = 0; i < sizeof SSM4567_SEQUENCE / sizeof *SSM4567_SEQUENCE; i++)
+		set_setting(mixer, &SSM4567_SEQUENCE[i]);
+	if (!has_ctl(mixer, "DSP Volume"))
+		return;
+	for (size_t i = 0; i < sizeof SSM4567_LEVELS / sizeof *SSM4567_LEVELS; i++)
+		set_setting(mixer, &SSM4567_LEVELS[i]);
+}
+
 static void set_sst(struct mixer *mixer)
 {
 	if (!has_sst(mixer))
@@ -1312,6 +1345,7 @@ int main(int argc, char **argv)
 	set_es8316(mixer);
 	set_da7219(mixer);
 	set_cs42l42(mixer);
+	set_ssm4567(mixer);
 	if (!touched)
 		set_by_suffix(mixer);
 	printf("%u controls\n", mixer_get_num_ctls(mixer));

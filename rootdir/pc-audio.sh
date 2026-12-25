@@ -217,7 +217,7 @@ find_dmic_pcm() {
 # and the audio HAL opens device 0, the jack's. Hand the HAL the speakers' PCM (vendor.audio.speaker.alsa,
 # read each time a stream opens). A DSP (dynamic) PCM's id carries a " (*)" suffix, "Speaker (*)" in
 # /proc/asound/pcm (#162: matching "Speaker" alone published nothing). A card whose speakers are on device 0 (HD Audio) keeps the default.
-SPEAKER_PCM='Speaker|CS35L41 Stereo Playback.*'
+SPEAKER_PCM='Speaker|CS35L41 Stereo Playback.*|Built-in Speakers'
 
 # On a Chromebook's SOF card the headset jack is a PCM of its own, "Headset", after the speakers' on device 0
 # (#555: a Lenovo 500e Gen 2's sof-glkda7219max, DA7219 headset codec on device 1), and with headphones in the
@@ -232,15 +232,30 @@ find_pcm() {
     grep -lE "^id: ($2)( \(\*\))?$" /proc/asound/card0/pcm*"$1"/info 2>/dev/null | head -n 1 | grep .
 }
 
-# Sets property $3 to card 0's PCM in direction $1 named one of $2, unless it is device 0 (the HAL's default);
-# $4 names it in the log.
+# Intel AVS makes a card per codec (#59, #578): the speakers' amplifiers ("Built-in Speakers": MAX98357A, SSM4567) and
+# the headset codec ("Headset": DA7219, NAU8825) are two cards, and only one of them becomes card 0. With a NAU8825 as
+# card 0 and the SSM4567 amplifiers as card 3, the HAL played the speakers' sound into the headset codec, and the
+# speakers stayed silent. A PCM that card 0 does not have is looked for on the other AVS cards.
+find_avs_pcm() {
+    for card in /proc/asound/card[0-9]*; do
+        [ "${card#/proc/asound/card}" = 0 ] && continue
+        is_avs_output "$card" || continue
+        grep -lE "^id: ($2)( \(\*\))?$" "$card"/pcm*"$1"/info 2>/dev/null | head -n 1 | grep . && return 0
+    done
+    return 1
+}
+
+# Sets property $3 to the PCM in direction $1 named one of $2, card 0's or another AVS card's, unless it is card 0's
+# device 0 (the HAL's default); $4 names it in the log.
 publish_pcm() {
-    pcm=$(find_pcm "$1" "$2") || return 0
+    pcm=$(find_pcm "$1" "$2") || pcm=$(find_avs_pcm "$1" "$2") || return 0
+    card=${pcm#/proc/asound/card}
+    card=${card%%/*}
     device=${pcm%"$1"/info}
     device=${device##*/pcm}
-    [ "$device" = 0 ] && return 0
-    setprop "$3" "CARD_0_DEV_$device"
-    log "$4 on CARD_0_DEV_$device"
+    [ "$card" = 0 ] && [ "$device" = 0 ] && return 0
+    setprop "$3" "CARD_${card}_DEV_$device"
+    log "$4 on CARD_${card}_DEV_$device"
 }
 
 publish_speaker() {
@@ -535,8 +550,26 @@ start_jack_follower() {
     jack_follower=$!
 }
 
+# The other AVS card that plays the speakers or the headset (find_avs_pcm) gets its levels as card 0 does: an SSM4567's
+# amplifiers start with their boost off (#578), a DA7219 with its paths muted (#555).
+avs_output_cards() {
+    for property in vendor.audio.speaker.alsa vendor.audio.headset.alsa; do
+        value=$(getprop "$property")
+        avs_card=${value#CARD_}
+        avs_card=${avs_card%%_*}
+        [ -n "$value" ] && [ "$avs_card" != 0 ] && is_avs_output "/proc/asound/card$avs_card" && echo "$avs_card"
+    done | sort -u
+}
+
+apply_avs_levels() {
+    for avs_card in $(avs_output_cards); do
+        /vendor/bin/pc-mixer "$avs_card" 2>&1 | log_joined "card$avs_card is $(cat "/proc/asound/card$avs_card/id"):"
+    done
+}
+
 apply_levels() {
     /vendor/bin/pc-mixer 0 2>&1 | log_joined "card 0 is $(cat /proc/asound/card0/id):"
+    apply_avs_levels
     apply_digital
     start_jack_follower
 }
