@@ -345,7 +345,9 @@ An installed system updates from the **System updates** app: a whole update (ker
 small patch for one build, as one signed file, from a file or online. `iso/make_update.py` builds them;
 `pc-init` applies a staged update (showing an update screen) and lays patches over the system. The update
 keeps the previous system behind the GRUB entry "previous system". The format is in
-[docs/UPDATES.md](docs/UPDATES.md).
+[docs/UPDATES.md](docs/UPDATES.md). Contributors can test their own patches on their hardware with **Developer mode**
+in System updates: off by default, it accepts patches signed with their own key (`make_update.py keygen` and
+`patch --sign-key`; docs/UPDATES.md, "Developer mode").
 
 ## Layout of an install
 

@@ -5,6 +5,8 @@
                  [--version VERSION] [--bootloader]
   make_update.py patch OUT.tar --name NAME --description TEXT --base SYSTEM_IMG
                  [--file PATH ...] [--remove PATH ...] [--kernel BZIMAGE] [--initrd] [--bootloader] [--version VERSION]
+                 [--sign-key DEVELOPER_KEY]
+  make_update.py keygen DIR
 
 A package is one tar: manifest.json, manifest.sig (RSA-SHA256 of manifest.json with the builder's Secure
 Boot key) and the files the manifest lists (docs/UPDATES.md has the format).
@@ -15,6 +17,11 @@ for example), packed in an ext4 overlay image; --kernel adds the signed kernel a
 installed (system/vendor/lib/modules); --initrd adds a fresh initrd. --bootloader (update or patch) adds
 bootloader.tar: shim, MokManager, the GRUB signed now and the builder's key, which pc-installd lays on the ESP. --base is the system image the patch
 is made for: its fingerprint is the only one the patch applies to.
+
+Developer mode (docs/UPDATES.md): keygen makes a key pair in DIR (developer.key, readable only by you, and
+developer.pub.pem, the file you give System updates > Developer mode). patch --sign-key signs the manifest with that
+key instead of the builder's; such a patch is accepted only while developer mode is on with the matching public
+key, and may not carry --bootloader. A --kernel still needs Secure Boot keys (make_keys.sh) to be signed.
 """
 import argparse
 import hashlib
@@ -285,16 +292,15 @@ def add_overlay(paths, base, work, removed=()):
 
 # ---- the package --------------------------------------------------------------------------------
 
-def sign_manifest(manifest_bytes, work):
-    key = find_keys_dir(os.environ, TOP) / SIGNING_KEY
+def sign_manifest(manifest_bytes, work, key):
     (work / 'manifest.json').write_bytes(manifest_bytes)
     subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(key), '-out', str(work / 'manifest.sig'),
                     str(work / 'manifest.json')], check=True)
 
 
-def write_package(out, manifest, work):
+def write_package(out, manifest, work, key):
     manifest_bytes = (json.dumps(manifest, indent=2) + '\n').encode()
-    sign_manifest(manifest_bytes, work)
+    sign_manifest(manifest_bytes, work, key)
     tmp = out.with_name(out.name + '.tmp')
     with tarfile.open(tmp, 'w', format=tarfile.USTAR_FORMAT) as tar:
         for name in ['manifest.json', 'manifest.sig'] + [f['name'] for f in manifest['files']]:
@@ -332,6 +338,48 @@ def build_patch(a, keys, work):
 BUILDERS = {'update': build_update, 'patch': build_patch}
 
 
+# ---- developer mode -----------------------------------------------------------------------------
+
+DEVELOPER_KEY = 'developer.key'
+DEVELOPER_PUBLIC = 'developer.pub.pem'
+DEVELOPER_BITS = 3072
+
+
+def read_fingerprint(public_pem):
+    """sha256 of the DER public key: what System updates shows on the Developer mode card."""
+    der = subprocess.run(['openssl', 'pkey', '-pubin', '-in', str(public_pem), '-outform', 'DER'],
+                         check=True, capture_output=True).stdout
+    return hashlib.sha256(der).hexdigest()
+
+
+def make_developer_keys(directory):
+    """A new RSA key pair; the private key is created 0600 inside a 0700 folder and never overwritten."""
+    private, public = directory / DEVELOPER_KEY, directory / DEVELOPER_PUBLIC
+    if private.exists():
+        raise SystemExit(f'{private} already exists; keep using it, or delete it first')
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    old_umask = os.umask(0o077)
+    try:
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', f'rsa_keygen_bits:{DEVELOPER_BITS}',
+                        '-out', str(private)], check=True)
+        subprocess.run(['openssl', 'pkey', '-in', str(private), '-pubout', '-out', str(public)], check=True)
+    finally:
+        os.umask(old_umask)
+    public.chmod(0o644)
+    print(f'{private}: private key, keep it here and never share it')
+    print(f'{public}: give this file to System updates > Developer mode')
+    print(f'fingerprint: {read_fingerprint(public)}')
+
+
+def is_keys_needed(a):
+    """The builder's keys sign the manifest, a kernel and the loaders; a developer patch of files needs none."""
+    return a.kind == 'update' or not a.sign_key or bool(a.kernel) or a.bootloader
+
+
+def find_signing_key(a):
+    return a.sign_key if a.kind == 'patch' and a.sign_key else find_keys_dir(os.environ, TOP) / SIGNING_KEY
+
+
 BOOTLOADER_HELP = ('also carry shim, MokManager and a freshly signed GRUB for the ESP (refreshed by installers that '
                    'know the role; the ones up to 20261208-0310 refuse the package)')
 
@@ -358,7 +406,15 @@ def parse_args():
     patch.add_argument('--initrd', action='store_true')
     patch.add_argument('--version', default=stamp)
     patch.add_argument('--bootloader', action='store_true', help=BOOTLOADER_HELP)
+    patch.add_argument('--sign-key', type=Path, help='sign with your developer mode key (keygen) instead of the '
+                       "builder's; the patch is then accepted only while developer mode is on with its public key")
+    keygen = sub.add_parser('keygen', help='make a key pair for developer mode')
+    keygen.add_argument('dir', type=Path)
     a = ap.parse_args()
+    if a.kind == 'patch' and a.sign_key and a.bootloader:
+        raise SystemExit('--sign-key: a developer patch cannot carry the startup loaders (--bootloader)')
+    if a.kind == 'patch' and a.sign_key and not a.sign_key.is_file():
+        raise SystemExit(f'--sign-key: {a.sign_key} not found (make one with: make_update.py keygen DIR)')
     if a.kind == 'patch' and not all(c.isalnum() and c.islower() or c.isdigit() or c == '-' for c in a.name):
         raise SystemExit('--name: lowercase letters, digits and -')
     return a
@@ -366,11 +422,13 @@ def parse_args():
 
 def main():
     a = parse_args()
-    keys = require_keys(os.environ, TOP)
+    if a.kind == 'keygen':
+        return make_developer_keys(a.dir)
+    keys = require_keys(os.environ, TOP) if is_keys_needed(a) else None
     a.out.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix='pc-package-', dir=a.out.parent))
     try:
-        write_package(a.out, BUILDERS[a.kind](a, keys, work), work)
+        write_package(a.out, BUILDERS[a.kind](a, keys, work), work, find_signing_key(a))
     finally:
         shutil.rmtree(work)
 

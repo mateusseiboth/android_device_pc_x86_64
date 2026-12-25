@@ -114,7 +114,8 @@ falls back to the previous system (the Google apps edition), the add-on is laid 
 | `kernel.old`, `initrd.old.img` | pc-installd | the kernel/initrd before the last update or kernel patch |
 | `boot/` | pc-installd (update, patch) | the last `bootloader` member kept as it came (shim, MokManager, GRUB, `.der`; only the latest copy), so "Reinstall startup menu" can put the loaders back |
 | `patches/NAME.img` | pc-installd (patch) | a patch's overlay image |
-| `patches/NAME.json` | pc-installd (patch) | that patch's manifest, plus `"replaced_kernel"`/`"replaced_initrd"` |
+| `patches/NAME.json` | pc-installd (patch) | that patch's manifest, plus `"replaced_kernel"`/`"replaced_initrd"` and `"developer_signed"` (accepted with the developer mode's key) |
+| `developer-key.der` | pc-installd (developer mode) | the person's public key while developer mode is on (0600); deleted when it is turned off |
 
 pc-init lays `patches/*.img` (name order, the first on top) over the add-ons and the system, except a patch whose
 `NAME.json` names another build than the system's `ro.system.build.date.utc`: that one stays on disk and is left out
@@ -147,6 +148,38 @@ those installers accept (an update without `--bootloader`, or a patch made for 0
 `pc-installd` and PcInstaller), then the packages with `--bootloader`. A fresh install from an ISO already has the new
 GRUB: the installer copies it from the live folder.
 
+## Developer mode (test patches signed with your own key, #582)
+
+Off by default. The person turns it on in System updates > Developer mode, after a warning, with their own RSA public
+key (2048 to 8192 bits, PEM or DER). While it is on, pc-installd checks `manifest.sig` with the builder's certificate
+first and, only when that fails, with `developer-key.der`. A package accepted with the developer key:
+
+- must be a patch without the `bootloader` member (`bad_signature` otherwise: the project's key alone replaces the
+  system or the ESP's loaders);
+- may not have a `developer_signed` key in its manifest (`bad_package`): pc-installd writes that mark into
+  `patches/NAME.json` itself;
+- goes through every other check of an official patch (`build`, sizes, sha256 of each member).
+
+Turning the mode off removes every patch whose `NAME.json` says `"developer_signed": true` (kernel and initrd put back
+as `REMOVE_PATCH` does), then the key; a restart gets the system back as it was. Official patches stay. With Secure
+Boot on, a kernel patch only starts when its kernel is signed with the key enrolled in MokManager.
+
+Signing a patch with your own key:
+
+```sh
+# Once: developer.key (0600, in a 0700 folder) and developer.pub.pem; prints the fingerprint the app shows.
+python3 device/pc/pc_x86_64/iso/make_update.py keygen ~/.pc-dev-key
+# A patch for the build installed on the test computer (--base: that build's system image).
+python3 device/pc/pc_x86_64/iso/make_update.py patch out/my-fix.tar --name my-fix --description "My fix" \
+    --base system.img --file system/vendor/bin/hw/android.hardware.health-service.pc \
+    --sign-key ~/.pc-dev-key/developer.key
+```
+
+`--sign-key` needs no Secure Boot keys for a patch of files; `--kernel` still does (to sign the kernel), and
+`--bootloader` is refused. Then give `developer.pub.pem` to Developer mode on the test computer and open the tar in
+System updates. By hand, the signature is `openssl dgst -sha256 -sign developer.key -out manifest.sig manifest.json`
+over the exact bytes of `manifest.json`.
+
 ## The protocol (app <-> pc-installd)
 
 Same line protocol as the rest (`installd/src/proto.h`). A command that reads a package carries the
@@ -156,12 +189,15 @@ line (`LocalSocket.setFileDescriptorsForSend`). Only on an installed system (not
 
 | Command | Fields | Reply |
 | --- | --- | --- |
-| `PACKAGE_INFO` (+fd) | | `OK type= version= name= description= flavor= build= current_build= current_flavor= kernel=0/1 initrd=0/1 system=0/1 overlay=0/1 bootloader=0/1 size=` |
+| `PACKAGE_INFO` (+fd) | | `OK type= version= name= description= flavor= build= current_build= current_flavor= kernel=0/1 initrd=0/1 system=0/1 overlay=0/1 bootloader=0/1 size= developer=0/1` |
 | `APPLY_PACKAGE` (+fd, +fd) | `locale=` | progress lines as `INSTALL` sends them, then `OK reboot=1` (+ `loaders=` when the package carried the `bootloader` member); the optional second descriptor, with an update, is the add-on zip that goes in with it (above) |
-| `PATCHES` | | one `PATCH name= version= description= kernel=0/1 initrd=0/1` line each, then `OK` |
+| `PATCHES` | | one `PATCH name= version= description= kernel=0/1 initrd=0/1 developer=0/1` line each, then `OK` |
 | `REMOVE_PATCH` | `name=` | `OK reboot=1` (restores `kernel.old`/`initrd.old.img` when that patch replaced them) |
+| `DEVELOPER_MODE` | | `OK enabled=0/1 fingerprint=` (sha256 of the DER public key, empty when off) |
+| `SET_DEVELOPER_KEY` (+fd) | | `OK fingerprint=`: turns developer mode on with the public key (DER SPKI or certificate); `bad_key` for anything else |
+| `REMOVE_DEVELOPER_KEY` | | `OK reboot=0/1`: turns developer mode off and removes the patches signed with the key |
 
 Errors (`ERR` lines, as the rest of the protocol): `not_installed`, `bad_package` (not a tar, missing or extra members, a size or
 sha256 that does not match), `bad_signature`, `no_certificate` (no `.der` on the ESP), `wrong_flavor`,
 `wrong_base` (a patch for another build: its `build` is not the running system's
-`ro.system.build.date.utc`), `no_room`, `io`.
+`ro.system.build.date.utc`), `no_room`, `io`, `bad_key` (developer mode).
