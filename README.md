@@ -2863,6 +2863,11 @@ Two more options sit next to it in Settings > System:
   switch to someone with another value still restarts it. Windows already maximized follow too: when only the bottom
   of the stable bounds moves, `DesktopDisplayEventHandler` gives the new bounds to the resizable windows maximized to
   the old ones (#387). `PcBarCrashGuard` turns both off. Same screen as the layout (Settings > System > Taskbar).
+- **Top bar opacity** (`pc_top_bar_opacity`, Settings.Secure, 0 to 100, unset keeps today's look, #577): a slider
+  under Transparency and blur for the top bar of the two bars layout. 0 is a clear bar with no blur, 100 is solid,
+  in between the bar takes the palette tone at that opacity and is blurred only when Transparency and blur is on.
+  From 50% up the bar contents follow the theme, below it they follow what is behind the bar. Opaque when a window
+  is maximized still turns the bar solid, which gives the dynamic mode of Dash to Dock.
 - **Transparency and blur** (`pc_ui_blur`, 1 when unset, #248): the taskbar, the top bar, the shade panels, the app
   library, the top bar's calendar and media popups and the clipboard panel (PcClipboard, #346) are frosted, a
   translucent tone of the wallpaper palette (secondary, `system_accent2_50` at 60% on the bars and 70% on the panels
