@@ -3,7 +3,7 @@
 
 An add-on is an ext4 image laid over the system by pc-init (overlayfs, from lineage/addons/*.img). It
 mirrors the Android root: files it adds, and whiteouts (character devices 0:0) that hide what the
-system has at a path. The public build has microG; both add-ons hide it:
+system has at a path. The public build has microG; the google, google-apps and none add-ons hide it:
 
   make_addon.py google --from DIR -o google.zip   Google Play services, Services Framework, Play
                                                   Store and ConfigUpdater taken from DIR, the product/
@@ -16,6 +16,10 @@ system has at a path. The public build has microG; both add-ons hide it:
                                                   edition: everything the Google apps edition has
                                                   (Chrome, Google services, the Googlebook's apps, their
                                                   permission files; see google_apps_entries)
+  make_addon.py webview --from DIR --version V -o webview.zip
+                                                  Google's Android System WebView alone, for the microG
+                                                  edition (microG stays; see webview_entries). V is the
+                                                  APK's versionName
 
 The zip holds addon.img and addon.json (what the installer shows and checks).
 """
@@ -146,10 +150,19 @@ EDITION_FILES = [
      "system/product/etc/permissions/privapp-permissions-pc-gboard.xml"),
 ]
 
+# Google's Android System WebView (com.google.android.webview, #584), as on a Googlebook: one APK with its x86_64
+# libraries, signed by Google (the Play Store or the Aurora Store update it). The Googlebook's is the standalone
+# WebView: it uses no static library, so it does not have to match Chrome's TrichromeLibrary. Every edition's framework
+# names it as the first WebView provider (vendor/lineage config_webview_packages.xml), so once it is in the system it
+# is the WebView, with or without Google Play services. AOSP's WebView stays in the system: Settings > Developer options
+# > WebView implementation can still pick it, and it is the WebView again when this one goes.
+WEBVIEW_FILES = _same_path("product/app/WebViewGoogle/WebViewGoogle.apk")
+
 GOOGLE_FILES = [
     ("product/app/Chrome/Chrome.apk", "system/product/app/Chrome/Chrome.apk"),
     ("product/app/TrichromeLibrary/TrichromeLibrary.apk",
      "system/product/app/TrichromeLibrary/TrichromeLibrary.apk"),
+    *WEBVIEW_FILES,
     *[file for app in GOOGLEBOOK_APPS.values() for file in app["files"]],
     *GOOGLEBOOK_DEFAULTS,
     # The screen reader and its voice, as on a Googlebook (#156).
@@ -194,16 +207,19 @@ GOOGLE_FILES = [
 # apps the Googlebook's replace (the AOSP keyboard among them).
 GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS + A11Y_PATHS + [path for app in GOOGLEBOOK_APPS.values() for path in app["hidden"]]
 
-TITLES = {"google": "Google apps", "none": "No Google services", "google-apps": "Google apps"}
+TITLES = {"google": "Google apps", "none": "No Google services", "google-apps": "Google apps",
+          "webview": "Android System WebView"}
 
 # The add-on "google-apps": everything the Google apps edition has beyond the microG edition, so the microG ISO plus
 # this add-on is the Google apps edition (owner, 2026-12-16): Google Play services, the Play Store and the Services
 # Framework with their permission files, the Googlebook's own apps (Camera, Photos, Clock, Calendar, Calculator,
 # Text, Viewer, Gboard, TalkBack, Google's voice) with their default permissions, preferred apps, the edition overlay
-# config and the Clock's and Gboard's privileged allowlists, and Chrome with its library, which hides our Chromium.
-# Chrome also has its own add-on ("chrome", for microG users who only want the browser): pc-installd never keeps both, installing google-apps
-# removes the chrome add-on and the chrome add-on is refused while google-apps is in. Destinations (the second column
-# of GOOGLE_FILES and EDITION_FILES) so the source paths stay in one list.
+# config and the Clock's and Gboard's privileged allowlists, Chrome with its library, which hides our Chromium, and
+# Google's WebView.
+# Chrome and the WebView also have their own add-ons ("chrome" for microG users who only want the browser, "webview" for
+# the ones who only want Google's WebView): pc-installd never keeps one of them with google-apps, installing google-apps
+# removes them and they are refused while google-apps is in. Destinations (the second column of GOOGLE_FILES and
+# EDITION_FILES) so the source paths stay in one list.
 GOOGLE_APPS_DESTS = {dest for _, dest in GOOGLE_FILES + EDITION_FILES}
 
 # What the add-on hides: what the Google apps edition hides.
@@ -215,10 +231,20 @@ GOOGLE_APPS_HIDDEN = list(GAPPS_HIDDEN)
 GOOGLE_APPS_MARK = "system/product/etc/pc-addons/google-apps/addon.json"
 
 GOOGLE_APPS_DESCRIPTION = {
-    "en": "Google Play services, the Play Store, Chrome and the other Google apps of the Google apps edition. Replaces microG and includes the Chrome add-on. Restart to finish.",
-    "pt": "Serviços do Google Play, a Play Store, o Chrome e os outros apps do Google da edição com os apps do Google. Substitui o microG e inclui o add-on do Chrome. Reinicie para concluir.",
-    "zh": "Google 应用版包含的 Google Play 服务、Play 商店、Chrome 及其他 Google 应用。将替换 microG 并包含 Chrome 附加组件。重启后完成安装。",
+    "en": "Google Play services, the Play Store, Chrome, the Android System WebView and the other Google apps of the Google apps edition. Replaces microG and includes the Chrome and WebView add-ons. Restart to finish.",
+    "pt": "Serviços do Google Play, a Play Store, o Chrome, o WebView do sistema Android e os outros apps do Google da edição com os apps do Google. Substitui o microG e inclui os add-ons do Chrome e do WebView. Reinicie para concluir.",
+    "zh": "Google 应用版包含的 Google Play 服务、Play 商店、Chrome、Android System WebView 及其他 Google 应用。将替换 microG 并包含 Chrome 和 WebView 附加组件。重启后完成安装。",
 }
+
+# The add-on "webview": Google's WebView alone (WEBVIEW_FILES), for the microG edition, as the chrome add-on is Chrome
+# alone. It hides nothing: microG keeps working and AOSP's WebView stays as the other provider.
+WEBVIEW_DESCRIPTION = {
+    "en": "Google's Android System WebView, from the Googlebook, shows web pages inside apps. It updates from the Aurora Store. Restart to finish.",
+    "pt": "O WebView do sistema Android do Google, do Googlebook, mostra páginas da web dentro dos apps. Atualiza pela Aurora Store. Reinicie para concluir.",
+    "zh": "来自 Googlebook 的 Google Android System WebView，用于在应用内显示网页。通过 Aurora Store 更新。重启后完成安装。",
+}
+
+DESCRIPTIONS = {"google-apps": GOOGLE_APPS_DESCRIPTION, "webview": WEBVIEW_DESCRIPTION}
 
 
 def none_entries():
@@ -226,15 +252,20 @@ def none_entries():
     return [], list(MICROG_PATHS)
 
 
+def _require_files(sources):
+    """sources, once every one of them is a file."""
+    missing = [path for path, _ in sources if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(missing[0])
+    return sources
+
+
 def google_entries(reference):
     """(files to add, paths to hide) of the Google add-on: Google's files taken from reference, the edition's
     own from this tree."""
     sources = [(Path(reference) / source, dest) for source, dest in GOOGLE_FILES]
     sources += [(DEVICE / source, dest) for source, dest in EDITION_FILES]
-    missing = [path for path, _ in sources if not path.is_file()]
-    if missing:
-        raise FileNotFoundError(missing[0])
-    return sources, list(GAPPS_HIDDEN)
+    return _require_files(sources), list(GAPPS_HIDDEN)
 
 
 def google_apps_entries(reference):
@@ -242,16 +273,18 @@ def google_apps_entries(reference):
     taken from reference and the edition's own from this tree."""
     sources = [(Path(reference) / source, dest) for source, dest in GOOGLE_FILES if dest in GOOGLE_APPS_DESTS]
     sources += [(DEVICE / source, dest) for source, dest in EDITION_FILES]
-    missing = [path for path, _ in sources if not path.is_file()]
-    if missing:
-        raise FileNotFoundError(missing[0])
-    return sources, list(GOOGLE_APPS_HIDDEN)
+    return _require_files(sources), list(GOOGLE_APPS_HIDDEN)
+
+
+def webview_entries(reference):
+    """(files to add, paths to hide) of the webview add-on: Google's WebView taken from reference, nothing hidden."""
+    return _require_files([(Path(reference) / source, dest) for source, dest in WEBVIEW_FILES]), []
 
 
 def addon_manifest(name, version=None, build=None):
     manifest = {"format": FORMAT, "name": name, "title": TITLES[name], "android": ANDROID, "arch": ARCH}
-    if name == "google-apps":
-        manifest["description"] = GOOGLE_APPS_DESCRIPTION
+    if name in DESCRIPTIONS:
+        manifest["description"] = DESCRIPTIONS[name]
     if version:
         manifest["version"] = version
     # The system it was made and checked for (ro.system.build.date.utc): an update that brings the add-on along
@@ -311,16 +344,19 @@ def write_zip(out, image, manifest):
         z.writestr("addon.json", json.dumps(manifest, indent=2) + "\n")
 
 
-ENTRIES = {"google": google_entries, "google-apps": google_apps_entries, "none": lambda _reference: none_entries()}
-ENTRIES_NEEDING_REFERENCE = ("google", "google-apps")
+ENTRIES = {"google": google_entries, "google-apps": google_apps_entries, "webview": webview_entries,
+           "none": lambda _reference: none_entries()}
+ENTRIES_NEEDING_REFERENCE = ("google", "google-apps", "webview")
+# What the System updates app compares: the release stamp for google-apps, the APK's versionName for webview.
+ENTRIES_NEEDING_VERSION = ("google-apps", "webview")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", choices=sorted(TITLES))
     ap.add_argument("--from", dest="reference", type=Path,
-                    help="product/ and system_ext/ of a Google image (google only)")
-    ap.add_argument("--version", help="the add-on's version, what the System updates app compares (google-apps)")
+                    help="product/ and system_ext/ of a Google image (google, google-apps, webview)")
+    ap.add_argument("--version", help="the add-on's version, what the System updates app compares (google-apps, webview)")
     ap.add_argument("--build", help="ro.system.build.date.utc of the system the add-on is made for (google-apps)")
     ap.add_argument("-o", "--out", type=Path, required=True)
     a = ap.parse_args()
@@ -328,8 +364,8 @@ def main():
         ap.error("--build is ro.system.build.date.utc, digits only")
     if a.name in ENTRIES_NEEDING_REFERENCE and not a.reference:
         ap.error(f"{a.name} needs --from")
-    if a.name == "google-apps" and not a.version:
-        ap.error("google-apps needs --version")
+    if a.name in ENTRIES_NEEDING_VERSION and not a.version:
+        ap.error(f"{a.name} needs --version")
     files, hidden = ENTRIES[a.name](a.reference)
     manifest = addon_manifest(a.name, a.version, a.build)
     texts = [(GOOGLE_APPS_MARK, json.dumps(manifest, indent=2) + "\n")] if a.name == "google-apps" else []
