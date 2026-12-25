@@ -349,6 +349,45 @@ keeps the previous system behind the GRUB entry "previous system". The format is
 in System updates: off by default, it accepts patches signed with their own key (`make_update.py keygen` and
 `patch --sign-key`; docs/UPDATES.md, "Developer mode").
 
+### Testing your own patches (developer keys)
+
+Developers can build a patch with their own change and install it on their own computer, without the project's
+keys. System updates has a **Developer mode** for that. It is off by default, and only the person at the computer
+turns it on.
+
+1. Make a key pair once. The private key stays on your computer (0600, in a 0700 folder); the command prints the
+   fingerprint the app shows.
+
+   ```sh
+   python3 device/pc/pc_x86_64/iso/make_update.py keygen ~/.pc-dev-key
+   ```
+
+2. Build a patch for the exact build installed on the test computer (`--base` is that build's system image) and
+   sign it with your key. List each changed file with `--file`.
+
+   ```sh
+   python3 device/pc/pc_x86_64/iso/make_update.py patch out/my-fix.tar --name my-fix --description "My fix" \
+       --base system.img --file system/vendor/bin/hw/android.hardware.health-service.pc \
+       --sign-key ~/.pc-dev-key/developer.key
+   ```
+
+3. On the test computer, open System updates > Developer mode, read the warning, turn it on and pick
+   `developer.pub.pem`. Check that the fingerprint matches the one `keygen` printed.
+4. Open `my-fix.tar` in System updates > Patches > Apply a patch and restart. The patch shows as a developer patch.
+
+What a developer key can and cannot do:
+
+- It signs patches only. A whole update or a patch that replaces the startup menu's loaders (`--bootloader`) needs
+  the project's key, and `make_update.py` refuses `--bootloader` with `--sign-key`.
+- Official patches and updates keep working while Developer mode is on.
+- Turning Developer mode off removes the key and every patch signed with it; a restart brings the system back as it
+  was.
+- With Secure Boot on, a patch that replaces the kernel only starts if its kernel is signed with a key enrolled in
+  MokManager. A patch of other files needs no Secure Boot key.
+
+The format, the checks pc-installd runs and the app protocol are in [docs/UPDATES.md](docs/UPDATES.md),
+"Developer mode".
+
 ## Layout of an install
 
 ```
