@@ -2224,6 +2224,12 @@ Notes:
   AC9560) drops while a video plays and goes away while Bluetooth is in use. The network manager crashed at start on
   20261203-0803; the net-root patch fixed it, confirmed. Root did not work for other apps (fix pending).
 - **Fujitsu Lifebook U9311X**: the fold sensor works, but the first fold after each start is lost, so tablet mode, the on-screen keyboard and Auto-rotate do not follow it; the fix is for the next update. The fingerprint reader (NEXT Biometrics NB-2033-U) has no Linux driver ([#414](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/414), open).
+- **Xiaomi Mi Pad 2** (Atom x5-Z8500, Cherry Trail, DSI panel only, #579): the default entry froze while i915 loaded
+  (`timeout setting power well state 00000000 (fffff3ff)`, then nothing), only safe graphics booted. i915 powered
+  every PHY during init, and powering PHY0, which has no port on this board, hangs the P-Unit. On Cherry Trail and
+  Braswell, `kernel/patches/0099` leaves out of the init a PHY that the firmware left off and that no port of the
+  VBT uses (`dpio-common-bc: no port uses PHY0, not powered for init` in dmesg); a port found later powers it as
+  usual. Boards with DP, HDMI or eDP on that PHY are unchanged.
 - **Intel tablet with a BOE 1920x1280 panel**: adaptive brightness shows in Settings and follows the room's
   light on 20261203-0803.
 - **Surface Pro 5**: touch works, but light touches open the search; the pen was not tested. Wi-Fi turns itself
