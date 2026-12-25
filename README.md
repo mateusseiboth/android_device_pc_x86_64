@@ -887,7 +887,19 @@ device 0 that does not exist. `pc-audio.sh` sets `vendor.audio.headset.alsa` and
 for the wired headset, the headphones and the headset microphone. A DA7219 also comes out of its reset with the DAC
 muted and off the output mixers and the microphone path muted: `pc-mixer` sets the HiFi verb of its UCM profile
 (digital levels at 0 dB, DAC to the output filters, microphone, input mixer and ADC on, both recording channels from
-the ADC), without the jack pins, which the machine driver's jack drives.
+the ADC), without the jack pins, which the machine driver's jack drives. A CS42L42 (`sof-cs42l42`, a Dell Chromebook
+3110, #568) comes out of its reset with its headphone `Mixer Volume` at the mute step, so the headphones stayed silent
+with the jack detected: `pc-mixer` sets it to 0 dB and applies its UCM profile's DAC high-pass filter and headset
+microphone level (`ADC Volume` +12 dB with `ADC Boost Switch`).
+
+Intel AVS Chromebooks (Sky Lake to Apollo Lake) have a card per codec: the speaker amplifiers (`Built-in Speakers`:
+MAX98357A, SSM4567) and the headset codec (`Headset`: DA7219, NAU8825) are separate cards, and `pc-audio.sh` makes the
+first of them card 0. With a NAU8825 as card 0 and SSM4567 amplifiers as card 3 (#578) the speakers stayed silent,
+and with the speakers as card 0 (#59) the headset had no PCM. A speaker or headset PCM that card 0 lacks is now taken
+from the other AVS card (`vendor.audio.speaker.alsa`, `vendor.audio.headset.alsa`, `vendor.audio.headset_mic.alsa` as
+`CARD_<n>_DEV_<m>`), and `pc-mixer` sets that card's levels too. The SSM4567 amplifiers get their UCM profile's
+settings: boost, DAC filter and low-power mode on, speaker pins on, the amplifier at +10.875 dB and the topology's
+`DSP Volume` at about -8 dB.
 
 Bay Trail and Cherry Trail boards (the Atom's SST DSP, such as the Chuwi Hi12 with an ES8316, #328) have a mixer inside the DSP
 and the kernel leaves its routes off, so the HAL's PCM 0 failed with "no backend DAIs enabled" and nothing played. `pc-mixer`
@@ -984,6 +996,13 @@ Latitude 5290 2-in-1's Realtek ALC3253, #517) recorded with static. `pc-mixer` r
 on a DMIC the converter's `Capture Volume` is the only gain of the path: its top is +30 dB on the ALC225 family. On such a
 card `Capture Volume` now gets +12 dB, the value `alsactl init` gives it on Linux, read from the control's dB scale
 (75 % of the range, alsactl's fallback, when the control has none). A card with an analog microphone keeps the top level.
+
+The Lenovo Chromebook 500e Gen 2 (Phaser360, SOF `sof-glkda7219max`, #514) recorded too quietly to be heard back. The audio
+HAL logs each capture channel's peak, offset and sound when a recording ends, and the log showed real sound on the two
+channels a recording keeps (equal, no offset, nothing cancelling in the mono mix) at about -43 dBFS RMS. The Gemini Lake
+Chromebook topologies (`sof-glk-da7219`, `sof-glk-da7219-kwd`, `sof-glk-cs42l42`) record the DMIC through pipeline 4, and
+that pipeline's `PGA4.0 4 Master Capture Volume` is the path's only gain, which the kernel starts at 0 dB. On a card whose
+device 99 is the `DMIC` capture PCM, `pc-mixer` sets it to +12 dB, as on an HD Audio DMIC.
 
 The Steam Deck LCD (acp5x card: NAU8821 headset codec, two CS35L41 speaker amplifiers, #434) gets its UCM profile's
 settings from `pc-mixer`: each amplifier's DSP plays one channel, and the DSP firmware is preloaded. If the firmware
