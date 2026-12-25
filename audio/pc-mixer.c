@@ -6,8 +6,9 @@
  * unmute ALSA capture controls, so every output and capture switch goes on and every level to its top.
  *
  * A card with a DSP (SOF) has one more switch, on the path of its DMIC microphones, and the topology
- * leaves it off (on Linux the sound card's UCM boot sequence turns it on). Only the switch goes on: the
- * topology sets that path's level itself.
+ * leaves it off (on Linux the sound card's UCM boot sequence turns it on). The switch goes on, and the
+ * topology sets that path's level itself, except on the Chromebook topologies whose DMIC gain starts at
+ * 0 dB (#514), where it gets +12 dB.
  *
  * A SoundWire card (SOF with Realtek RT711 and RT1316, #162) starts with its amplifier's DAC switch off and
  * the headset microphone's capture switches off, and its Speaker and Headphone pins are switches of the
@@ -29,7 +30,8 @@
  * "pc-mixer CARD jacks" follows the microphone jacks of a codec whose capture has one source at a time (#342, #387),
  * the headphone jack of an RT5645 or RT5650, whose speaker goes off while headphones are in (#431), and the headset
  * jack of a Steam Deck or of an RT5645 or RT5650, whose internal microphone goes off while a headset is in (#548).
- * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517).
+ * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517), and so does
+ * the DMIC of a Chromebook's SOF card recorded through pipeline 4 (#514).
  * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555).
  */
 #include <fcntl.h>
@@ -1193,11 +1195,11 @@ static int clamp(int value, int min, int max)
 	return value < min ? min : value > max ? max : value;
 }
 
-static int dmic_capture_value(unsigned card, struct mixer_ctl *ctl)
+static int dmic_capture_value(unsigned card, struct mixer_ctl *ctl, const char *name)
 {
 	int min = mixer_ctl_get_range_min(ctl), max = mixer_ctl_get_range_max(ctl);
 	int min_cdb, step_cdb;
-	if (!read_db_scale(card, "Capture Volume", &min_cdb, &step_cdb))
+	if (!read_db_scale(card, name, &min_cdb, &step_cdb))
 		return min + (max - min) * DMIC_CAPTURE_PERCENT / 100;
 	if (DMIC_CAPTURE_CDB <= min_cdb)
 		return min;
@@ -1211,7 +1213,40 @@ static void set_dmic_capture(struct mixer *mixer, unsigned card)
 		return;
 	ctl = mixer_get_ctl_by_name(mixer, "Capture Volume");
 	if (ctl && mixer_ctl_get_type(ctl) == MIXER_CTL_TYPE_INT)
-		set_value(ctl, "Capture Volume", dmic_capture_value(card, ctl));
+		set_value(ctl, "Capture Volume", dmic_capture_value(card, ctl, "Capture Volume"));
+}
+
+/*
+ * The SOF topologies of Gemini Lake Chromebooks with a DA7219 or a CS42L42 (sof-glk-da7219, sof-glk-da7219-kwd,
+ * sof-glk-cs42l42) record the built-in microphones through pipeline 4 ("PIPELINE.4.DMIC0.IN", the DMIC PCM on device
+ * 99), and that pipeline's volume, "PGA4.0 4 Master Capture Volume" (-50 to +30 dB), is the only gain of the path. The
+ * kernel starts it at 0 dB, and a Lenovo 500e Gen 2's speech reached -43 dBFS RMS with peaks of -15 dBFS (#514): real
+ * sound, no offset, the two channels a recording keeps equal, but too low to be heard back. It gets the +12 dB of an
+ * HD Audio DMIC. Other topologies with that control (HD Audio, nocodec) have no DMIC PCM on device 99 and keep theirs.
+ */
+static const char SOF_DMIC_PGA[] = "PGA4.0 4 Master Capture Volume";
+
+static int has_sof_dmic_pcm(unsigned card)
+{
+	char path[48], line[64];
+	int found = 0;
+	FILE *info;
+	snprintf(path, sizeof path, "/proc/asound/card%u/pcm99c/info", card);
+	info = fopen(path, "re");
+	if (!info)
+		return 0;
+	while (!found && fgets(line, sizeof line, info))
+		found = !strncmp(line, "id: DMIC", 8);
+	fclose(info);
+	return found;
+}
+
+static void set_sof_dmic_capture(struct mixer *mixer, unsigned card)
+{
+	struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, SOF_DMIC_PGA);
+	if (!ctl || mixer_ctl_get_type(ctl) != MIXER_CTL_TYPE_INT || !has_sof_dmic_pcm(card))
+		return;
+	set_value(ctl, SOF_DMIC_PGA, dmic_capture_value(card, ctl, SOF_DMIC_PGA));
 }
 
 int main(int argc, char **argv)
@@ -1243,6 +1278,7 @@ int main(int argc, char **argv)
 		set_all(mixer, name, 1);
 	}
 	set_dmic_capture(mixer, card);
+	set_sof_dmic_capture(mixer, card);
 	set_all(mixer, "Dmic0 Capture Switch", 0);
 	set_digital(mixer);
 	set_soundwire(mixer);

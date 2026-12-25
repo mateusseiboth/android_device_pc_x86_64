@@ -985,6 +985,13 @@ on a DMIC the converter's `Capture Volume` is the only gain of the path: its top
 card `Capture Volume` now gets +12 dB, the value `alsactl init` gives it on Linux, read from the control's dB scale
 (75 % of the range, alsactl's fallback, when the control has none). A card with an analog microphone keeps the top level.
 
+The Lenovo Chromebook 500e Gen 2 (Phaser360, SOF `sof-glkda7219max`, #514) recorded too quietly to be heard back. The audio
+HAL logs each capture channel's peak, offset and sound when a recording ends, and the log showed real sound on the two
+channels a recording keeps (equal, no offset, nothing cancelling in the mono mix) at about -43 dBFS RMS. The Gemini Lake
+Chromebook topologies (`sof-glk-da7219`, `sof-glk-da7219-kwd`, `sof-glk-cs42l42`) record the DMIC through pipeline 4, and
+that pipeline's `PGA4.0 4 Master Capture Volume` is the path's only gain, which the kernel starts at 0 dB. On a card whose
+device 99 is the `DMIC` capture PCM, `pc-mixer` sets it to +12 dB, as on an HD Audio DMIC.
+
 The Steam Deck LCD (acp5x card: NAU8821 headset codec, two CS35L41 speaker amplifiers, #434) gets its UCM profile's
 settings from `pc-mixer`: each amplifier's DSP plays one channel, and the DSP firmware is preloaded. If the firmware
 does not load (no `Left DSP1 ...`/`Right DSP1 ...` coefficient controls within 5 s), both amplifiers go back to
