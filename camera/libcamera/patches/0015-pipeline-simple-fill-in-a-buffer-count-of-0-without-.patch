@@ -1,0 +1,47 @@
+From d8cb1f901a0a8aacb7af48693bbc6e5e2cd3e375 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 25 Dec 2026 15:15:38 -0400
+Subject: [PATCH] pipeline: simple: fill in a buffer count of 0 without
+ adjusting
+
+validate() set Adjusted whenever it changed bufferCount, also when the
+application left it at 0 to take the default. The Android HAL leaves
+the count at 0 and refuses an Adjusted configuration, so every camera of
+the simple pipeline failed configureStreams (both IPU6 cameras of a
+Surface Go 4, "Camera configuration adjusted" with the same size and
+format). A count of 0 now takes the default as an unspecified color
+space does; only a count above the maximum is adjusted.
+---
+ src/libcamera/pipeline/simple/simple.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index f204e57..176ddb7 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -1423,13 +1423,21 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
+ 			cfg.frameSize = format.planes[0].size;
+ 		}
+ 
++		/*
++		 * A buffer count of 0 asks for none in particular: filling in
++		 * the default, as for an unspecified color space, adjusts no
++		 * request. Only a count above the maximum is adjusted. The
++		 * Android HAL leaves the count at 0 and refuses an Adjusted
++		 * configuration, so every simple pipeline camera (IPU6 on the
++		 * Surface Go 4) failed to configure its streams.
++		 */
+ 		const unsigned int bufferCount = cfg.bufferCount;
+ 		if (!bufferCount)
+ 			cfg.bufferCount = kNumBuffersDefault;
+ 		else if (bufferCount > kNumBuffersMax)
+ 			cfg.bufferCount = kNumBuffersMax;
+ 
+-		if (cfg.bufferCount != bufferCount) {
++		if (bufferCount && cfg.bufferCount != bufferCount) {
+ 			LOG(SimplePipeline, Debug)
+ 				<< "Adjusting bufferCount from " << bufferCount
+ 				<< " to " << cfg.bufferCount;
+-- 
+2.56.1
+
