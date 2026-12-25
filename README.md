@@ -3172,6 +3172,13 @@ an image never announces the 32-bit ARM ABIs without the bridge behind them. Hou
 binary; its source repository ships it without a license file or redistribution terms, so it is never put in
 git and stays in the local-only folder, like libndk_translation.
 
+**ARM libraries are always extracted** (#586). `NativeLibraryHelper` in frameworks/base extracts the libraries
+of an app installed for a translated ABI (one where `ro.dalvik.vm.isa.<isa>` is set) into `nativeLibraryDir`, even
+when the app ships `extractNativeLibs=false`. Loaders bundled in apps, like the SoLoader of older React Native
+releases, look inside the APK under the first entry of `Build.SUPPORTED_ABIS` (`x86_64`) and missed the ARM
+libraries (Galactic Empire: `couldn't find DSO to load: libreactnative.so`). Native ABIs still load from the APK.
+It applies when the app is installed or updated.
+
 **The CPU list ARM apps see** (#402). Both translators answer `/proc/cpuinfo` with a fixed file:
 `/system/etc/berberis/cpuinfo.arm64.txt` (2 CPUs) for arm64 and Houdini's `/system/lib/arm/cpuinfo` (4 CPUs) for
 32-bit ARM. `/sys/devices/system/cpu` is not translated, so apps see every real CPU there. The cpuinfo library that
