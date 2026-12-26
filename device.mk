@@ -531,6 +531,10 @@ PRODUCT_PACKAGES += \
     PcDisks \
     PcRemote
 
+# ntfsresize (NTFS-3G; patches/external/ntfs-3g adds its cc_binary): Disks and the installer shrink Windows
+# partitions with it, to free space for LineageOS (#574).
+PRODUCT_PACKAGES += ntfsresize
+
 # Games (packages/apps/PcGames): the game hub for the controller, with the Android and Linux games, and the
 # instant replay (off until switched on in the hub; needs the GPU's H.264 encoder).
 PRODUCT_PACKAGES += \
