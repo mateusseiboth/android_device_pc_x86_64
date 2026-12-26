@@ -938,6 +938,11 @@ for `MSHW0551` reused the device group of the Snapdragon Surface Laptop 7, which
 battery manager. `kernel/patches-on-surface/0010` gives the ACPI entry its own group with the SAM battery and AC adapter
 (`surface_battery`, `surface_charger`); the devicetree models keep theirs.
 
+The same laptop's front camera, an OmniVision OV02C10 (`OVTI02C1`) behind the IPU7, runs from a fixed 12 MHz clock, and
+`ov02c10` only knew 19.2 MHz (`external clock 12000000 is not supported`, #629). `kernel/patches/0025` (floopflop's
+SL_Intel_Linux change, credited in the patch) sets both PLL multipliers to 640 instead of 400 at 12 MHz, which gives the
+same link frequency and frame rate. Its IR camera (`SMO55F0`, ST VD55G0) is the one of the Surface Pro 9 (`build_vd55g0.sh`).
+
 The Surface Pro 7's built-in microphones are DMICs behind the DSP, and its NHLT table is empty, so the kernel
 would leave the audio controller to legacy HDA (no microphone). A kernel patch (`kernel/patches/`) picks SOF
 for it by DMI and sets two DMICs. `rootdir/pc-audio.sh` then finds the card's `DMIC` capture PCM and sets
