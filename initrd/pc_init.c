@@ -986,8 +986,8 @@ static int apply_staged_update(const char *root, const struct options *o)
 	return 0;
 }
 
-/* Mount every block device in turn until one holds the install folder, directly or in our ISO. */
-static int find_install(const struct options *o, struct plan *p)
+/* Mount every block device that `accept` takes in turn until one holds the install folder, directly or in our ISO. */
+static int find_install(const struct options *o, struct plan *p, int (*accept)(const char *name))
 {
 	DIR *dir = opendir("/sys/class/block");
 	if (!dir)
@@ -995,7 +995,7 @@ static int find_install(const struct options *o, struct plan *p)
 	int found = -1;
 	struct dirent *e;
 	while (found && (e = readdir(dir))) {
-		if (e->d_name[0] == '.' || !is_candidate(e->d_name))
+		if (e->d_name[0] == '.' || !is_candidate(e->d_name) || !accept(e->d_name))
 			continue;
 		char dev[PATH_MAX];
 		snprintf(dev, sizeof dev, "/dev/%s", e->d_name);
@@ -3617,6 +3617,82 @@ static void say_usb_devices(void)
 	say("%d USB buses, %d USB devices besides the hubs", buses, devices);
 }
 
+/* ---- the drive a live boot came from ----------------------------------------------------- */
+
+/* GRUB and Ventoy read the kernel off the stick but do not say which disk that was, and a copy of our ISO kept on the
+ * computer's own disk (a Downloads folder) holds the same install folder. The disk scan used to take whichever came
+ * first, and usb-storage attaches a new stick only a second after it appears (delay_use): the copy on the SSD won,
+ * the live system ran from it and the installer rightly kept that whole SSD out of reach (#597). A live boot now
+ * looks at removable disks first, waits while a USB drive is still attaching, and only then at the computer's disks,
+ * which still boot an ISO kept there when no stick holds one. */
+#define STICK_WAIT_TRIES 10
+
+static int is_any_disk(const char *name)
+{
+	(void)name;
+	return 1;
+}
+
+static int is_removable_block(const char *name)
+{
+	char disk[64];
+	return !disk_of(name, disk, sizeof disk) && is_removable_disk(disk);
+}
+
+static int is_fixed_block(const char *name)
+{
+	return !is_removable_block(name);
+}
+
+/* A block device whose sysfs path is below `dir` (a USB interface). */
+static int has_disk_below(const char *dir)
+{
+	DIR *d = opendir("/sys/class/block");
+	size_t n = strlen(dir);
+	int found = 0;
+	for (struct dirent *e; d && !found && (e = readdir(d));) {
+		char link[PATH_MAX], real[PATH_MAX];
+		snprintf(link, sizeof link, "/sys/class/block/%s", e->d_name);
+		found = e->d_name[0] != '.' && realpath(link, real) && !strncmp(real, dir, n) && real[n] == '/';
+	}
+	if (d)
+		closedir(d);
+	return found;
+}
+
+/* A USB mass storage interface with no disk below it yet: usb-storage or uas has not scanned it. */
+static int is_usb_storage_attaching(void)
+{
+	DIR *d = opendir(USB_DEVICES);
+	int attaching = 0;
+	for (struct dirent *e; d && !attaching && (e = readdir(d));) {
+		char class[8] = "", link[PATH_MAX], real[PATH_MAX];
+		if (!strchr(e->d_name, ':'))
+			continue;
+		read_usb_attr(e->d_name, "bInterfaceClass", class, sizeof class);
+		snprintf(link, sizeof link, USB_DEVICES "/%s", e->d_name);
+		attaching = !strcmp(class, USB_CLASS_STORAGE) && realpath(link, real) && !has_disk_below(real);
+	}
+	if (d)
+		closedir(d);
+	return attaching;
+}
+
+static int find_boot_source(const struct options *o, struct plan *p, int tries)
+{
+	if (!o->live)
+		return find_install(o, p, is_any_disk);
+	if (!find_install(o, p, is_removable_block))
+		return 0;
+	static int said;
+	if (tries < STICK_WAIT_TRIES && is_usb_storage_attaching()) {
+		if (!said++)
+			say("waiting for a USB drive that is still starting");
+		return -1;
+	}
+	return find_install(o, p, is_fixed_block);
+}
+
 /* ---- a USB stick that answers "no medium" ------------------------------------------------ */
 
 /* A USB stick can come up answering every TEST UNIT READY with "medium not present" right after the firmware
@@ -3805,7 +3881,7 @@ static int stage1(void)
 
 	struct plan p;
 	int tries = 0;
-	while (find_install(&o, &p)) {
+	while (find_boot_source(&o, &p, tries)) {
 		if (++tries >= FIND_TRIES)
 			halt_with_what_was_found("install folder not found on any disk");
 		wake_disks_without_medium(tries);
