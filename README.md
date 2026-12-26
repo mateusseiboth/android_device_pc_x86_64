@@ -959,7 +959,7 @@ selects the RT1316 amplifier's `RX Channel Select` as the UCM profile does: `L,R
 The Surface Laptop for Business 7th Edition with Intel (Lunar Lake, #562) had no sound card at all. Its BIOS declares the
 RT1320 amplifier twice on SoundWire link 0, once per class id the part may report (`0x000030025d132000` and
 `...132001`), and only one of them attaches. SOF built the default machine from ACPI with both, their two `SmartMic`
-endpoints made two DAI links named `SDW0-Capture-SmartMic`, and the card failed with `-EEXIST`. `kernel/patches/0103`
+endpoints made two DAI links named `SDW0-Capture-SmartMic`, and the card failed with `-EEXIST`. `kernel/patches/0094`
 leaves out such an alias (same link, version, manufacturer, part and unique id, another class) when it has not
 attached and the other one has, waiting up to 2 s for the other to attach.
 
