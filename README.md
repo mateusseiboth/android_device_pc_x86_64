@@ -1299,15 +1299,16 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   format through a function a 1.0 instance does not have (frameworks/native, #378).
 - **OpenGL ES version** (`gles/`, #454): `ro.opengles.version`, which apps get as `reqGlEsVersion` and Play uses to
   pick what a PC can install, is the version the GPU's Mesa driver runs. It was 3.2 for every PC, and on an Intel HD
-  4000 (crocus, OpenGL ES 3.0) My Talking Tom 2 asked for 3.2, `eglCreateContext` failed and the game stayed on its
-  splash screen. In post-fs, after `pc-gpu-power.sh` has chosen the GPU, `pc-opengles.sh` runs `pc-gles-probe`: it
+  4000 (crocus) My Talking Tom 2 was offered and asks EGL only for 3.2 and then 3.1 (bgfx); with the driver at 3.0
+  both `eglCreateContext` calls failed and the game stayed on its splash screen. crocus now samples stencil on Ivy
+  Bridge through its gen7 R8 shadow, the one feature Ivy Bridge lacked for 3.1 (external/mesa3d, #454). In post-fs, after `pc-gpu-power.sh` has chosen the GPU, `pc-opengles.sh` runs `pc-gles-probe`: it
   loads Mesa's EGL on `EGL_PLATFORM_DEVICE_EXT` (no window, no gralloc), takes the GPU Mesa gives apps
   (`vendor.pc.gpu.render_node`, else the first GPU of `drm.gpu.vendor_name`, else the first that loads, else
   llvmpipe), makes an OpenGL ES 2 context and reads `GL_VERSION`, which Mesa sets to the highest version the driver
   can do. `init.pc.rc` copies the answer to `ro.opengles.version`, or 3.2 when there is none (10 s timeout; a GPU
   whose OpenGL runs on Zink, NVIDIA Blackwell, can wait there for the allocator service). No build.prop sets it any
-  more: the property is set once. From the source: Intel GMA X4500 and Ironlake 2.0, Sandy Bridge and Ivy Bridge
-  3.0, Haswell and iris (Broadwell on) 3.2; radeonsi 3.2; r600 3.0 on HD 2000-4000 and 3.1 on Evergreen and Cayman;
+  more: the property is set once. From the source: Intel GMA X4500 and Ironlake 2.0, Sandy Bridge 3.0, Ivy
+  Bridge 3.1, Haswell and iris (Broadwell on) 3.2; radeonsi 3.2; r600 3.0 on HD 2000-4000 and 3.1 on Evergreen and Cayman;
   Radeon X300-X1950 (r300, not built) llvmpipe; nouveau 2.0 on GeForce 6/7, 3.0 on G80-GT200, 3.1 on GT21x and
   Fermi, 3.2 from Kepler on; llvmpipe 3.2; virgl, svga and Zink depend on the host or the Vulkan driver. Check:
   `dmesg | grep pc-opengles` shows `exit 0: 196608 /dev/dri/renderD128 OpenGL ES 3.0 Mesa ...`, and `getprop
