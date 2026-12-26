@@ -1,0 +1,31 @@
+From: LineageOS for PCs (issue #579)
+Subject: [PATCH] brcmfmac: a board name from DMI has no spaces
+
+brcmfmac names an x86 board's NVRAM after its DMI vendor and product, and
+those usually have spaces: the Xiaomi Mi Pad 2 asks for
+brcm/brcmfmac4356-pcie.Xiaomi Inc-Mipad2.txt. linux-firmware has that file,
+and seven more for other x86 tablets and mini PCs, but a file name with a
+space cannot go into an Android image (the build's file lists and fs_config
+split on it), so the BCM4356 found no NVRAM and its firmware stopped
+answering ("brcmf_c_preinit_dcmds: Retrieving cur_etheraddr failed, -5").
+
+The board name built from DMI now has underscores where DMI has spaces,
+and kernel/stage_firmware.sh installs linux-firmware's NVRAM files under
+that spelling. The quirk table's names have no spaces and are unchanged.
+
+---
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/dmi.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/dmi.c
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/dmi.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/dmi.c
+@@ -256,6 +256,11 @@
+ 	if (sys_vendor && product_name) {
+ 		snprintf(dmi_board_type, sizeof(dmi_board_type), "%s-%s",
+ 			 sys_vendor, product_name);
++		/* A firmware file name with spaces cannot be installed on
++		 * Android, so "Xiaomi Inc-Mipad2" is asked for as
++		 * "Xiaomi_Inc-Mipad2".
++		 */
++		strreplace(dmi_board_type, ' ', '_');
+ 		settings->board_type = dmi_board_type;
+ 	}
+ }

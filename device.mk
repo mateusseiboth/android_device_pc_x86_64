@@ -162,6 +162,8 @@ PC_FIRMWARE_DIR ?= vendor/pc/firmware
 PC_FIRMWARE_LINKS_BP := $(wildcard $(PC_FIRMWARE_DIR)/Android.bp)
 PC_FIRMWARE_FILES := $(shell cd $(PC_FIRMWARE_DIR) 2>/dev/null && \
     find . $(if $(PC_FIRMWARE_LINKS_BP),-type f -not -path ./Android.bp,-xtype f) -printf '%P\n' | grep -v '[: ]')
+# linux-firmware's NVRAM files named after a board with spaces (an x86 board's DMI vendor and product) are in that tree
+# with an underscore for each space: stage_firmware.sh renames them, and brcmfmac asks for that name (#579).
 # Firmware linux-firmware does not have, kept in this repo, named after the one board it is for (#294):
 # - brcm/brcmfmac43455-sdio.mobiledemand-flex10a.txt: the NVRAM of the Flex10A's BCM43455 SDIO Wi-Fi (the NVRAM
 #   of the Minix Neo Z83-4, Atom Z8350, Ampak AP6255, 37.4 MHz crystal, with no fixed MAC address). Without

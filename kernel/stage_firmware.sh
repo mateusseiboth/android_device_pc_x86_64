@@ -16,6 +16,15 @@ rsync -a --delete --delete-excluded --exclude='*.rpmmoved' "$SRC"/ "$OUT"/
 if [[ -d $OUT/b43-open && ! -d $OUT/b43 ]]; then
     cp -a "$OUT/b43-open" "$OUT/b43"
 fi
+# An x86 board's Broadcom NVRAM is named after its DMI vendor and product, which usually have spaces
+# ("brcmfmac4356-pcie.Xiaomi Inc-Mipad2.txt"), and a name with a space cannot go into the image (device.mk leaves
+# such files out). brcmfmac asks for them with an underscore for each space (kernel/patches/0063), so they are
+# renamed that way here: the Mi Pad 2's BCM4356 stopped answering without its NVRAM (#579). The links with spaces
+# are ARM boards' and stay out, as the other links with a comma.
+while IFS= read -r -d '' nvram; do
+    name=${nvram##*/}
+    mv -f "$nvram" "${nvram%/*}/${name// /_}"
+done < <(find "$OUT/brcm" -maxdepth 1 -type f -name '* *' -print0)
 
 # linux-firmware's symlinks: one install_symlink module each, all required by pc_firmware_links (device.mk).
 # PRODUCT_COPY_FILES copied the file a link points to, and turned a link to a folder into an empty file

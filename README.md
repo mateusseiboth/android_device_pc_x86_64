@@ -1682,8 +1682,15 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   cfg80211 stamp them when they arrive (#99). The tarball is downloaded from Broadcom and
   checked against its SHA-512 (it is never stored in git), and patched with `external/broadcom-wl`. Not shipped:
   b43's own firmware (Broadcom's license does not let it be redistributed; the PC downloads it, below), Apple's firmware for the T2 parts
-  (BCM4377, 4378, 4387) and the NVRAM files named after a board with a space in its DMI name (Android's build
-  cannot copy them). The Mobile Demand Flex10A (BCM43455 on SDIO, Cherry Trail) has an NVRAM and a Bluetooth patch of its own, named
+  (BCM4377, 4378, 4387). The NVRAM files named after an x86 board's DMI vendor and product usually have spaces
+  (`brcmfmac4356-pcie.Xiaomi Inc-Mipad2.txt`), which Android's build cannot copy: `kernel/stage_firmware.sh` renames
+  them with an underscore for each space and `kernel/patches/0063` makes brcmfmac ask for that spelling, so the eight
+  x86 NVRAMs of linux-firmware (Xiaomi Mi Pad 2, Asus TF103CE and ME176C, Minix Neo Z83-4, Radxa Rock Pi X, Onda V80
+  Plus and Intel's Cherry Trail and Bay Trail reference boards) are in the image (#579: the Mi Pad 2's BCM4356 stopped
+  answering, `Retrieving cur_etheraddr failed, -5`). brcmfmac loads its vendor part (`brcmfmac-wcc`, `-cyw`, `-bca`)
+  by name when the chip's firmware is up, which fails during the coldboot (`mod=wcc: failed -2`): a soft dependency in
+  `kernel/modules.options` loads the three right after brcmfmac, and `rootdir/pc-drivers.sh` still probes again a
+  chip that gave up. The Mobile Demand Flex10A (BCM43455 on SDIO, Cherry Trail) has an NVRAM and a Bluetooth patch of its own, named
   after it: `wifi/firmware/brcmfmac43455-sdio.mobiledemand-flex10a.txt` (the Minix Neo Z83-4 NVRAM, 37.4 MHz crystal,
   no fixed MAC) and `bluetooth/firmware/BCM4345C0.mobiledemand-flex10a.hcd` (Cypress license in the same folder,
   installed in `/vendor/etc/licenses/cypress-bt/`). `kernel/patches/0040` (brcmfmac DMI quirk) and `0041` (btbcm

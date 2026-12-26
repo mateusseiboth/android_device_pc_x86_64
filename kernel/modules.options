@@ -55,3 +55,10 @@ options gc5024 mode_1080p=1
 # were offered and never applied, and the firmware kept the fan running. The Power HAL hands the fan back to the
 # firmware (pwm1_enable=2) whenever the mode is Automatic.
 options thinkpad_acpi fan_control=1
+
+# Broadcom Wi-Fi's vendor parts load right after brcmfmac (#579). brcmfmac asks for its part by name
+# (request_module "brcmfmac-wcc") once the chip's firmware is up, and on a coldboot that helper cannot run yet
+# (rootdir/pc-modprobe.sh needs the runtime APEX, see snd_hda_codec_intelhdmi above): a Mi Pad 2's BCM4356
+# stopped with "brcmf_fwvid_request_module: mod=wcc: failed -2" and waited for pc-drivers.sh to probe it again.
+# Each part only registers itself with brcmfmac, so loading the three costs nothing on a chip that uses one.
+options brcmfmac softdep post: brcmfmac_wcc brcmfmac_cyw brcmfmac_bca
