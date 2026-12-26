@@ -76,11 +76,12 @@ const ProfileValues& valuesOf(Profile profile) {
     return profileTable()[0];
 }
 
+// A CPU with one kind of core (and a policy over both kinds) takes the performance cores' value, so
+// the balanced profile follows the power source there too: on battery a Surface Pro 6's i5-8250U kept
+// balance_performance, where a hybrid CPU's performance cores take balance_power (#466).
 std::vector<std::string> eppWanted(const ProfileValues& values, CoreClass core, bool onBattery) {
-    if (core == CoreClass::kMixed) return values.epp;
     const CoreEpp& epp = onBattery ? values.eppBattery : values.eppAc;
-    std::vector<std::string> wanted =
-            core == CoreClass::kPerformance ? epp.performance : epp.efficient;
+    std::vector<std::string> wanted = core == CoreClass::kEfficient ? epp.efficient : epp.performance;
     wanted.insert(wanted.end(), values.epp.begin(), values.epp.end());
     return wanted;
 }

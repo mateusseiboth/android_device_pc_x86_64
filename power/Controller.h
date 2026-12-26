@@ -119,6 +119,7 @@ class Controller {
     void updateMinFrequency();
     void startBoost();
     void endBoost();
+    Profile boostProfile() const;
     void updateGpuCap();
     void updateFanCurve(bool force);
     void updateFans(bool devicesChanged);

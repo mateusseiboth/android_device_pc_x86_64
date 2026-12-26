@@ -2565,13 +2565,14 @@ every CPU policy's `energy_performance_preference` (intel_pstate, amd-pstate) an
 
 | Profile | EPP | Platform profile |
 |---|---|---|
-| `balanced` | `balance_performance` (or `default`) | `balanced` |
+| `balanced` | `balance_performance` (or `default`) on AC, `balance_power` on battery | `balanced` |
 | `saving` | `power` (or `balance_power`) | `low-power` (or `quiet`, `cool`) |
 | `performance` | `performance` | `performance` (or `balanced-performance`) |
 
 On an Intel hybrid CPU the performance cores and the efficient cores get their own EPP (a policy that
 covers only one kind; the kinds come from `/sys/devices/cpu_core/cpus` and `cpu_atom/cpus`, or from
-`cpuN/cpu_capacity` when there are exactly two values; any other policy keeps the value in the table).
+`cpuN/cpu_capacity` when there are exactly two values). A CPU that is not hybrid, and a policy over both
+kinds, takes the performance cores' value: before #466 it kept `balance_performance` on battery too.
 Each pick comes from the policy's `energy_performance_available_preferences`, falling back to the
 table's value. Ideas from the CapivaOS phase 1 policy package shared on Reddit.
 
@@ -2594,7 +2595,11 @@ Two more knobs follow the profile, both saved before the first write and given b
 | each policy's `scaling_min_freq` | `cpuinfo_min_freq` (amd-pstate otherwise raises it to its lowest non-linear frequency) | the value found at boot | the value found at boot |
 
 **Boosts and hint sessions** raise the CPU's response for a moment: the EPP of the `performance` profile
-on every policy and `epp_boost` `1`, then the profile's own values come back. Nothing in `saving`. They
+on every policy and `epp_boost` `1`, then the profile's own values come back. In `balanced` on battery a
+boost takes `balanced` on AC instead (`balance_performance` on the performance cores and on a CPU that is not
+hybrid, `balance_power` on the efficient cores), one step above the battery values: touch, animations and
+hint sessions kept a Surface Pro 6 boosted 55% of the time on battery, on the `performance` EPP, at about
+17 W (#466). Nothing in `saving`. They
 come from `Mode::LAUNCH` (1 s), `Boost::INTERACTION` and `Boost::DISPLAY_UPDATE_IMMINENT` (the duration the
 framework gives, 1 s without one), and from ADPF hint sessions (`createHintSession`,
 `createHintSessionWithConfig`, `getHintSessionPreferredRate`, 2 ms): a reported work duration over the
