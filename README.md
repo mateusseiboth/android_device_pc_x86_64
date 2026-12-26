@@ -453,6 +453,14 @@ before "install folder not found on any disk" list what the kernel found: each d
 device) and the number of USB buses. So a photo of that screen tells a stick the kernel never saw from one it
 saw only as a USB device (#574).
 
+A USB stick that answers "medium not present" after the firmware booted from it (the kernel attaches it as a
+removable disk with no size, `[sdb] Media removed, stopped polling`, and every mount gets ENOMEDIUM) is woken
+during the scan: after 5 seconds pc-init sends it START STOP UNIT with start and load, after 15 it turns the
+stick's USB port off for 2 seconds and on again through the port's `disable` attribute, as pulling the stick out
+and plugging it back would. Each step runs once and only on removable SCSI disks with no size. The lines
+`disk sdb, no medium, test unit ready: status 0x02, host 0x00, sense 2/3a/00` say what such a disk answered,
+and the halt screen repeats them (#574).
+
 ### Persistent live USB
 
 The GRUB entry **LineageOS (persistent: keep data on the USB stick)** keeps apps, settings and files on the

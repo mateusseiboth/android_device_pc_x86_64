@@ -51,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <scsi/sg.h>
 #include <linux/kd.h>
 #include <linux/fb.h>
 #include <drm/drm.h>
@@ -3616,10 +3617,169 @@ static void say_usb_devices(void)
 	say("%d USB buses, %d USB devices besides the hubs", buses, devices);
 }
 
+/* ---- a USB stick that answers "no medium" ------------------------------------------------ */
+
+/* A USB stick can come up answering every TEST UNIT READY with "medium not present" right after the firmware
+ * read GRUB, the kernel and this initrd from it: the kernel attaches it as a removable disk with no size
+ * ("Media removed, stopped polling") and every mount of it fails with ENOMEDIUM. #574, a 090c:1000 Flash
+ * Disk on a Lenovo G480. While the scan goes on pc-init asks such a disk to load its medium (START STOP
+ * UNIT with start and load), and if it still has none, turns its USB port off and on again, which is what
+ * pulling the stick out and plugging it back does. Each step runs once, only on removable SCSI disks with no
+ * size, so the most it touches besides such a stick is a card reader with no card. The screen pc-init stops
+ * on also shows what each of those disks answers. */
+#define NO_MEDIUM_LOAD_TRY 5
+#define NO_MEDIUM_REPLUG_TRY 15
+#define SCSI_OP_TEST_UNIT_READY 0x00
+#define SCSI_OP_START_STOP_UNIT 0x1b
+#define SCSI_START_AND_LOAD 0x03
+#define SCSI_CDB_LEN 6
+#define SCSI_SENSE_LEN 32
+#define SCSI_DESCRIPTOR_SENSE 0x72
+#define SCSI_TIMEOUT_MS 10000
+#define PORT_OFF_SECONDS 2
+
+static void read_block_attr(const char *name, const char *attr, char *out, size_t len)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s/%s", name, attr);
+	read_file(path, out, len);
+	out[strcspn(out, "\n")] = 0;
+}
+
+/* A whole removable disk of SCSI type 0 (direct access, not a CD drive) with no size. */
+static int has_no_medium(const char *name)
+{
+	char removable[8], type[8], size[32];
+	read_block_attr(name, "removable", removable, sizeof removable);
+	read_block_attr(name, "device/type", type, sizeof type);
+	read_block_attr(name, "size", size, sizeof size);
+	return is_whole_disk(name) && !strcmp(removable, "1") && !strcmp(type, "0") && !strcmp(size, "0");
+}
+
+/* Sends one command with no data and says what the disk answered: status, transport and sense key/ASC/ASCQ
+ * (2/3a/00 is "medium not present"). */
+static void send_scsi(const char *name, int fd, const char *what, unsigned char *cdb)
+{
+	unsigned char sense[SCSI_SENSE_LEN] = { 0 };
+	struct sg_io_hdr io = {
+		.interface_id = 'S',
+		.dxfer_direction = SG_DXFER_NONE,
+		.cmd_len = SCSI_CDB_LEN,
+		.mx_sb_len = sizeof sense,
+		.cmdp = cdb,
+		.sbp = sense,
+		.timeout = SCSI_TIMEOUT_MS,
+	};
+	if (ioctl(fd, SG_IO, &io)) {
+		say("disk %s, %s: %s", name, what, strerror(errno));
+		return;
+	}
+	int descriptor = (sense[0] & 0x7f) >= SCSI_DESCRIPTOR_SENSE;
+	say("disk %s, %s: status 0x%02x, host 0x%02x, sense %x/%02x/%02x", name, what, io.status, io.host_status,
+	    sense[descriptor ? 1 : 2] & 0x0f, sense[descriptor ? 2 : 12], sense[descriptor ? 3 : 13]);
+}
+
+/* O_NONBLOCK opens a removable disk with no medium (any other open fails with ENOMEDIUM). */
+static int open_without_medium(const char *name)
+{
+	char dev[PATH_MAX];
+	snprintf(dev, sizeof dev, "/dev/%s", name);
+	int fd = open(dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		say("disk %s has no medium, cannot open it: %s", name, strerror(errno));
+	return fd;
+}
+
+static void say_medium_state(const char *name)
+{
+	int fd = open_without_medium(name);
+	if (fd < 0)
+		return;
+	unsigned char test[SCSI_CDB_LEN] = { SCSI_OP_TEST_UNIT_READY };
+	send_scsi(name, fd, "no medium, test unit ready", test);
+	close(fd);
+}
+
+static void load_medium(const char *name)
+{
+	int fd = open_without_medium(name);
+	if (fd < 0)
+		return;
+	unsigned char test[SCSI_CDB_LEN] = { SCSI_OP_TEST_UNIT_READY };
+	unsigned char load[SCSI_CDB_LEN] = { SCSI_OP_START_STOP_UNIT, 0, 0, 0, SCSI_START_AND_LOAD, 0 };
+	send_scsi(name, fd, "no medium, test unit ready", test);
+	send_scsi(name, fd, "no medium, start and load", load);
+	close(fd);
+}
+
+/* The USB device of a disk is the first folder above it in /sys/devices with an idVendor; its "port" link
+ * leads to the hub port it is plugged into. Writing 1 to the port's "disable" disconnects the device and
+ * turns the port's power off where the hub can; 0 turns it on again and the hub enumerates what is there
+ * from the start, as for a stick just plugged in. */
+static int find_usb_port(const char *name, char *port, size_t len)
+{
+	char path[PATH_MAX], dev[PATH_MAX], probe[PATH_MAX + 16];
+	snprintf(path, sizeof path, "/sys/class/block/%s", name);
+	if (!realpath(path, dev))
+		return -1;
+	for (char *slash = strrchr(dev, '/'); slash && slash != dev; slash = strrchr(dev, '/')) {
+		*slash = 0;
+		snprintf(probe, sizeof probe, "%s/idVendor", dev);
+		if (access(probe, F_OK))
+			continue;
+		snprintf(probe, sizeof probe, "%s/port", dev);
+		char real[PATH_MAX];
+		if (!realpath(probe, real))
+			return -1;
+		snprintf(port, len, "%s/disable", real);
+		return 0;
+	}
+	return -1;
+}
+
+static void replug_usb_port(const char *name)
+{
+	char disable[PATH_MAX + 16];
+	if (find_usb_port(name, disable, sizeof disable)) {
+		say("disk %s has no medium and no USB port to turn off", name);
+		return;
+	}
+	say("disk %s has no medium, turning its USB port off and on (%s)", name, disable);
+	write_text(disable, "1");
+	sleep(PORT_OFF_SECONDS);
+	write_text(disable, "0");
+}
+
+static void for_each_disk_without_medium(void (*act)(const char *name))
+{
+	DIR *d = opendir("/sys/class/block");
+	for (struct dirent *e; d && (e = readdir(d));)
+		if (e->d_name[0] != '.' && is_candidate(e->d_name) && has_no_medium(e->d_name))
+			act(e->d_name);
+	if (d)
+		closedir(d);
+}
+
+static const struct {
+	int try;
+	void (*act)(const char *name);
+} NO_MEDIUM_STEPS[] = {
+	{ NO_MEDIUM_LOAD_TRY, load_medium },
+	{ NO_MEDIUM_REPLUG_TRY, replug_usb_port },
+};
+
+static void wake_disks_without_medium(int tries)
+{
+	for (size_t i = 0; i < sizeof NO_MEDIUM_STEPS / sizeof *NO_MEDIUM_STEPS; i++)
+		if (NO_MEDIUM_STEPS[i].try == tries)
+			for_each_disk_without_medium(NO_MEDIUM_STEPS[i].act);
+}
+
 static void halt_with_what_was_found(const char *msg)
 {
 	if (!say_disks())
 		say("no disk found");
+	for_each_disk_without_medium(say_medium_state);
 	say_usb_devices();
 	halt_with(msg);
 }
@@ -3648,6 +3808,7 @@ static int stage1(void)
 	while (find_install(&o, &p)) {
 		if (++tries >= FIND_TRIES)
 			halt_with_what_was_found("install folder not found on any disk");
+		wake_disks_without_medium(tries);
 		sleep(1);
 	}
 	if (strcmp(p.data_kind, "tmpfs"))
