@@ -31,6 +31,22 @@ for device in /sys/bus/pci/devices/0000:*; do
     /system/bin/modprobe -b -q -d $modules "$(cat "$device/modalias")"
 done
 
+# A platform, I2C or SPI device whose module spells its alias with "_" where the device's name has "-", or the
+# reverse: AMD's ACP makes "designware-i2s" devices, and their module answers to "platform:designware_i2s". Linux's
+# modprobe takes "-" and "_" in an alias as the same character, but ueventd and Android's modprobe compare them as
+# written, and a Stoney Ridge Chromebook's I2S stayed without a driver and its sound card never came (#604). Such a
+# device gets its module by the alias's spelling. Only aliases without wildcards are compared, as these buses' are.
+literal_aliases=$(grep -E '^alias (platform|i2c|spi):[^*?[]+ ' $modules/modules.alias | cut -d' ' -f2)
+for modalias in /sys/bus/platform/devices/*/modalias /sys/bus/i2c/devices/*/modalias /sys/bus/spi/devices/*/modalias; do
+    [ -f "$modalias" ] && [ ! -e "${modalias%/modalias}/driver" ] || continue
+    name=$(cat "$modalias" 2>/dev/null)
+    case "$name" in *-* | *_*) ;; *) continue ;; esac
+    for spelling in $(echo "$name" | tr - _) $(echo "$name" | tr _ -); do
+        [ "$spelling" != "$name" ] && echo "$literal_aliases" | grep -qxF -- "$spelling" &&
+            /system/bin/modprobe -b -q -d $modules "$spelling"
+    done
+done
+
 # Drivers that load a second module by name while they probe: ueventd loads them before init gives
 # the kernel its module loader back, so that request failed. Each part binds to the driver waiting
 # for it, the others stay unused.
