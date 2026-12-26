@@ -1,11 +1,12 @@
 # libndk_translation 37.2 r08 fixes
 
-Byte patches for four bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
+Byte patches for five bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
 BuildId `2ca17db7f675b311f11c4b13525c6b0e`) and in its `libproxy_arm64_to_x86_64_*.so` libraries.
 Fixes 1 and 2 keep WordCraft (`ai.storyteller.wordcraft.android`, Rust) from crashing at start. Fix 3
 keeps apps that run shell commands from arm64 code (Where Winds Meet, #526) from aborting hours later.
 Fix 4 keeps arm64 seccomp filters, such as the one of Chromium's renderer sandbox, away from the host kernel
-(found while looking at #601).
+(found while looking at #601). Fix 5 keeps the renderers of arm64 Chromium browsers (Vivaldi, Edge, Quetta,
+#601 and #505) from dying 1 to 6 s after they start.
 The binaries are proprietary and never go into git: this folder only holds the patcher, its table
 and the generator that made the table.
 
@@ -150,15 +151,58 @@ probe it runs first (`seccomp(0, 0xf7a46a5c, NULL)`) still gets `-1`.
   `0x7d00e0`, which calls the host `prctl`. The bytes it overwrites belonged to the filter walk, which
   nothing reaches any more.
 
+## Fix 5: JNI table of a child zygote's children (`jni-table-rewrap`)
+
+`ToGuestJNIEnv` (open source in `jni/jni_trampolines.cc`, with `WrapJNIEnv` inlined) gives the guest a copy of
+the host `JNIEnv`, so the guest calls the host function table directly. Those host addresses only work because
+`WrapJNIEnv` registered a trampoline for every entry of the table. It does that once per process, behind
+`g_jni_env_wrapped`.
+
+ART can point every thread to another table later. `Runtime::SetJniIdType` calls
+`JNIEnvExt::ResetFunctionTable`, and the table is `JNI<true>` for swapable or index ids and `JNI<false>` for
+pointer ids. Zygote runs with `-Xopaque-jni-ids:swapable`, and `InitNonZygoteOrPostFork` moves an app to pointer
+ids, but it returns early for a child zygote. Chromium browsers start their isolated renderers from an app zygote
+that loads the browser library in its preload:
+
+1. The app zygote still uses `JNI<true>`. The preload makes the translator wrap that table and set the flag.
+2. Each renderer forked from it switches to `JNI<false>` and inherits the flag.
+3. The renderer's first guest JNI call, such as `NewStringUTF`, jumps to an unwrapped host function, and
+   `HandleNoExec` raises `SIGSEGV` (`SEGV_ACCERR`) at `art::JNI<false>::NewStringUTF`.
+
+That is why the guest address always ends in `0xd6950` and is the same in Vivaldi, Edge and Quetta: it is
+libart's `NewStringUTF`, and libart is loaded 2 MB aligned. Browser and GPU processes are forked by zygote itself
+and never change tables, so they work.
+
+The flag now holds the low 32 bits of the wrapped table plus one (a table is 8-byte aligned, so the value is odd
+and never the initial 0). `ToGuestJNIEnv` wraps again when `env->functions` is a different table. Wrapping an
+entry again only replaces its trampoline. CheckJNI switches tables the same way and is covered too.
+
+- **Check:** at `0x3b0e4a`, `mov g(%rip),%eax; test %eax,%eax; jne 3b2cac` becomes a `jmp` to a cave and `nop`s.
+  The cave loads `env->functions` from `%r13`, compares its low half plus one with the flag, goes on to the
+  mapping lookup at `0x3b2cac` when they match, and otherwise back to `0x3b0e58`, where the wrapping starts.
+  4 pieces in the `int3` padding near `ToGuestJNIEnv`, chained by `jmp rel32`.
+- **Store:** at `0x3b2ca2`, after the last entry is wrapped, `movl $1,g(%rip)` becomes
+  `lea 0x1(%rbx),%eax; mov %eax,g(%rip); nop`. `%rbx` still holds the table the code just wrapped.
+- `g_jni_env_wrapped` is at `0x83c360`, and those are its only two uses.
+
+Found in the VM with Vivaldi 8.3.4192.165 arm64. Without the fix every renderer died in `HandleNoExec` at
+`libart.so+0x6d6950`, with Fix 4 alone as well. With it, pages render.
+
 ## Every patch
 
 ### `libndk_translation.so`
 
 In: `0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24`  
-Out: `3f902addbb508fff0c03398c7ecb6a350c8cc984c1a119806e0132ed455fa825`
+Out: `2b7e6732309cd9de822bbdaf18c87208f9008fae66c9e1e0ec9f0a3bf2c9730a`
 
 | Offset | Old bytes | New bytes | What |
 |---|---|---|---|
+| `0x3aff42` | `cccccccccccccccccccccc` | `0f84642d0000e90b0f0000` | cave for the JNIEnv table check |
+| `0x3b0364` | `cccccccccccccccccccccc` | `3905f6bf4800e9d3fbffff` | cave for the JNIEnv table check |
+| `0x3b0aa4` | `cccccccccccccccc` | `8d4001e9b8f8ffff` | cave for the JNIEnv table check |
+| `0x3b0c95` | `cccccccccccccccccc` | `498b4500e906feffff` | cave for the JNIEnv table check |
+| `0x3b0e4a` | `8b0510b5480085c00f85541e0000` | `e946feffff909090909090909090` | ToGuestJNIEnv: wrap again when env->functions is not the table last wrapped |
+| `0x3b2ca2` | `c705b496480001000000` | `8d43018905b596480090` | ToGuestJNIEnv: remember the wrapped table (low half + 1) instead of 1 |
 | `0x3b3b91` | `cccccccccccccccccccccccccccccc` | `0fb6c0488903488b75c8e940090000` | cave for CallBooleanMethodA (z8) store at 0x3b44da |
 | `0x3b3cdc` | `8803` | `eb54` | IsAssignableFrom (z8) store at 0x3b3cdc |
 | `0x3b3d32` | `cccccccccccccccc` | `0fb6c0488903eba4` | cave for IsAssignableFrom (z8) store at 0x3b3cdc |
