@@ -36,10 +36,10 @@ PC_KERNEL_OUT :=
 # VINTF manifests: base PC manifest plus Waydroid display/window/task/clipboard HALs.
 DEVICE_MANIFEST_FILE := \
     device/pc/pc_x86_64/manifest.xml \
-    device/pc/pc_x86_64/waydroid/manifest_waydroid.xml
+    device/pc/pc_x86_64/waydroid_x86_64/manifest_waydroid.xml
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := \
     device/pc/pc_x86_64/framework_compatibility_matrix.xml \
-    device/pc/pc_x86_64/waydroid/framework_compatibility_matrix_waydroid.xml
+    device/pc/pc_x86_64/waydroid_x86_64/framework_compatibility_matrix_waydroid.xml
 
 # Graphics: Mesa built from external/mesa3d by GloDroid's aospext (shared with lineage_pc_x86_64).
 BOARD_BUILD_AOSPEXT_MESA3D := true
@@ -65,11 +65,11 @@ BOARD_MESA3D_MESON_ARGS := \
 BOARD_VENDOR_SEPOLICY_DIRS += \
     device/pc/pc_x86_64/sepolicy/vendor \
     device/pc/pc_x86_64/codec2/service/sepolicy \
-    device/pc/pc_x86_64/waydroid/sepolicy/vendor
+    device/pc/pc_x86_64/waydroid_x86_64/sepolicy/vendor
 SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += device/pc/pc_x86_64/sepolicy/public
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += \
     device/pc/pc_x86_64/sepolicy/private \
-    device/pc/pc_x86_64/waydroid/sepolicy/private \
+    device/pc/pc_x86_64/waydroid_x86_64/sepolicy/private \
     packages/apps/PcTerminal/containerd/sepolicy/private \
     packages/apps/PcDisks/daemon/sepolicy/private \
     packages/apps/PcFiles/daemon/sepolicy/private \

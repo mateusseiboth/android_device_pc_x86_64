@@ -80,8 +80,8 @@ PRODUCT_VENDOR_PROPERTIES += \
 
 # Waydroid init, fstab, and binderfs defaults (Waydroid 1.4+: /dev/binder, /dev/vndbinder, /dev/hwbinder).
 PRODUCT_COPY_FILES += \
-    device/pc/pc_x86_64/waydroid/init.waydroid.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.waydroid.rc \
-    device/pc/pc_x86_64/waydroid/fstab.waydroid:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.waydroid \
+    device/pc/pc_x86_64/waydroid_x86_64/init.waydroid.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.waydroid.rc \
+    device/pc/pc_x86_64/waydroid_x86_64/fstab.waydroid:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.waydroid \
     device/pc/pc_x86_64/rootdir/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
 
 # Guard bare-metal PC init scripts when running inside a Waydroid container.

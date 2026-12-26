@@ -25,7 +25,7 @@ class AndroidProductsTest(unittest.TestCase):
 
 class BoardConfigWaydroidTest(unittest.TestCase):
     def setUp(self):
-        self.text = read(WAYDROID / "BoardConfigWaydroid.mk")
+        self.text = read(WAYDROID / "BoardConfig.mk")
 
     def test_separate_raw_ext4_system_and_vendor(self):
         self.assertIn("TARGET_COPY_OUT_VENDOR := vendor", self.text)

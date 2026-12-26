@@ -272,6 +272,16 @@ run `meson subprojects download syn-2-rs proc-macro2-1-rs quote-1-rs unicode-ide
 in `external/mesa3d` once (git ignores them). The Rust standard library inside NVK unwinds with `libunwind`, which
 aospext links in statically.
 
+### Waydroid images
+
+`lineage_waydroid_x86_64-userdebug` builds the system and vendor images for Waydroid, the Android container that runs
+on a Linux desktop, with this tree's desktop apps, Mesa and VA-API stack (contributed by jimed-rand, #598). It has no
+kernel, no firmware and no installer, and the PC builds don't change. Add `local_manifest_waydroid.xml` to
+`.repo/local_manifests/` next to the usual one for Waydroid's HALs and init helpers, run `repo sync`, then
+`patches/apply.sh --waydroid` (it also applies `patches/waydroid/`), then `lunch lineage_waydroid_x86_64-userdebug` and
+`m systemimage vendorimage`. The board files are in `waydroid_x86_64/`. microG comes in with `WITH_MICROG=true`.
+This target isn't built or published by the project, so it may need fixes on a new tree.
+
 ## Secure Boot
 
 UEFI boots with Secure Boot on through [shim](https://github.com/rhboot/shim) and a Machine Owner Key (MOK):

@@ -10,7 +10,7 @@ endif
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
-$(call inherit-product, device/pc/pc_x86_64/waydroid/device_waydroid.mk)
+$(call inherit-product, device/pc/pc_x86_64/waydroid_x86_64/device_waydroid.mk)
 $(call inherit-product, vendor/pc/ui/pc_ui.mk)
 $(call inherit-product, vendor/lineage/config/common_full_tablet_wifionly.mk)
 
