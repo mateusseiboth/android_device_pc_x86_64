@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 26 Dec 2026 09:25:26 -0400
+Subject: [PATCH] ipa: ipu3: awb: keep the estimate across configurations, use
+ dim zones
+
+A Surface Pro 6 rear camera (OV8865) still came out deep green in a dim
+room after the gains were kept on frames with too few bright zones. Its
+log shows why:
+
+  frame 60: 28 zones of 192, gains r 1.43694 g 1 b 3.65338
+  frame 120: 0 zones of 192 (too few, gains kept), gains r 1.46232 g 1 b 3.90349
+  (camera reopened)
+  frame 0: 0 zones of 192 (too few, gains kept), gains r 1 g 1 b 1
+
+Awb::configure() calls AwbAlgorithmBase::configure(), which starts from
+the gains of the default colour temperature, or from unity gains when the
+tuning file has no colour gains curve. The IPU3's uncalibrated.yaml has
+none, so every configuration, on each open of the camera and on each
+reconfiguration for a still capture, went back to the sensor's raw
+colours. In a dim room no zone reaches kMinGreenLevelInZone, the
+statistics are invalid, and the gains then stay at unity for good.
+
+Keep the last automatic estimate of the camera and start each new
+configuration from it; the IPA lives as long as the camera. And when too
+few zones reach kMinGreenLevelInZone, run grey world on the zones down to
+kMinGreenLevelInDimZone (4 of 255) before giving up, so a camera opened
+for the first time in a dim room gets an estimate too. The diagnostic
+log marks those frames "(dim)".
+
+Issue #466 of android_device_pc_x86_64.
+---
+ src/ipa/ipu3/algorithms/awb.cpp | 45 ++++++++++++++++++++++++++++-----
+ src/ipa/ipu3/algorithms/awb.h   |  8 +++++-
+ 2 files changed, 46 insertions(+), 7 deletions(-)
+
+diff --git a/src/ipa/ipu3/algorithms/awb.cpp b/src/ipa/ipu3/algorithms/awb.cpp
+index 435f826..114093c 100644
+--- a/src/ipa/ipu3/algorithms/awb.cpp
++++ b/src/ipa/ipu3/algorithms/awb.cpp
+@@ -104,6 +104,19 @@ RGB<double> Ipu3AwbStats::rgbMeans() const
+  */
+ static constexpr uint32_t kMinGreenLevelInZone = 16;
+ 
++/*
++ * In a dim scene, with the exposure and the analogue gain at their maximum,
++ * no zone may reach kMinGreenLevelInZone. Grey world then runs on the zones
++ * down to kMinGreenLevelInDimZone/255 rather than leaving the gains where they
++ * started, which without a colour gains curve in the tuning file is unity, the
++ * sensor's raw colours. A zone mean averages thousands of pixels, so its noise
++ * stays well below this level.
++ */
++static constexpr uint32_t kMinGreenLevelInDimZone = 4;
++
++/* Grey world needs more zones than this to run. */
++static constexpr size_t kMinZones = 10;
++
+ /*
+  * Minimum proportion of non-saturated cells in a zone for the zone to be used
+  * by the AWB algorithm.
+@@ -245,6 +258,19 @@ int Awb::configure(IPAContext &context,
+ 
+ 	awbAlgo_.configure(context.activeState.awb);
+ 
++	/*
++	 * libipa starts every configuration from the gains of its default colour
++	 * temperature, or from unity gains when the tuning file has no colour
++	 * gains curve (the uncalibrated one has none), which shows the sensor's
++	 * raw colours, green on most sensors. The IPA lives as long as the
++	 * camera, so start a new configuration from the last estimate made for
++	 * this camera instead. A camera reopened, or reconfigured for a still
++	 * capture, in a dim room otherwise kept the green until enough of the
++	 * scene was bright enough to measure.
++	 */
++	if (lastAutomatic_)
++		context.activeState.awb.automatic = *lastAutomatic_;
++
+ 	cellsPerZoneX_ = std::round(grid.width / static_cast<double>(kAwbStatsSizeX));
+ 	cellsPerZoneY_ = std::round(grid.height / static_cast<double>(kAwbStatsSizeY));
+ 
+@@ -350,7 +376,7 @@ void Awb::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+ }
+ 
+ /* Generate an RGB vector with the average values for each zone */
+-void Awb::generateZones()
++void Awb::generateZones(uint32_t minGreenLevel)
+ {
+ 	zones_.clear();
+ 
+@@ -365,7 +391,7 @@ void Awb::generateZones()
+ 
+ 			zone /= counted;
+ 
+-			if (zone.g() >= kMinGreenLevelInZone)
++			if (zone.g() >= minGreenLevel)
+ 				zones_.push_back(zone);
+ 		}
+ 	}
+@@ -430,9 +456,12 @@ Ipu3AwbStats Awb::calculateRgbMeans(const ipu3_uapi_stats_3a *stats)
+ 
+ 	clearAwbStats();
+ 	generateAwbStats(stats);
+-	generateZones();
++	generateZones(kMinGreenLevelInZone);
++	dimZones_ = zones_.size() <= kMinZones;
++	if (dimZones_)
++		generateZones(kMinGreenLevelInDimZone);
+ 
+-	if (zones_.size() <= 10)
++	if (zones_.size() <= kMinZones)
+ 		return {};
+ 
+ 	/*
+@@ -480,11 +509,14 @@ void Awb::process(IPAContext &context, const uint32_t frame,
+ 
+ 	awbAlgo_.process(context.activeState.awb, frameContext.awb, awbStats,
+ 			 kDefaultLux, metadata);
++	if (awbStats.valid())
++		lastAutomatic_ = context.activeState.awb.automatic;
+ 
+ 	/*
+ 	 * Every kLogInterval frames, what the white balance worked from and
+-	 * what it chose: the zones bright enough to count (fewer than 11 and
+-	 * the gains are left as they were), the green-normalised means of the
++	 * what it chose: the zones bright enough to count ("dim" when only the
++	 * dim threshold left enough of them, fewer than 11 and the gains are
++	 * left as they were), the green-normalised means of the
+ 	 * zones and the gains. A camera that came out green showed none of
+ 	 * this in its log (#466).
+ 	 */
+@@ -494,6 +526,7 @@ void Awb::process(IPAContext &context, const uint32_t frame,
+ 		LOG(IPU3Awb, Info)
+ 			<< "frame " << frame << ": " << zones_.size()
+ 			<< " zones of " << kAwbStatsSizeX * kAwbStatsSizeY
++			<< (dimZones_ ? " (dim)" : "")
+ 			<< (awbStats.valid() ? "" : " (too few, gains kept)")
+ 			<< ", means " << awbStats.rgbMeans()
+ 			<< ", gains r " << gains.r() << " g " << gains.g()
+diff --git a/src/ipa/ipu3/algorithms/awb.h b/src/ipa/ipu3/algorithms/awb.h
+index e1a7b21..2e248aa 100644
+--- a/src/ipa/ipu3/algorithms/awb.h
++++ b/src/ipa/ipu3/algorithms/awb.h
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include <optional>
+ #include <vector>
+ 
+ #include <linux/intel-ipu3.h>
+@@ -57,7 +58,7 @@ public:
+ 
+ private:
+ 	Ipu3AwbStats calculateRgbMeans(const ipu3_uapi_stats_3a *stats);
+-	void generateZones();
++	void generateZones(uint32_t minGreenLevel);
+ 	void generateAwbStats(const ipu3_uapi_stats_3a *stats);
+ 	void clearAwbStats();
+ 	void awbGreyWorld();
+@@ -72,6 +73,11 @@ private:
+ 	uint32_t cellsPerZoneX_;
+ 	uint32_t cellsPerZoneY_;
+ 	uint32_t cellsPerZoneThreshold_;
++
++	/* The zones are the dim ones (kMinGreenLevelInDimZone and up). */
++	bool dimZones_ = false;
++	/* The last automatic estimate, kept across configurations. */
++	std::optional<ipa::awb::Context> lastAutomatic_;
+ };
+ 
+ } /* namespace ipa::ipu3::algorithms */
+-- 
+2.56.1
+
