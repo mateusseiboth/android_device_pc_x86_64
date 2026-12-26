@@ -1,0 +1,122 @@
+From: floopflop <floop@tuta.com>
+Subject: [PATCH] media: i2c: ov02c10: support a 12 MHz external clock
+
+The Surface Laptop 7 (Intel, Lunar Lake) runs its OV02C10 front camera
+(OVTI02C1, behind the IPU7) from a fixed 12 MHz clock: the sensor's SSDB
+declares 12000000 and the INT3472 discrete clock cannot be changed. The
+driver only knows 19.2 MHz and refuses to probe:
+
+  ov02c10 i2c-OVTI02C1:00: error -EINVAL: external clock 12000000 is not supported
+
+The mode tables set both PLL feedback multipliers, PLL1 (MIPI) at
+0x0304-0x0305 and PLL2 (system clock) at 0x0315-0x0316, to 400. At 12 MHz
+a multiplier of 400 * 19.2 / 12 = 640 gives the same VCO frequencies, so
+the 400 MHz link frequency, the pixel rate and every timing register stay
+valid. Probe picks that PLL table when the clock runs at 12 MHz, and
+enable_streams writes it after the mode and lane tables.
+
+Measured on the Surface Laptop 7 by the author: with the 19.2 MHz tables
+the sensor streams at 18.78 fps (30 * 12 / 19.2); with both multipliers at
+640 at 30.05 fps, 1928x1092 SGRBG10 frames intact. The Windows driver's
+graph settings use the same 1928x1092 frame at 30 fps.
+
+From floopflop's SL_Intel_Linux (GPL-2.0), kernel/port-patches.py item 2,
+which edits v7.2.11 sources; Richard Mort's sl7-linux-enablement carries
+the same change as patches/0003. Written out as a patch against 7.2.15,
+code unchanged. The source carries no Signed-off-by.
+
+An earlier patch on linux-media (Ryan Thomas Cragun, July 2026) only
+turned the check into a warning; Sakari Ailus answered that the driver
+should have a PLL configuration for a 12 MHz clock.
+
+Link: https://github.com/floopflop/SL_Intel_Linux/blob/27c859a91328ceeae88dc3713f38b43fee1b55fa/kernel/port-patches.py#L51-L112
+Link: https://github.com/floopflop/SL_Intel_Linux/blob/082986793408db37fa5d9dcbd5e83e53a506dcd4/docs/engineering-log.md
+Link: https://github.com/richiemort79/sl7-linux-enablement/commit/95315ae3068c0746953ec943af997b28f4236974
+Link: https://lkml.iu.edu/2607.0/04530.html
+Link: https://lkml.iu.edu/2607.0/04898.html
+Link: https://github.com/linux-surface/linux-surface/issues/1710
+---
+ drivers/media/i2c/ov02c10.c | 39 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/i2c/ov02c10.c b/drivers/media/i2c/ov02c10.c
+index cf93d3603..36efdad8f 100644
+--- a/drivers/media/i2c/ov02c10.c
++++ b/drivers/media/i2c/ov02c10.c
+@@ -16,6 +16,7 @@
+ 
+ #define OV02C10_LINK_FREQ_400MHZ	400000000ULL
+ #define OV02C10_MCLK			19200000
++#define OV02C10_MCLK_12MHZ		12000000
+ #define OV02C10_RGB_DEPTH		10
+ 
+ #define OV02C10_REG_CHIP_ID		CCI_REG16(0x300a)
+@@ -80,6 +81,21 @@ struct ov02c10_mode {
+ 	const int lane_settings_length[2];
+ };
+ 
++/*
++ * The mode tables below are written for a 19.2 MHz external clock and set both
++ * PLL feedback multipliers (PLL1/MIPI at 0x0304-0x0305, PLL2/system at
++ * 0x0315-0x0316) to 400. With a 12 MHz clock the same VCO frequencies, and
++ * therefore the same link frequency and frame rate, need a multiplier of
++ * 400 * 19.2 / 12 = 640 on both PLLs. Nothing else in the tables depends on
++ * the external clock.
++ */
++static const struct reg_sequence ov02c10_pll_12mhz[] = {
++	{0x0304, 0x02},
++	{0x0305, 0x80},
++	{0x0315, 0x02},
++	{0x0316, 0x80},
++};
++
+ static const struct reg_sequence sensor_1928x1092_30fps_setting[] = {
+ 	{0x0301, 0x08},
+ 	{0x0303, 0x06},
+@@ -383,6 +399,10 @@ struct ov02c10 {
+ 	struct v4l2_ctrl *exposure;
+ 
+ 	struct clk *img_clk;
++
++	/* External clock specific PLL settings, NULL for 19.2 MHz */
++	const struct reg_sequence *pll_regs;
++	unsigned int pll_regs_len;
+ 	struct gpio_desc *reset;
+ 	struct regulator_bulk_data supplies[ARRAY_SIZE(ov02c10_supply_names)];
+ 
+@@ -612,6 +632,15 @@ static int ov02c10_enable_streams(struct v4l2_subdev *sd,
+ 		goto out;
+ 	}
+ 
++	if (ov02c10->pll_regs) {
++		ret = regmap_multi_reg_write(ov02c10->regmap, ov02c10->pll_regs,
++					     ov02c10->pll_regs_len);
++		if (ret) {
++			dev_err(ov02c10->dev, "failed to write PLL settings\n");
++			goto out;
++		}
++	}
++
+ 	ret = __v4l2_ctrl_handler_setup(ov02c10->sd.ctrl_handler);
+ 	if (ret)
+ 		goto out;
+@@ -892,10 +921,18 @@ static int ov02c10_probe(struct i2c_client *client)
+ 				     "failed to get imaging clock\n");
+ 
+ 	freq = clk_get_rate(ov02c10->img_clk);
+-	if (freq != OV02C10_MCLK)
++	switch (freq) {
++	case OV02C10_MCLK:
++		break;
++	case OV02C10_MCLK_12MHZ:
++		ov02c10->pll_regs = ov02c10_pll_12mhz;
++		ov02c10->pll_regs_len = ARRAY_SIZE(ov02c10_pll_12mhz);
++		break;
++	default:
+ 		return dev_err_probe(ov02c10->dev, -EINVAL,
+ 				     "external clock %lu is not supported",
+ 				     freq);
++	}
+ 
+ 	v4l2_i2c_subdev_init(&ov02c10->sd, client, &ov02c10_subdev_ops);
+ 
