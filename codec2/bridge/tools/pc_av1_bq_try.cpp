@@ -7,9 +7,17 @@
  * Decodes an AV1 file with the system's Codec2 decoder into an AImageReader the way Chrome's
  * MediaCodec video decoder does, and checks that the pictures stay as they were while held (#472).
  *
- *   pc_av1_bq_try FILE
+ *   pc_av1_bq_try FILE [vk]
+ *   pc_av1_bq_try --vkinfo
  *
  * FILE is an IVF file (the check kit's) or a webm / mp4 / mkv with an AV1 track.
+ *
+ * With "vk" every image is read the way Chrome's GPU process reads it on Vulkan (ANGLE, Skia):
+ * imported with VK_ANDROID_external_memory_android_hardware_buffer, sampled through a
+ * VkSamplerYcbcrConversion and read back, see vk_probe. That reading gives the stored samples, so
+ * there the MD5s ARE of the I420 picture and compare with the reference; no image is dropped. The
+ * first lines on stderr say what the Vulkan driver and gralloc report for the first buffer.
+ * --vkinfo prints the Vulkan device and driver and ends.
  *
  * The decoder is the one called "c2.pc.av1.decoder", its output surface the one of an AImageReader
  * of format AIMAGE_FORMAT_PRIVATE, usage GPU_SAMPLED_IMAGE | COMPOSER_OVERLAY and 5 images, so
@@ -54,7 +62,10 @@
 #include <string>
 #include <vector>
 
+#include <functional>
+
 #include "gl_probe.h"
+#include "vk_probe.h"
 
 namespace {
 
@@ -197,10 +208,13 @@ struct Held {
     std::string at_acquire;
 };
 
+/* How an image is read: its MD5, or "-". */
+using Reader = std::function<std::string(AImage *, AHardwareBuffer *)>;
+
 /* The consumer: what Chrome does with the images of its reader. */
 class Consumer {
 public:
-    explicit Consumer(glprobe::Context *gl) : gl_(gl) {}
+    Consumer(Reader read, bool isDropping) : read_(std::move(read)), isDropping_(isDropping) {}
 
     /* Takes every image the reader has; false on an error that ends the test. */
     bool poll(AImageReader *reader) {
@@ -230,7 +244,7 @@ private:
         int64_t ns = 0;
         AImage_getTimestamp(image, &ns);
         const int index = index_++;
-        if (index % kDropOneIn == kDropOneIn - 1) {
+        if (isDropping_ && index % kDropOneIn == kDropOneIn - 1) {
             printf("%d %" PRId64 " - - 1\n", index, ns / 1000);
             AImage_delete(image);
             return;
@@ -250,7 +264,7 @@ private:
         AImage_delete(h.image);
     }
 
-    /* The MD5 of the RGBA the GPU makes of the image, or "-". */
+    /* The MD5 of the image as the reader reads it, or "-". */
     std::string checksum(AImage *image) {
         AHardwareBuffer *buffer = nullptr;
         if (AImage_getHardwareBuffer(image, &buffer) != AMEDIA_OK || !buffer) return "-";
@@ -261,14 +275,11 @@ private:
             fprintf(stderr, "buffer: %ux%u, stride %u, format 0x%x, usage 0x%" PRIx64 "\n",
                     desc.width, desc.height, desc.stride, desc.format, desc.usage);
         }
-        std::vector<uint8_t> rgba;
-        if (!gl_->readHardwareBuffer(buffer, desc.width, desc.height, &rgba)) {
-            return "-";
-        }
-        return glprobe::md5Hex(rgba.data(), rgba.size());
+        return read_(image, buffer);
     }
 
-    glprobe::Context *gl_;
+    Reader read_;
+    bool isDropping_;
     std::deque<Held> held_;
     int index_ = 0;
     int changed_ = 0;
@@ -372,10 +383,48 @@ bool run(Source *source, ANativeWindow *window, AImageReader *reader, Consumer *
 
 }  // namespace
 
+/* The RGBA the GPU makes of the image as a GL_TEXTURE_EXTERNAL_OES (the bq mode). */
+std::string readGl(glprobe::Context *gl, AHardwareBuffer *buffer) {
+    AHardwareBuffer_Desc desc = {};
+    AHardwareBuffer_describe(buffer, &desc);
+    std::vector<uint8_t> rgba;
+    if (!gl->readHardwareBuffer(buffer, desc.width, desc.height, &rgba)) return "-";
+    return glprobe::md5Hex(rgba.data(), rgba.size());
+}
+
+/* The I420 picture inside the image's crop, as Vulkan reads it (the vk mode). */
+std::string readVk(vkprobe::Context *vk, AImage *image, AHardwareBuffer *buffer) {
+    AImageCropRect rect = {};
+    int32_t width = 0, height = 0;
+    if (AImage_getCropRect(image, &rect) != AMEDIA_OK || rect.right <= rect.left ||
+        rect.bottom <= rect.top) {
+        AImage_getWidth(image, &width);
+        AImage_getHeight(image, &height);
+        rect = {0, 0, width, height};
+    }
+    const vkprobe::Crop crop = {static_cast<uint32_t>(rect.left), static_cast<uint32_t>(rect.top),
+                                static_cast<uint32_t>(rect.right - rect.left),
+                                static_cast<uint32_t>(rect.bottom - rect.top)};
+    return vk->readI420Md5(buffer, crop);
+}
+
+void usage() {
+    fprintf(stderr,
+            "usage: pc_av1_bq_try FILE [vk]   (IVF, or webm/mp4/mkv with an AV1 track)\n"
+            "       pc_av1_bq_try --vkinfo    (the Vulkan device and driver)\n");
+}
+
 int main(int argc, char **argv) {
-    std::unique_ptr<Source> source = argc == 2 ? open_source(argv[1]) : nullptr;
+    if (argc == 2 && !strcmp(argv[1], "--vkinfo")) {
+        vkprobe::Context vk;
+        const bool is_open = vk.open();
+        vk.printSummary(stdout);
+        return is_open ? 0 : 1;
+    }
+    const bool is_vk = argc == 3 && !strcmp(argv[2], "vk");
+    std::unique_ptr<Source> source = argc == 2 || is_vk ? open_source(argv[1]) : nullptr;
     if (!source) {
-        fprintf(stderr, "usage: pc_av1_bq_try FILE   (IVF, or webm/mp4/mkv with an AV1 track)\n");
+        usage();
         return 2;
     }
     int32_t width = 0, height = 0;
@@ -390,9 +439,20 @@ int main(int argc, char **argv) {
     ABinderProcess_startThreadPool();
 
     glprobe::Context gl;
-    if (!gl.open()) return 1;
-    fprintf(stderr, "note: the GPU converts to RGB; the MD5s say whether a picture changed while "
-                    "held, not whether it is the reference\n");
+    vkprobe::Context vk;
+    Reader read;
+    if (is_vk) {
+        const bool is_open = vk.open();
+        vk.printSummary(stderr);
+        if (!is_open) return 1;
+        read = [&vk](AImage *image, AHardwareBuffer *buffer) { return readVk(&vk, image, buffer); };
+        fprintf(stderr, "note: Vulkan reads the stored samples; the MD5s are of the I420 picture\n");
+    } else {
+        if (!gl.open()) return 1;
+        read = [&gl](AImage *, AHardwareBuffer *buffer) { return readGl(&gl, buffer); };
+        fprintf(stderr, "note: the GPU converts to RGB; the MD5s say whether a picture changed while "
+                        "held, not whether it is the reference\n");
+    }
 
     AImageReader *reader = nullptr;
     if (AImageReader_newWithUsage(width, height, AIMAGE_FORMAT_PRIVATE, kReaderUsage, kMaxImages,
@@ -403,7 +463,7 @@ int main(int argc, char **argv) {
     ANativeWindow *window = nullptr;
     AImageReader_getWindow(reader, &window);
 
-    Consumer consumer(&gl);
+    Consumer consumer(read, !is_vk);
     const double start = now();
     int frames = 0;
     double ended = 0;
