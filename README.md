@@ -2153,6 +2153,9 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   the sleep and it is still starting, like the SYNA3602 0911:5288 touchpad of the Infinix INBOOK X3 Slim after
   S3) is reset the way it is at boot, retrying a second apart, instead of staying dead until the next boot
   (`i2c-SYNA3602:00` as `last_failed_dev` in `/sys/power/suspend_stats`; `kernel/patches/0092-*`, #524).
+  ASUS laptops run the firmware's hotkey INIT again on every resume (`asus-wmi`, `kernel/patches/0095-*`): the
+  Vivobook K6502HC keeps the "hotkey driver present" flag that INIT sets in EC RAM, the EC clears it in S3, and its Fn
+  keys (volume, brightness, keyboard backlight) stopped after the first sleep until a reboot (#552).
   A touch screen contact that never gets its release (the same screen, #136) no longer kills touch until the
   screen is locked: InputDispatcher (our `frameworks/native`) ends the old touch when the next finger goes down,
   also when it goes down as a second pointer while only gesture monitors (swipe-up) hold the old contact.

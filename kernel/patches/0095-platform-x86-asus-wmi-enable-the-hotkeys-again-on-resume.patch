@@ -1,0 +1,88 @@
+From: LineageOS for PCs (issue #552)
+Subject: [PATCH] platform/x86: asus-wmi: enable the hotkeys again on resume
+
+On the ASUS Vivobook K6502HC (BIOS K6502HC.303, Tiger Lake H) every Fn
+hotkey works after boot and none works after a resume from S3: volume,
+screen brightness and keyboard backlight. The input devices stay the
+same ("Asus WMI hotkeys" keeps its event node), no driver logs an error,
+and the firmware offers S3 ("ACPI: PM: (supports S0 S3 S4 S5)").
+
+Each of these keys starts in the embedded controller. Brightness and the
+keyboard backlight come as EC queries (_Q15/_Q16 notify the video device,
+_Q13 sends ATK code 0xC5), and the volume keys come as scancodes from the
+EC on the PS/2 keyboard. The ACPI side of these paths depends only on
+namespace state that S3 keeps (ATKP, OSYS). What the driver does at probe
+and not on resume is INIT, and the INIT of this firmware does more than
+set ATKP:
+
+  Method (INIT, 1, NotSerialized)
+  {
+      ATKP = One
+      Sleep (0x05)
+      ^^PC00.LPCB.H_EC.OSDT = One
+  }
+
+OSDT is a bit in EC RAM (offset 0xBD) that tells the EC a hotkey driver
+is there. Nothing in _WAK sets it again. The EC firmware owns that RAM
+and clears the bit in S3, which is the one change that explains all
+three key paths going quiet together after the first resume.
+Windows on these machines uses modern standby, where the EC stays up;
+ASUS users who turn modern standby off there report the same dead Fn
+keys after a wake.
+
+Run INIT again on resume and on restore from hibernation, before the
+keyboard backlight and Fn lock are written back. INIT only enables the
+hotkeys, and the driver already calls it once on every ASUS WMI machine
+at probe, so running it again changes nothing where the EC kept the
+state.
+
+---
+diff --git a/drivers/platform/x86/asus-wmi.c b/drivers/platform/x86/asus-wmi.c
+--- a/drivers/platform/x86/asus-wmi.c
++++ b/drivers/platform/x86/asus-wmi.c
+@@ -4889,6 +4889,18 @@
+ 
+ /* Platform device ************************************************************/
+ 
++/*
++ * INIT tells the firmware that a driver handles the hotkeys. Some firmware
++ * keeps that in the embedded controller, which forgets it in S3: the INIT of
++ * the ASUS Vivobook K6502HC sets a flag in EC RAM, and after a resume from
++ * S3 its Fn hotkeys (volume, brightness, keyboard backlight) stop. INIT only
++ * enables the hotkeys, so run it again on every resume.
++ */
++static int asus_wmi_init_hotkeys(u32 *retval)
++{
++	return asus_wmi_evaluate_method(ASUS_WMI_METHODID_INIT, 0, 0, retval);
++}
++
+ static int asus_wmi_platform_init(struct asus_wmi *asus)
+ {
+ 	struct device *dev = &asus->platform_device->dev;
+@@ -4896,7 +4908,7 @@
+ 	int rv;
+ 
+ 	/* INIT enable hotkeys on some models */
+-	if (!asus_wmi_evaluate_method(ASUS_WMI_METHODID_INIT, 0, 0, &rv))
++	if (!asus_wmi_init_hotkeys(&rv))
+ 		pr_info("Initialization: %#x\n", rv);
+ 
+ 	/* We don't know yet what to do with this version... */
+@@ -5312,6 +5324,8 @@
+ {
+ 	struct asus_wmi *asus = dev_get_drvdata(device);
+ 
++	asus_wmi_init_hotkeys(NULL);
++
+ 	if (!IS_ERR_OR_NULL(asus->kbd_led.dev))
+ 		kbd_led_update(asus);
+ 
+@@ -5328,6 +5342,8 @@
+ 	struct asus_wmi *asus = dev_get_drvdata(device);
+ 	int bl;
+ 
++	asus_wmi_init_hotkeys(NULL);
++
+ 	/* Refresh both wlan rfkill state and pci hotplug */
+ 	if (asus->wlan.rfkill)
+ 		asus_rfkill_hotplug(asus);
