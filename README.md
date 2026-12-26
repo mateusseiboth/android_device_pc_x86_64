@@ -2137,8 +2137,10 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   When the lid, the power button or a sleep key sleeps the PC, it goes into deep doze at once, also on the charger
   (`config_pcDeepIdleOnUserSleep` in `vendor/pc/ui`, read by `DeviceIdleController` in our `frameworks/base`), so
   apps' wake alarms wait for the doze maintenance windows (the first after 1 hour, then 2, 4 and at most 6 hours
-  apart) instead of resuming the PC from S3 a few seconds after it slept (#323). Alarm clocks and the rate
-  limited allow-while-idle alarms still wake it. A sleep after the screen timeout keeps the normal doze, and
+  apart) instead of resuming the PC from S3 a few seconds after it slept (#323). Only alarm clocks still wake it:
+  the alarms allowed while idle, which Android gives to every alarm of the system's own services and of the
+  allowlisted apps (DHCP timers, Wi-Fi config writes, Play services' heartbeat, the hourly Settings battery job),
+  wait for the next window too, since they resumed the PC every few minutes (`AlarmManagerService`, #593). A sleep after the screen timeout keeps the normal doze, and
   turning the screen on leaves deep doze as usual (after unlocking when the lock screen shows).
   Android suspends only once every display is off. A private virtual display an app keeps in the background (the Tencent
   app store's 1x1 `install_display_yyb`) is never blank and never got a state, so it counted as on and the PC stayed
@@ -2523,8 +2525,9 @@ minutes behind. For batteries that report energy and power only (`energy_now`, `
 the charge and the current with the battery's voltage, so Settings and battery usage see the real
 capacity instead of a few mAh.
 On AC the HAL arms no wake alarm: AOSP's health loop woke the PC from sleep every 60 s while a charger was
-online, so a PC on the mains woke up seconds after it went to sleep (#323). On battery the 10 minute check
-during sleep stays.
+online, so a PC on the mains woke up seconds after it went to sleep (#323). On battery it checks the level once an
+hour during sleep instead of every 10 minutes, since every resume from S3 spins a hard disk up again (#593); the
+doze maintenance windows read it too.
 A PC on the mains never shuts down for a low battery: a worn out battery that reads 0% and not charging
 only shows the level (BatteryService, #284). The HAL has its own sepolicy for `/sys/class/power_supply`.
 

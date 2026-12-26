@@ -55,6 +55,7 @@ namespace {
 constexpr char kInstanceName[] = "default";
 constexpr char kPowerSupplies[] = "/sys/class/power_supply";
 constexpr time_t kAwakeReadSeconds = 60;
+constexpr int kSleepBatteryCheckSeconds = 60 * 60;
 
 std::string readText(const std::string& path) {
     std::string text;
@@ -326,8 +327,13 @@ int main() {
     // HealthLoop's wake alarm (CLOCK_BOOTTIME_ALARM) fires every periodic_chores_interval_fast,
     // 60 s, while a charger is online, so a PC on AC never slept longer than that (#323). On AC
     // there is no battery to watch during sleep, and readings while awake come from our own
-    // monotonic timer in OnInit. -1 disarms the alarm on AC; the battery interval stays.
+    // monotonic timer in OnInit. -1 disarms the alarm on AC.
     config->periodic_chores_interval_fast = -1;
+    // On battery the alarm fired every periodic_chores_interval_slow, 10 minutes, and every
+    // resume from S3 spins a hard disk up again: a Latitude E6430 with the lid closed did it
+    // every few minutes (#593). An hour still catches a battery that runs low during sleep, and
+    // each doze maintenance window (1, 2, 4, 6 hours apart) reads it too.
+    config->periodic_chores_interval_slow = kSleepBatteryCheckSeconds;
     auto binder = ndk::SharedRefBase::make<PcHealth>(kInstanceName, std::move(config));
     LOG(INFO) << "Starting health HAL.";
     auto loop = std::make_shared<HalHealthLoop>(binder, binder);
