@@ -1,0 +1,48 @@
+# Waydroid container init rules (androidboot.hardware=waydroid).
+# Targets Waydroid 1.4+ standard binderfs nodes: /dev/binder, /dev/vndbinder, /dev/hwbinder.
+
+on early-init
+    # Use memfd for shared memory (no ashmem on mainline Linux kernels).
+    setprop sys.use_memfd true
+    # Disable Ctrl+Alt+Delete reboot handling inside the container.
+    write /proc/sys/kernel/ctrl-alt-del 0
+    # Default desktop density; host properties can override it.
+    setprop ro.sf.lcd_density ${ro.boot.lcd_density:-160}
+    # Keep ARM translation code cache within 32-bit MAP_32BIT limits.
+    setprop berberis.mode heavy-optimize
+
+on fs
+    # The host LXC runtime mounts system, vendor, and /data before init starts.
+    setprop ro.crypto.state unsupported
+    setprop ro.crypto.type none
+    trigger nonencrypted
+
+on post-fs
+    # KVM detection for AVF (non-protected VMs only when host exposes /dev/kvm).
+    setprop ro.boot.hypervisor.protected_vm.supported false
+    exec_start pc-hypervisor
+
+on property:vendor.pc.kvm=true
+    setprop ro.boot.hypervisor.vm.supported true
+    setprop hypervisor.memory_reclaim.supported true
+
+on post-fs-data
+    mkdir /data/icons 0775 system system
+    mkdir /data/waydroid_tmp 0755 host system
+    mkdir /data/vendor/wifi 0771 wifi wifi
+    mkdir /data/vendor/wifi/wpa 0770 wifi wifi
+    mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+
+on boot
+    chmod 0755 /sys/kernel/debug
+    chmod 0755 /sys/kernel/debug/tracing
+
+service pc-hypervisor /vendor/bin/pc-hypervisor.sh
+    user system
+    group system
+    oneshot
+    disabled
+
+# Multi-window mode: bind-hide pc.xml when Waydroid runs apps in host windows.
+on property:persist.waydroid.multi_windows=true
+    mount none /system/etc/hidden_xml/pc.xml /system/etc/permissions/pc.xml ro bind

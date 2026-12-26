@@ -1,0 +1,9 @@
+# Waydroid vendor binaries and HAL libraries.
+/(vendor|system/vendor)/bin/waydroid-init u:object_r:waydroid_init_exec:s0
+/(vendor|system/vendor)/bin/hw/vendor\.waydroid\.task@1\.0-service u:object_r:hal_waydroid_task_exec:s0
+/(vendor|system/vendor)/lib(64)?/hw/hwcomposer\.waydroid\.so u:object_r:same_process_hal_file:s0
+
+# Standard Waydroid 1.4+ binderfs nodes.
+/dev/binder u:object_r:binder_device:s0
+/dev/vndbinder u:object_r:vndbinder_device:s0
+/dev/hwbinder u:object_r:hwbinder_device:s0

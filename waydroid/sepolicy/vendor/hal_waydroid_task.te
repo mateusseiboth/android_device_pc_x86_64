@@ -1,0 +1,6 @@
+# Enforcing-clean domain for vendor.waydroid.task@1.0-service.
+type hal_waydroid_task, domain;
+type hal_waydroid_task_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(hal_waydroid_task)
+hwbinder_use(hal_waydroid_task)
