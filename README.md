@@ -423,7 +423,7 @@ The format, the checks pc-installd runs and the app protocol are in [docs/UPDATE
                       media.txt with the video decoders' lines);
                       after a kernel panic, the crashed boot's pstore/ holds its last kernel messages
                       (efi_pstore is on; the next boot copies it and frees the firmware's variables);
-                      acpi/ holds the firmware's DSDT and SSDTs
+                      acpi/ holds the firmware's DSDT, SSDTs and NHLT
 ```
 
 On UEFI the installer puts shim, MokManager and GRUB in `EFI/LineageOS/` on the ESP (`shimx64.efi`,
@@ -829,7 +829,8 @@ E41-25, #435), and this kernel has no hung task detector: `pc-init`, which copie
 boot the kernel stack of every ueventd thread (where each `finit_module` waits), SysRq `w` (the tasks blocked in D
 state) and SysRq `l` (what each CPU runs) into `kernel.txt`. On the live ISO the logs go to a folder on the stick's partition.
 `pc-bootlog.sh` also copies the firmware's ACPI tables that describe the devices (the DSDT and every SSDT, dynamic ones
-as `dynamic_ssdtN.dat`) to `metadata/pc-logs/acpi/` at each start, named as `acpidump -b` names them (`dsdt.dat`,
+as `dynamic_ssdtN.dat`, and the NHLT, `nhlt.dat`, which says on which PDM controller an Intel DSP's digital microphones are,
+#597) to `metadata/pc-logs/acpi/` at each start, named as `acpidump -b` names them (`dsdt.dat`,
 `ssdt1.dat`), so `iasl -d` decompiles them; Diagnostics puts them in its zip unchanged (`acpi/`). Only root can read
 `/sys/firmware/acpi/tables`, and other tables are left out (MSDM holds a Windows key). A sleep that hangs is traced
 with the sleep trace (see "Sleep trace").

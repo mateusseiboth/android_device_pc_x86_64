@@ -30,13 +30,15 @@ save_pstore() {
 # The firmware's ACPI tables that describe the devices, the DSDT and every SSDT (dynamic ones too, loaded at boot),
 # for sleep and wake bugs inside the firmware's methods (#326: _PS0 of a MacBook's USB controller ran into its loop
 # timeout). They are named the way `acpidump -b` names them, so `iasl -d dsdt.dat` reads them, and the Diagnostics zip
-# carries them unchanged. Only these: other tables hold nothing about the devices, and MSDM holds a Windows key.
+# carries them unchanged. The NHLT too: it describes an Intel DSP's audio endpoints, which digital microphones there are and
+# on which PDM controller, and which I2S links (#597: a laptop whose SOF DMIC recorded nothing). Only these: other tables
+# hold nothing about the devices, and MSDM holds a Windows key.
 save_acpi_tables() {
 	tables=/sys/firmware/acpi/tables
 	acpi=$dir/acpi
 	rm -rf "$acpi"
 	mkdir -p "$acpi" || return 0
-	for table in "$tables"/DSDT "$tables"/SSDT* "$tables"/dynamic/SSDT*; do
+	for table in "$tables"/DSDT "$tables"/SSDT* "$tables"/dynamic/SSDT* "$tables"/NHLT*; do
 		[ -f "$table" ] || continue
 		name=${table#"$tables"/}
 		cp "$table" "$acpi/$(echo "$name" | tr 'A-Z/' 'a-z_').dat"
