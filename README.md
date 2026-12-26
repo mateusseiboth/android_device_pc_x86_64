@@ -3674,6 +3674,12 @@ The ISO also boots as a file on a multiboot stick. In Ventoy's normal mode pc-in
 boots the folder inside. Loaders that boot ISOs through `boot/grub/loopback.cfg` (Ventoy's GRUB2 mode,
 Super GRUB2 and the like) pass `iso-scan/filename=${iso_path}` instead, naming the file directly.
 
+A live boot looks at removable disks (USB, SD, optical) first, and at the computer's own disks only when none of
+them holds the ISO. While a USB storage interface has no disk below it yet (usb-storage scans a new stick a second
+after it appears), pc-init waits for it, up to 10 seconds. Before this, a copy of the ISO kept on the internal disk
+(a Downloads folder) could be found before the Ventoy stick had attached, the live system ran from that disk and the
+installer kept the whole disk out of reach (#597).
+
 Ventoy 1.1.19 takes a kernel whose version text holds `android.google` (our clang's URL) for Android-x86 and runs
 `sed -i` on `/init` to add a line after its first one. That broke a binary `/init` (`/init: not found`, `sh` exits
 127, in normal and GRUB2 mode). The initrd's `/init` is now a one-line script (`#!/pc-init`) and the static binary
