@@ -139,6 +139,8 @@ move_to_card0() {
     done
     echo "${analog_device##*/}" > "$analog_driver/bind"
     wait_for_card0
+    # A machine driver that cannot bind twice leaves no card (#632: acp3x-es83xx kept its GPIOs, kernel/patches/0103).
+    ls -d "$analog_device"/sound/card* >/dev/null 2>&1 || log "${analog_device##*/} has no card after binding again"
     for other in $others; do
         echo "${other#*:}" > "${other%%:*}"
     done
