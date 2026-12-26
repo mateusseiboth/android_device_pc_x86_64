@@ -2498,7 +2498,9 @@ Notes:
 - **Hyper-V** (#202, Generation 1 and 2): `kernel/config.d/hyperv.config` builds in VMBus, the SCSI storage driver
   (the DVD of a Generation 2 VM is a VMBus SCSI disk, so `pc-init` finds the ISO), the network, keyboard and mouse
   drivers, the heartbeat/shutdown/time services, the memory balloon, vsock and `hyperv_drm` (the display; the old
-  `hyperv_fb` no longer exists in the kernel). The VM has no GPU and `hyperv_drm` is a plain KMS device without 3D,
+  `hyperv_fb` no longer exists in the kernel). The mouse (`hid-hyperv`, "Microsoft Vmbus HID-compliant Mouse") is
+  an absolute pointing device without `BTN_TOUCH`, which Android dropped, so only the keyboard worked (#594): like
+  QEMU's tablets it gets `touch/idc/QEMU_Tablet.idc` under its name, and a click is a touch at the pointer's position. The VM has no GPU and `hyperv_drm` is a plain KMS device without 3D,
   so it lands on the same software path as safe graphics without any boot option (see [Software
   graphics](#software-graphics)). Generation 2 also needs Secure Boot off or the "Microsoft UEFI Certificate
   Authority" template. Up to 20261208-1904 SurfaceFlinger aborted in a loop and the screen stayed black, and the

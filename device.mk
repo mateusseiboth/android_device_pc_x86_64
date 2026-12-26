@@ -398,11 +398,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml
 
 # Touch input configuration (touch/idc): libgestures reads gestureProp.* from the device's IDC file,
-# and QEMU's absolute pointing devices (usb-tablet, virtio-tablet-pci) become touch screens through
-# touch.emulateTouch (patches/frameworks/native). Install the QEMU file under every name Android can
-# see: the current and old USB product names, the virtio name, and the virtio vendor/product ID
-# (Vendor/Product alone cannot name the USB tablet: QEMU's mouse, tablet and keyboard share
-# 0627:0001).
+# and the absolute pointing devices of virtual machines (QEMU's usb-tablet and virtio-tablet-pci,
+# Hyper-V's synthetic mouse) become touch screens through touch.emulateTouch
+# (patches/frameworks/native). Install that file under every name Android can see: the current and
+# old QEMU USB product names, the virtio name, the virtio vendor/product ID (Vendor/Product alone
+# cannot name the USB tablet: QEMU's mouse, tablet and keyboard share 0627:0001), and the name
+# hid-hyperv gives its mouse (#594; its vendor/product come from the host).
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/Vendor_04f3_Product_009a.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_04f3_Product_009a.idc \
     device/pc/pc_x86_64/touch/idc/Vendor_04f3_Product_0094.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_04f3_Product_0094.idc \
@@ -415,7 +416,8 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_USB_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_QEMU_USB_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_Virtio_Tablet.idc \
-    device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0627_Product_0003.idc
+    device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0627_Product_0003.idc \
+    device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Microsoft_Vmbus_HID-compliant_Mouse.idc
 
 # Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/).
 PRODUCT_COPY_FILES += \
