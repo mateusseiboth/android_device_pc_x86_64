@@ -124,9 +124,19 @@ void Controller::startBoost() {
     LOG(INFO) << "boost on";
     boosting_ = true;
     boostsStarted_++;
-    // The performance profile's EPP, on AC's side of a hybrid CPU: this is for responsiveness.
-    applyEpp(Profile::kPerformance, false);
+    applyEpp(boostProfile(), false);
     updateEppBoost();
+}
+
+// The profile whose AC values a boost applies: the performance profile's, for responsiveness, except
+// in the balanced profile on battery, where it is the balanced profile's on AC, one step above its
+// battery values. Touch, animations and hint sessions keep a boost on most of the time something
+// moves on the screen: a Surface Pro 6 on battery was boosted 55% of the time, its cores on the
+// performance EPP, and drew about 17 W (#466).
+Profile Controller::boostProfile() const {
+    const bool balancedOnBattery =
+            appliedProfile_ == Profile::kBalanced && appliedOnBattery_.value_or(false);
+    return balancedOnBattery ? Profile::kBalanced : Profile::kPerformance;
 }
 
 void Controller::endBoost() {
@@ -176,7 +186,7 @@ bool Controller::updateProfile(bool force) {
     appliedProfile_ = target;
     appliedOnBattery_ = onBattery;
     // A boost in progress stays on top of the new profile, unless this one does not boost.
-    if (boosting_ && profileBoosts(target)) applyEpp(Profile::kPerformance, false);
+    if (boosting_ && profileBoosts(target)) applyEpp(boostProfile(), false);
     return true;
 }
 
