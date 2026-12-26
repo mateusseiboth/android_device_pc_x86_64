@@ -1052,6 +1052,14 @@ path powered for 5 s after the PCM closes, and the audio HAL closes it as soon a
 in those 5 s played with the amplifier off. The kernel patch `0081` turns it back on when playback starts while the path
 is still powered, after the same 70 ms the driver waits on power up.
 
+AMD Renoir laptops with an ES8336 on the ACP (`acp3x-es83xx`, the Huawei MateBooks with Ryzen, such as the MateBook 14
+KLVL-WXX9, #632) had only the HDMI card. The GPU's HDMI controller took card 0, so `pc-audio.sh` bound the ES8336 card again
+to make it card 0, and the second bind failed: the machine driver never gave back the speaker and headphone enable GPIOs
+it took from the codec ("could not get speakers-enable GPIO", "devm_snd_soc_register_card(acp3x-es83xx) failed: -16"),
+nor the jack ("Unbalanced enable for IRQ"). The kernel patch `0103` gives its link an exit that takes the jack back,
+puts both GPIOs and drops the ACPI GPIO mapping, so the card comes back as card 0. `pc-audio.sh` now logs a card that
+does not come back after it binds it again.
+
 The same race hit legacy HD Audio (`snd_hda_intel`) once that HDMI codec driver loaded early: on a Dell Precision 3560
 (Tiger Lake, Realtek ALC3204, #506) i915 bound the controller while apexd-bootstrap was still running (it took 2.3 s on
 the first starts after an update), the HDMI codec bound, the Realtek codec's request failed, and the kernel kept the
