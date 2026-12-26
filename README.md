@@ -446,6 +446,13 @@ there. The installer makes it, and pc-init makes it on the first boot of an inst
 `persist/metadata.pcx` in the initrd; when that fails, `/metadata` is RAM for that boot). `metadata/pc-logs` and
 `metadata/pc-firmware` stay in the folder, bound into it, and `metadata/pc-encrypt` is copied in.
 
+pc-init looks for the folder on every disk 60 times, a second apart. When no disk holds it, the last lines
+before "install folder not found on any disk" list what the kernel found: each disk (`disk sda: internal disk
+<model>, <size>`, a stick shows as `USB stick`), each USB device that is not a hub (`USB device 2-1.2:
+<vendor>:<product> <name>`, with `, storage, driver usb-storage` or `, storage, no driver` for a mass storage
+device) and the number of USB buses. So a photo of that screen tells a stick the kernel never saw from one it
+saw only as a USB device (#574).
+
 ### Persistent live USB
 
 The GRUB entry **LineageOS (persistent: keep data on the USB stick)** keeps apps, settings and files on the
