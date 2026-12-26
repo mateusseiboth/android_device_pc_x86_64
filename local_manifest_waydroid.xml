@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Waydroid addon manifest for LineageOS 24.0 (on top of local_manifest.xml).
+     Pulls upstream Waydroid HALs, vendor config, and init helpers without replacing
+     this repo's Mesa3D (aospext), minigbm_gbm_mesa, or VA-API (cros-codecs) stack. -->
+<manifest>
+  <remote name="waydroid" fetch="https://github.com/waydroid" />
+
+  <!-- Waydroid hardware HALs: hwcomposer.waydroid, display/window/task/clipboard interfaces. -->
+  <project path="hardware/waydroid" name="android_hardware_waydroid" remote="waydroid" revision="dev/lineage-23.2" clone-depth="1" />
+
+  <!-- Waydroid runtime vendor config (hosthals.xml, hostaidls.conf, waydroid.prop). -->
+  <project path="vendor/extra" name="android_vendor_waydroid" remote="waydroid" revision="dev/lineage-23.2" clone-depth="1" />
+
+  <!-- Waydroid pre-init and init helpers (binderfs setup, GPU detection, prop overrides). -->
+  <project path="vendor/extra/init" name="android_vendor_waydroid_init" remote="waydroid" revision="dev/lineage-23.2" clone-depth="1" />
+</manifest>
