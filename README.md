@@ -1912,7 +1912,12 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   black level that takes too much. A white sheet in daylight came out neutral, and only dim scenes were green:
   libcamera 0.8's IPU3 white balance counted frames with 10 or fewer bright enough zones as valid, ran the grey
   world on zero means and pulled its gains back to 1.0, the sensor's raw green. `camera/libcamera/patches/0014`
-  marks those frames invalid, so the last gains stay, as the IPU3 IPA did before it moved to libipa.
+  marks those frames invalid, so the last gains stay, as the IPU3 IPA did before it moved to libipa. A dim room
+  still came out green on 20261225-1604: every configuration (each time the camera opens, and the camera app's
+  reconfiguration for a photo) started again from unity gains, as the uncalibrated tuning file has no colour
+  gains curve, and with no zone bright enough they stayed there. `0016` starts each configuration from the
+  camera's last estimate, and when fewer than 11 zones reach 16 of 255 runs the grey world on the zones down to
+  4 of 255 (logged as "(dim)") before keeping the gains.
   The Dell Latitude 5175 (#510, not tested yet) has a front OmniVision OV5670 (`INT3479`) and a rear OV8858
   (`INT3477`) behind a TPS68470. Its board data (`kernel/patches/0087`) is the Latitude 5285's, from
   [Thierry Chatard's series](https://lkml.iu.edu/2604.3/02094.html) (v6, tested there with both cameras); `0083`
