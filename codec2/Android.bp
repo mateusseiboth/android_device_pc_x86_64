@@ -56,13 +56,16 @@ cc_binary {
 
 // Decodes AV1 with the system's Codec2 decoder into an AImageReader, as Chrome does, and says whether
 // a picture changed while held (the AV1 check kit's "bq" mode, #472). Runs from the system, so the
-// whole path (BufferQueue, gralloc, the GPU's import) is the app's.
+// whole path (BufferQueue, gralloc, the GPU's import) is the app's. With "vk" each picture is read
+// through Vulkan's AHardwareBuffer import and a YCbCr conversion, as Chrome's GPU process does
+// (#472, #550), see vk_probe.
 cc_binary {
     name: "pc_av1_bq_try",
     system_ext_specific: true,
     srcs: [
         "bridge/tools/gl_probe.cpp",
         "bridge/tools/pc_av1_bq_try.cpp",
+        "bridge/tools/vk_probe.cpp",
     ],
     cflags: [
         "-Wall",
@@ -71,6 +74,7 @@ cc_binary {
     header_libs: [
         "gl_headers",
         "media_ndk_headers",
+        "vulkan_headers",
     ],
     shared_libs: [
         "libEGL",
@@ -79,6 +83,7 @@ cc_binary {
         "libcrypto",
         "libmediandk",
         "libnativewindow",
+        "libvulkan",
     ],
     enabled: false,
     arch: {
