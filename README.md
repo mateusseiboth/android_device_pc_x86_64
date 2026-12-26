@@ -1572,7 +1572,7 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   one of them they answer nothing, not even a Reset, until they are unplugged. Linux spots them and works
   around those commands, but the HAL uses an HCI user channel, which skips that, so the stack crashed on
   Read Default Erroneous Data Reporting at every start. The stack now spots the clones the same way and
-  treats those commands as unsupported (`patches/packages/modules/Bluetooth/0007`). `kernel/patches/0094`
+  treats those commands as unsupported (`patches/packages/modules/Bluetooth/0007`). `kernel/patches-on-surface/0007`
   lets the kernel's suspend cycle for these clones (without it their ACL data never arrives) also work
   when the dongle is plugged in while the PC runs
   ([#513](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/513), not confirmed yet).
