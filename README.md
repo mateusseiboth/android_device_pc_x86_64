@@ -3148,7 +3148,7 @@ pick, which still decides. External monitors get the extra rates in that list to
 their own, so they never switch by themselves.
 
 **Variable refresh rate** (#351). On a screen that can vary its refresh (the connector's `vrr_capable`, read again at
-every mode set because it comes from the EDID of what is plugged in), `drm_hwcomposer` sets the CRTC's `VRR_ENABLED`
+every mode set and screen on because it comes from the EDID of what is plugged in), `drm_hwcomposer` sets the CRTC's `VRR_ENABLED`
 while the mode is the fastest of its resolution: SurfaceFlinger has no rate to keep then, and the panel refreshes
 when a frame is ready, down to the bottom of its range when nothing changes (48 to 180 Hz on the ROG Flow Z13). A slower
 mode is one SurfaceFlinger picked for a video's frame rate, one of the `freesync_video` modes above: `VRR_ENABLED` goes
@@ -3156,7 +3156,11 @@ off in the same commit and the mode keeps its exact rate. The property is set on
 `persist.sys.pc.display.vrr=false` (the switch in Settings > Display, set by Settings through
 `pc_display_settings_prop`), or for a test with `setprop vendor.hwc.drm.vrr 0` (read every frame, `1` forces it on
 where the screen allows it, an empty value goes back). SurfaceFlinger still sees fixed modes: the HWC3 `vrrConfig`
-(frame rate categories instead of mode switches) is a later step.
+(frame rate categories instead of mode switches) is a later step. `VRR_ENABLED` is never on in a commit that sets a
+mode or turns the screen on or off: it goes off in a commit of its own while the screen is still lit, and the first frame
+after turns it back on (#486). amdgpu takes its vblank reference and holds Panel Replay off only when VRR goes from off
+to on on a lit screen, so VRR kept on across a suspend came back without them, and the panel lagged. The bottom of the
+range needs nothing from Android: amdgpu caps the vertical blank at the slowest rate of the range and repeats frames below it.
 
 ## To do
 
