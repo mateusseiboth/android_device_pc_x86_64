@@ -1,0 +1,39 @@
+From f45832943a339fd53ec6e51d52f9aa685b5dfa26 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 26 Dec 2026 11:45:30 -0400
+Subject: [PATCH] Android: build ntfsresize
+
+LineageOS for PCs shrinks Windows partitions from its installer and from
+Disks (pc-disksd), which run ntfsresize. Built like fsck.ntfs, against
+libntfs-3g.
+
+Change-Id: I728b6f1416ea88312abd7020bfd9b40eddb74198
+---
+ Android.bp | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/Android.bp b/Android.bp
+index aef32e0..2b09510 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -121,3 +121,17 @@ cc_binary {
+         "libntfs-3g",
+     ],
+ }
++
++cc_binary {
++    name: "ntfsresize",
++    defaults: ["ntfs-3g_defaults"],
++
++    srcs: [
++        "ntfsprogs/ntfsresize.c",
++        "ntfsprogs/utils.c",
++    ],
++    shared_libs: [
++        "libfuse-lite",
++        "libntfs-3g",
++    ],
++}
+-- 
+2.56.1
+
