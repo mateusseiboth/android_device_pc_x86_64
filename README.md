@@ -55,7 +55,9 @@ buffers for VMware, a fix to the default Bluetooth HAL, which spun on short rfki
 and flooded logcat (Realtek RTL8852BU), the audio HAL opening the built-in microphone's PCM on SOF cards
 (Surface Pro 7), inputflinger counting a Surface Type Cover as an alphabetic keyboard, and linkerconfig
 letting the system namespace load from `/system/${LIB}/arm`, where Houdini keeps its helper for 32-bit ARM
-apps (see [ARM apps](#arm-apps)).
+apps (see [ARM apps](#arm-apps)), and ANGLE ignoring a texture unit at or above
+`GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS` in a context without error checking (`EGL_CONTEXT_OPENGL_NO_ERROR_KHR`)
+instead of writing past its per-unit arrays, which crashed Genshin Impact on high environment quality (#561).
 MediaProvider's FUSE daemon (`patches/packages/providers/MediaProvider`) sees what the Linux containers change in
 the storage: they write `/data/media/<userId>` through their own mount, past FUSE, and with lookups and
 attributes kept forever and a writeback cache, Files and every other app kept a file's old size, date and contents
