@@ -13,6 +13,10 @@
 # SHA-256 before it is installed and again at every start. Every step goes to logcat (logcat -s pc-bt-firmware).
 # After a download the controller is re-enumerated once so btusb asks for the patch again. Once per controller and boot
 # (marker in /dev, a tmpfs), so a patch the controller rejects cannot loop.
+# A controller on a UART (hci_uart, a tablet's) has no id of its own: the kernel asks for the chip's plain name
+# (brcm/BCM4356A2.hcd), and the patch is the board's (its crystal and wiring). Its line names the board as brcmfmac does,
+# "dmi:" and the DMI vendor and product with an underscore for each space, and the controller is bound again to
+# hci_uart_bcm instead of re-enumerated.
 CACERTS=/system/etc/security/cacerts
 store=/metadata/pc-firmware/btfw
 target=/vendor/firmware/brcm
@@ -24,9 +28,12 @@ mode=${1:-apply}
 # commit, 41531 bytes.
 # BCM43142A0-0a5c-216d.hcd: HP 250 G4 (#516), build 0329, same commit, 29618 bytes. Without it the ROM code times out on
 # Read Local Supported Features (0x1003), hci0 never finishes its setup and the Bluetooth switch stays greyed out.
+# BCM4356A2.hcd on dmi:Xiaomi_Inc-Mipad2: the Xiaomi Mi Pad 2's UART BCM4356A2 (#579), "BCM4356 37.4MHz Xiaomi A3-0084",
+# from xiaomi-latte-dev/docs (fix_file) at the pinned commit, 64031 bytes. Without it the chip stays on its ROM code.
 TABLE='
 0a5c:6420 BCM4356A2-0a5c-6420.hcd https://raw.githubusercontent.com/winterheart/broadcom-bt-firmware/f326999656515a0749258dfefb7cc6731e9933d5/brcm/BCM4356A2-0a5c-6420.hcd 1de8298472cc7fa7b794b51fb639d309bbcaf0082c6fa1fea3fa62713098f65a
 0a5c:216d BCM43142A0-0a5c-216d.hcd https://raw.githubusercontent.com/winterheart/broadcom-bt-firmware/f326999656515a0749258dfefb7cc6731e9933d5/brcm/BCM43142A0-0a5c-216d.hcd 9ac1e0fac850eec21cda47977858039ffc774d0cfffc6688093a722efc5a3ec0
+dmi:Xiaomi_Inc-Mipad2 BCM4356A2.hcd https://raw.githubusercontent.com/xiaomi-latte-dev/docs/c0c672d128e4e0dac497b4af7b40fea64df6ec19/fix_file/BCM4356A2.hcd a0043d2b08feca9541c72ddff7a14bd4a8811151aa0a1a19df575019cf608ca6
 '
 
 note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/null; }
@@ -37,6 +44,29 @@ usb_device() {
         [ "$(cat "$dev/idVendor" 2> /dev/null):$(cat "$dev/idProduct" 2> /dev/null)" = "$1" ] && { echo "$dev"; return 0; }
     done
     return 1
+}
+
+# The board as brcmfmac names it: DMI vendor-product, an underscore for each space.
+board_name() {
+    echo "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)-$(cat /sys/class/dmi/id/product_name 2> /dev/null)" | tr ' ' _
+}
+
+# has_controller KEY: the PC has the controller of a line (a USB id, or dmi:<board>).
+has_controller() {
+    case "$1" in
+        dmi:*) [ "$(board_name)" = "${1#dmi:}" ] ;;
+        *) usb_device "$1" > /dev/null ;;
+    esac
+}
+
+# Binds the UART controllers hci_uart_bcm drives again, so btbcm asks for the patch again.
+rebind_uart() {
+    driver=/sys/bus/serial/drivers/hci_uart_bcm
+    for dev in "$driver"/serial*; do
+        [ -e "$dev" ] || continue
+        name=${dev##*/}
+        echo "$name" > "$driver/unbind" && echo "$name" > "$driver/bind" || note "$name: cannot bind it again"
+    done
 }
 
 is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
@@ -81,6 +111,14 @@ install() {
     is_bound "$1" || mount -o bind,ro "$store/$1" "$target/$1" || { note "$1: cannot bind it"; return 1; }
     marker=/dev/pc-bt-firmware-$(echo "$2" | tr : -)
     [ -e "$marker" ] && return 0
+    case "$2" in
+        dmi:*)
+            : > "$marker"
+            note "$1: patch in place, binding the UART controller again"
+            rebind_uart
+            return 0
+            ;;
+    esac
     dev=$(usb_device "$2") || return 0
     : > "$marker"
     note "$1: patch in place, re-enumerating $2"
@@ -94,7 +132,7 @@ printf '%s\n' "$TABLE" | {
     status=0
     while read -r ids name url hash; do
         [ -n "$ids" ] || continue
-        usb_device "$ids" > /dev/null || continue
+        has_controller "$ids" || continue
         is_valid "$store/$name" "$hash" || rm -f "$store/$name"
         if [ ! -f "$store/$name" ]; then
             [ "$mode" = download ] || continue

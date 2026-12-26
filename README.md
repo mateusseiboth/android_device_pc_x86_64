@@ -1719,6 +1719,14 @@ from the RTC until it syncs, as does the next boot (its clock comes from the RTC
   download the controller is re-enumerated once (`authorized` 0 then 1) so btusb loads the patch without a reboot; a
   marker in `/dev` allows one re-enumeration per boot. `persist.vendor.pc.btfw.download=0` turns the download off; log:
   `logcat -s pc-bt-firmware`. Another PID's patch must not stand in for it: the 13d3:3485 one hangs this controller.
+  A controller on a UART (`hci_uart_bcm`, tablets) has no id, the kernel asks for the chip's plain name and the patch is
+  the board's (crystal, wiring), so its line names the board as brcmfmac does, `dmi:` plus DMI vendor-product with an
+  underscore for each space, and the controller is bound again to `hci_uart_bcm` instead of re-enumerated. The Xiaomi Mi
+  Pad 2's BCM4356A2 (#579) takes `BCM4356A2.hcd` ("BCM4356 37.4MHz Xiaomi A3-0084", 64031 bytes, sha256
+  `a0043d2b08feca9541c72ddff7a14bd4a8811151aa0a1a19df575019cf608ca6`) from
+  [xiaomi-latte-dev/docs](https://github.com/xiaomi-latte-dev/docs) at commit
+  `c0c672d128e4e0dac497b4af7b40fea64df6ec19`. Its placeholder `brcm/BCM4356A2.hcd` stays empty on every other PC, and
+  the kernel refuses an empty file as it does a missing one.
   A new entry means a new line in the table and a new placeholder in `device.mk`.
 
   **Touchscreen firmware of the Mobile Demand Flex10A (#294).** Its Silead GSL3680 (ACPI `MSSL1680:00`) needs a firmware

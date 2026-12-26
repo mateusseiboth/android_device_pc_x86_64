@@ -179,11 +179,14 @@ PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
 
 # Bluetooth patches that are not ours to ship (Broadcom's WIDCOMM license forbids redistribution): pc-bt-firmware.sh
 # downloads them on the PC and binds each over an empty placeholder here, where the kernel looks. One placeholder per
-# line of the script's table (#322: BCM4356A2, USB 0a5c:6420; #516: BCM43142A0, USB 0a5c:216d).
+# line of the script's table (#322: BCM4356A2, USB 0a5c:6420; #516: BCM43142A0, USB 0a5c:216d; #579: the Mi Pad 2's
+# BCM4356A2 on a UART, which the kernel asks for by the chip's plain name). A PC with no line for it finds the placeholder
+# empty, and the kernel refuses an empty file as it does a missing one.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-bt-firmware.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-bt-firmware.sh \
     device/pc/pc_x86_64/bluetooth/firmware/placeholder/BCM4356A2-0a5c-6420.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4356A2-0a5c-6420.hcd \
-    device/pc/pc_x86_64/bluetooth/firmware/placeholder/BCM43142A0-0a5c-216d.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM43142A0-0a5c-216d.hcd
+    device/pc/pc_x86_64/bluetooth/firmware/placeholder/BCM43142A0-0a5c-216d.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM43142A0-0a5c-216d.hcd \
+    device/pc/pc_x86_64/bluetooth/firmware/placeholder/BCM4356A2.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4356A2.hcd
 
 # The Mobile Demand Flex10A's touchscreen firmware (#294) is made from the maker's own driver package, so it is not shipped:
 # pc-touch-firmware.sh downloads and converts it on that PC and binds it over this empty placeholder.
