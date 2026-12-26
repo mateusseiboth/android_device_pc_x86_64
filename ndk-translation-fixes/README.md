@@ -1,9 +1,11 @@
 # libndk_translation 37.2 r08 fixes
 
-Byte patches for three bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
+Byte patches for four bugs in Google's arm64 translator (`libndk_translation.so` 37.2 r08,
 BuildId `2ca17db7f675b311f11c4b13525c6b0e`) and in its `libproxy_arm64_to_x86_64_*.so` libraries.
 Fixes 1 and 2 keep WordCraft (`ai.storyteller.wordcraft.android`, Rust) from crashing at start. Fix 3
 keeps apps that run shell commands from arm64 code (Where Winds Meet, #526) from aborting hours later.
+Fix 4 keeps arm64 seccomp filters, such as the one of Chromium's renderer sandbox, away from the host kernel
+(found while looking at #601).
 The binaries are proprietary and never go into git: this folder only holds the patcher, its table
 and the generator that made the table.
 
@@ -110,12 +112,50 @@ itself), and destroys the `GuestThread`, as the failed-clone path does. Other cl
   `GuestThreadMap::GetInstance`, `FindThread`, `RemoveThread` and `GuestThread::Destroy` through their
   PLT entries, with all signals still blocked by the function.
 
+## Fix 4: guest seccomp reaches the host (`guest-seccomp`)
+
+`RunGuestSyscallImpl` passes arm64 `__NR_seccomp` (277) straight to the host as x86_64 `__NR_seccomp` (317),
+with the guest's BPF program. A guest filter is written for arm64: it checks `AUDIT_ARCH_AARCH64` and arm64
+syscall numbers, but the host kernel runs it on every x86_64 syscall of the process, the translator's own
+included. `PrctlForGuest` (open source in `kernel_api/sys_prctl_emulation.cc`) does the same for
+`prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER)` after rewriting every jump constant as a syscall number
+(`TODO(b/110423578)`), which also breaks the architecture and argument tests.
+
+Chromium's renderer probes `seccomp(SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, NULL)`, gets `EFAULT`
+(supported) and installs its arm64 policy. Its first test, the architecture, fails on the host for every
+syscall, so from then on every syscall of the renderer, the translator's included, traps with `SIGSYS`
+and the renderer cannot survive.
+
+The fix answers like a kernel without `CONFIG_SECCOMP`, as our Berberis fork
+(`android_frameworks_libs_binary_translation`, branch `lineage-next`) does in source:
+
+- `seccomp()` with `SECCOMP_SET_MODE_STRICT` (0) or `SECCOMP_SET_MODE_FILTER` (1) fails with `EINVAL`. Strict
+  mode is refused too, since it would kill the translator on its next `mmap` or `exit_group`. QEMU's
+  linux-user refuses `PR_SET_SECCOMP` the same way.
+- `SECCOMP_GET_ACTION_AVAIL`, `SECCOMP_GET_NOTIF_SIZES` and any other operation still reach the host. They do
+  not depend on the architecture.
+- `prctl(PR_SET_SECCOMP, any mode)` fails with `EINVAL`.
+
+Chromium's `SandboxBPF` treats `EINVAL` from the probe as "no seccomp-bpf", logs `Seccomp support should be
+present, but detection failed. Continuing without Seccomp-BPF.` and keeps its other sandbox layers. The LG
+probe it runs first (`seccomp(0, 0xf7a46a5c, NULL)`) still gets `-1`.
+
+- **seccomp:** the case at `0x7cd129` (`mov $317,%edi; jmp <syscall tail>`) becomes `jmp` to a cave and
+  `nop`s. The cave tests the operation in `%esi`, calls `__errno@plt`, stores `EINVAL`, returns `-1` through
+  the function's own epilogue, and for other operations runs the original two instructions. 7 pieces in
+  the `int3` padding near `RunGuestSyscallImpl`, chained by `jmp rel32`. Only jump table index 277 reaches
+  `0x7cd129`.
+- **prctl:** at `0x7cffdf`, after `arg2` is saved, `PR_SET_SECCOMP` sets `errno` to `EINVAL` and returns `-1`
+  through the function's epilogue instead of walking the filter. Other options still go to
+  `0x7d00e0`, which calls the host `prctl`. The bytes it overwrites belonged to the filter walk, which
+  nothing reaches any more.
+
 ## Every patch
 
 ### `libndk_translation.so`
 
 In: `0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24`  
-Out: `484373e8d7a6c8e5ee9b44d786907bc12e436f83616365bf2a4ac10c88b70af1`
+Out: `3f902addbb508fff0c03398c7ecb6a350c8cc984c1a119806e0132ed455fa825`
 
 | Offset | Old bytes | New bytes | What |
 |---|---|---|---|
@@ -266,6 +306,15 @@ Out: `484373e8d7a6c8e5ee9b44d786907bc12e436f83616365bf2a4ac10c88b70af1`
 | `0x3c9a34` | `cccccccccccccccccccc` | `e8971f4100e9d5000000` | cave for the CloneGuestThread vfork child cleanup |
 | `0x3c9b13` | `cccccccccccccccccccccccccc` | `4889c7e8751c4100e973e5ffff` | cave for the CloneGuestThread vfork child cleanup |
 | `0x45945f` | `48d3ea` | `d3ea90` | InsnFolding::NewInsnFromTwoImmediatesOperation, case Shrl: shr %cl,%rdx -> shr %cl,%edx |
+| `0x7cc2d4` | `cccccccccccccccccccc` | `bf3d010000e979170000` | cave for the guest seccomp EINVAL |
+| `0x7cc492` | `cccccccccccccccccccccccc` | `4883c4085b5dc3e936feffff` | cave for the guest seccomp EINVAL |
+| `0x7cc704` | `cccccccccccccccccccc` | `e867e90000e926150000` | cave for the guest seccomp EINVAL |
+| `0x7cc854` | `cccccccccccccccccccccc` | `0f877afaffffe9a5feffff` | cave for the guest seccomp EINVAL |
+| `0x7cc924` | `cccccccccccccccc` | `83fe01e928ffffff` | cave for the guest seccomp EINVAL |
+| `0x7cd129` | `bf3d010000e924090000` | `e9f6f7ffff9090909090` | RunGuestSyscallImpl: guest seccomp SET_MODE_STRICT/FILTER fails with EINVAL |
+| `0x7cdc34` | `cccccccccccccccccccccc` | `c70016000000e975010000` | cave for the guest seccomp EINVAL |
+| `0x7cddb4` | `cccccccccccccccccccccccc` | `48c7c0ffffffffe9d2e6ffff` | cave for the guest seccomp EINVAL |
+| `0x7cffdf` | `83ff160f95c0488975c84883fe020f95c108c10f85e80000000fb7036685c00f84dc0000004531ed48895db0` | `488975c883ff160f85f4000000e87fb00000c70016000000b8ffffffff4883c4285b415c415d415e415f5dc3` | PrctlForGuest: PR_SET_SECCOMP fails with EINVAL |
 
 ### `libproxy_arm64_to_x86_64_libEGL.so`
 
