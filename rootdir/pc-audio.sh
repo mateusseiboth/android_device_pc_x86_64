@@ -90,11 +90,15 @@ wait_for_cards() {
 # A SoundWire laptop (SOF) gets its card last: the machine driver (snd-soc-sof-sdw) is loaded after the
 # SoundWire codecs', seconds after the controller, and no card exists before that (#162: it showed up one
 # second after this script had given up). A DSP controller that is bound with no card yet is waited for
-# (40 s at most).
+# (40 s at most). The card sits under the machine driver's device (0000:00:1f.3/skl_hda_dsp_generic/sound/card1),
+# never right under the controller, and ls fails when any of its paths is missing: asked for both at once, it
+# failed with the card there, and every SOF PC waited the whole 40 s, with a GPU's HDMI audio holding card 0
+# meanwhile (#552: no sound for the first 45 s on an ASUS Vivobook with an NVIDIA GPU). A path that ls prints
+# is a card.
 has_dsp_without_card() {
     for device in /sys/bus/pci/drivers/sof-audio-pci-*/0000:*; do
         [ -e "$device" ] || continue
-        ls -d "$device"/sound/card* "$device"/*/sound/card* >/dev/null 2>&1 || return 0
+        ls -d "$device"/sound/card* "$device"/*/sound/card* 2>/dev/null | grep -q . || return 0
     done
     return 1
 }

@@ -933,7 +933,11 @@ the DSP microphones' `Dmic0 Capture Switch`, which starts off on SOF cards (the 
 SoundWire laptops (SOF with Realtek RT711, RT1316 and RT714, such as the Dell Latitude 7320 Detachable, #162) get
 their sound card last: the machine driver loads seconds after the controller, once the codecs are in, and the card
 used to appear after `pc-audio.sh` had given up, so no level was ever set. The script now waits (40 s at most)
-for a bound SOF controller that has no card yet. The card has the headset jack ("Jack Out") on PCM 0 and the
+for a bound SOF controller that has no card yet. That check asked `ls` for the card right under the controller and
+under its machine driver at once, and `ls` fails when one of them is missing: the card is always under the machine
+driver, so every SOF PC waited the whole 40 s before its levels and PCMs were set, and on a laptop whose NVIDIA HDMI
+audio was card 0 meanwhile (an ASUS Vivobook K6502HC, #552) nothing played for the first 45 s. Each path ls prints
+now counts as the card. The card has the headset jack ("Jack Out") on PCM 0 and the
 speakers ("Speaker") on another PCM, while the audio HAL opens device 0: `pc-audio.sh` sets
 `vendor.audio.speaker.alsa` (`CARD_0_DEV_2`) and the audio HAL patch `0008` opens that PCM for the speaker output.
 `pc-mixer` also turns on the card's `Speaker Switch`, `Headphone Switch`, the amplifier's `DAC Switch` and the
