@@ -1,8 +1,50 @@
 {
  "libndk_translation.so": {
   "sha256_in": "0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24",
-  "sha256_out": "3f902addbb508fff0c03398c7ecb6a350c8cc984c1a119806e0132ed455fa825",
+  "sha256_out": "2b7e6732309cd9de822bbdaf18c87208f9008fae66c9e1e0ec9f0a3bf2c9730a",
   "patches": [
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3866434,
+    "old": "cccccccccccccccccccccc",
+    "new": "0f84642d0000e90b0f0000",
+    "what": "cave for the JNIEnv table check"
+   },
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3867492,
+    "old": "cccccccccccccccccccccc",
+    "new": "3905f6bf4800e9d3fbffff",
+    "what": "cave for the JNIEnv table check"
+   },
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3869348,
+    "old": "cccccccccccccccc",
+    "new": "8d4001e9b8f8ffff",
+    "what": "cave for the JNIEnv table check"
+   },
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3869845,
+    "old": "cccccccccccccccccc",
+    "new": "498b4500e906feffff",
+    "what": "cave for the JNIEnv table check"
+   },
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3870282,
+    "old": "8b0510b5480085c00f85541e0000",
+    "new": "e946feffff909090909090909090",
+    "what": "ToGuestJNIEnv: wrap again when env->functions is not the table last wrapped"
+   },
+   {
+    "fix": "jni-table-rewrap",
+    "offset": 3878050,
+    "old": "c705b496480001000000",
+    "new": "8d43018905b596480090",
+    "what": "ToGuestJNIEnv: remember the wrapped table (low half + 1) instead of 1"
+   },
    {
     "fix": "narrow-return",
     "offset": 3881873,

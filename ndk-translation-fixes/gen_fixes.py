@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds fixes.json: the byte patches for three bugs in libndk_translation 37.2 r08.
+"""Builds fixes.json: the byte patches for five bugs in libndk_translation 37.2 r08.
 
 Run it on the untouched binaries (it needs objdump):
 
@@ -24,6 +24,13 @@ Fix 4, guest-seccomp: the guest seccomp syscall went to the host with the guest'
 which traps every x86_64 syscall (Chromium's renderer sandbox, #601), and PrctlForGuest passed
 PR_SET_SECCOMP mode 2 on after rewriting jump constants. Both now fail with EINVAL, like a kernel
 without CONFIG_SECCOMP, as our Berberis fork does in source (build_guest_seccomp).
+
+Fix 5, jni-table-rewrap: ToGuestJNIEnv wraps the host JNIEnv function table only once per process.
+ART switches every thread to another table when its JNI id type changes. A child zygote (the
+app zygote of Chromium browsers) still has zygote's swapable ids, wraps that table while preloading,
+and its children move to the pointer-id table after the fork. Guest calls into that table then hit
+host code nobody wrapped and die in HandleNoExec (#601). The guard now holds the low half of the
+table it wrapped, so a new table gets wrapped too (build_jni_table_rewrap).
 """
 import hashlib
 import json
@@ -93,6 +100,15 @@ PRCTL_PASS = 0x7d00e0                                 # reloads the arguments an
 PRCTL_EPILOGUE = (0x7d00f4, '4883c4285b415c415d415e415f5d')
 PRCTL_END = 0x7d000d                                  # first branch target after the test (the log path)
 EINVAL = 22
+
+JNI_FUNCTION = 0x3b0e20                               # ToGuestJNIEnv, with WrapJNIEnv inlined
+JNI_GUARD = 0x83c360                                  # g_jni_env_wrapped (uint32, .bss)
+JNI_HOOK = 0x3b0e4a
+JNI_HOOK_OLD = '8b0510b5480085c00f85541e0000'         # mov g(%rip),%eax; test %eax,%eax; jne 3b2cac
+JNI_LOAD = (0x3b0e58, '498b5d00')                     # mov 0x0(%r13),%rbx: rbx = env->functions
+JNI_MAPPING = 0x3b2cac                                # lock g_jni_guard_mutex and look the env up
+JNI_STORE = 0x3b2ca2
+JNI_STORE_OLD = 'c705b496480001000000'                # movl $1,g(%rip), rbx still the table
 
 
 def disassemble(path):
@@ -510,6 +526,63 @@ def build_guest_seccomp(path, data, original):
     return patches
 
 
+def build_jni_table_rewrap(path, data, original):
+    """ToGuestJNIEnv wraps the functions of the first host JNIEnv table it sees and sets
+    g_jni_env_wrapped to 1. ART points every JNIEnv to another table when the JNI id type changes
+    (Runtime::SetJniIdType -> JNIEnvExt::ResetFunctionTable) or CheckJNI is turned on. Zygote runs
+    with swapable ids (JNI<true> table) and InitNonZygoteOrPostFork moves apps to pointer ids
+    (JNI<false> table), but returns early for a child zygote. Chromium's app zygote loads the browser
+    library in its preload, so the translator wraps the JNI<true> table there, and the isolated
+    renderers it forks call JNI<false> functions that were never wrapped: HandleNoExec raises SIGSEGV
+    at art::JNI<false>::NewStringUTF.
+
+    The guard keeps (table + 1) truncated to 32 bits instead of 1. A table is 8-byte aligned, so the
+    value is odd and never the initial 0. ToGuestJNIEnv wraps again whenever the table differs from
+    the last one it wrapped. Wrapping an entry again only replaces its trampoline."""
+    insns = disassemble(path)
+    insns_at = {address: (size, text) for address, size, text in insns}
+    for offset, old in ((JNI_HOOK, JNI_HOOK_OLD), JNI_LOAD, (JNI_STORE, JNI_STORE_OLD)):
+        if original[offset:offset + len(old) // 2].hex() != old:
+            raise SystemExit('%s %#x: ToGuestJNIEnv is not what 37.2 r08 has' % (BRIDGE, offset))
+    guard_uses = [address for address, size, text in insns if '# %x ' % JNI_GUARD in text + ' ']
+    if guard_uses != [JNI_HOOK, JNI_STORE]:
+        raise SystemExit('%s: g_jni_env_wrapped is used at %s' % (BRIDGE, [hex(a) for a in guard_uses]))
+    if not insns_at.get(JNI_HOOK + 8, (0, ''))[1].startswith('jne %x ' % JNI_MAPPING):
+        raise SystemExit('%s: the wrapped case does not skip to the mapping lookup' % BRIDGE)
+    targets = find_branch_targets(insns)
+    if any(JNI_HOOK < target <= JNI_LOAD[0] or JNI_STORE < target < JNI_MAPPING for target in targets):
+        raise SystemExit('%s: a branch lands inside the ToGuestJNIEnv patch' % BRIDGE)
+    if JNI_FUNCTION not in insns_at or insns_at[JNI_FUNCTION][1] != 'push %rbp':
+        raise SystemExit('%s: ToGuestJNIEnv does not start where 37.2 r08 has it' % BRIDGE)
+
+    # r13 is the host JNIEnv*. eax is free here, as it was in the original test.
+    code = [(bytes.fromhex('498b4500'), None),           # mov 0x0(%r13),%rax (env->functions)
+            (bytes.fromhex('8d4001'), None),             # lea 0x1(%rax),%eax
+            (b'\x39\x05\0\0\0\0', JNI_GUARD),          # cmp %eax,g(%rip)
+            (b'\x0f\x84\0\0\0\0', JNI_MAPPING),        # je: this table is wrapped
+            (b'\xe9\0\0\0\0', JNI_LOAD[0])]            # wrap it: back to mov 0x0(%r13),%rbx
+    caves = place_chain(find_free_padding(insns, data, original), JNI_HOOK, code)
+    hook = b'\xe9' + (caves[0][0] - (JNI_HOOK + 5)).to_bytes(4, 'little', signed=True)
+    hook += b'\x90' * (len(JNI_HOOK_OLD) // 2 - len(hook))
+    store_field = JNI_STORE + 3 + 2
+    store = (bytes.fromhex('8d4301')                             # lea 0x1(%rbx),%eax
+             + b'\x89\x05' + (JNI_GUARD - (store_field + 4)).to_bytes(4, 'little', signed=True)  # mov %eax,g(%rip)
+             + b'\x90')
+    if len(store) != len(JNI_STORE_OLD) // 2:
+        raise SystemExit('%s: the guard store does not fit' % BRIDGE)
+    patches = []
+    for offset, blob in caves + [(JNI_HOOK, hook), (JNI_STORE, store)]:
+        if offset not in (JNI_HOOK, JNI_STORE) and data[offset:offset + len(blob)] != b'\xcc' * len(blob):
+            raise SystemExit('%s %#x: cave is not free padding' % (BRIDGE, offset))
+        data[offset:offset + len(blob)] = blob
+        what = {JNI_HOOK: 'ToGuestJNIEnv: wrap again when env->functions is not the table last wrapped',
+                JNI_STORE: 'ToGuestJNIEnv: remember the wrapped table (low half + 1) instead of 1'}.get(
+                    offset, 'cave for the JNIEnv table check')
+        patches.append(dict(fix='jni-table-rewrap', offset=offset, old=original[offset:offset + len(blob)].hex(),
+                            new=blob.hex(), what=what))
+    return patches
+
+
 def main():
     folder = Path(sys.argv[1])
     table = {}
@@ -521,6 +594,7 @@ def main():
             patches += build_shrl_fold(data)
             patches += build_vfork_thread_map(path, data, original)
             patches += build_guest_seccomp(path, data, original)
+            patches += build_jni_table_rewrap(path, data, original)
         if not patches:
             continue
         table[path.name] = dict(sha256_in=hashlib.sha256(original).hexdigest(),
