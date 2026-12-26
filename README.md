@@ -970,6 +970,14 @@ RT1320 amplifier twice on SoundWire link 0, once per class id the part may repor
 endpoints made two DAI links named `SDW0-Capture-SmartMic`, and the card failed with `-EEXIST`. `kernel/patches/0094`
 leaves out such an alias (same link, version, manufacturer, part and unique id, another class) when it has not
 attached and the other one has, waiting up to 2 s for the other to attach.
+With the card up the speakers were still silent and the microphones recorded nothing (20261225-1604 logs, #562 and
+#628). The RT1320 is an SDCA amplifier: its outputs are the switches `OT23 L` and `OT23 R` (no `DAC Switch`), and
+the laptop's built-in microphones are its microphone function, behind `FU Capture Switch`. All three start off,
+so the amplifier's DAPM path never powered and the microphone stayed muted. `pc-mixer` turns them on, as the
+sof-soundwire UCM profile does, and picks `RX Channel Select` for any SoundWire amplifier named `<codec>-<n>`
+(RT1308, RT1316, RT1318, RT1320): the surviving amplifier here is `rt1320-2`, still a single one, so it gets `L,R`.
+The microphone function records on PCM 4, `Microphone`, and `pc-audio.sh` now hands that PCM to the HAL
+(`vendor.audio.mic.alsa`), which used to open capture device 0, a PCM this card does not have.
 
 Chromebooks with a SOF card and an I2S headset codec (Gemini Lake, Comet Lake and Jasper Lake boards with a DA7219 or
 an RT5682, such as the Lenovo Chromebook 500e Gen 2, #555) have the speakers on PCM 0 ("Speakers") and the headset jack on

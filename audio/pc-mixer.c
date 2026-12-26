@@ -13,7 +13,9 @@
  * A SoundWire card (SOF with Realtek RT711 and RT1316, #162) starts with its amplifier's DAC switch off and
  * the headset microphone's capture switches off, and its Speaker and Headphone pins are switches of the
  * card (on Linux the sof-soundwire UCM profile turns them on). Those switches go on; the codecs' levels stay
- * as they come up. The amplifiers' RX Channel Select is set as the profile does.
+ * as they come up. The amplifiers' RX Channel Select is set as the profile does. An SDCA RT1320 amplifier (#562: a
+ * Surface Laptop 7 with Intel) has its output switches "OT23 L" and "OT23 R" instead of a DAC switch, and its
+ * microphone function (the laptop's built-in microphones, #628) a "FU Capture Switch"; all three start off.
  *
  * An ASoC board (a Steam Deck's acp5x, #283: NAU8821 headset codec, two CS35L41 speaker amplifiers named
  * Left and Right) leaves each CS35L41's "AMP Enable" switch off, and the internal microphone's pin switch
@@ -147,6 +149,7 @@ static const char *const SOUNDWIRE_SWITCHES[] = {
 	"Speaker Switch", "Headphone Switch", "Headset Mic Switch",
 	" AMP Enable Switch", "Int Mic Switch",
 	" DAC Switch", " DAC L Switch", " DAC R Switch", " FU0F Capture Switch", " FU1E Capture Switch",
+	" OT23 L Switch", " OT23 R Switch", " FU Capture Switch",
 };
 
 static void set_soundwire(struct mixer *mixer)
@@ -163,22 +166,70 @@ static void set_soundwire(struct mixer *mixer)
 }
 
 /*
- * The RT1316 amplifiers pick the channel of the stream they play (the sof-soundwire UCM profile's Speaker device
- * does it): a single amplifier plays both channels (L,R), a pair plays one channel each (L,L and R,R).
+ * The SoundWire amplifiers (RT1308, RT1316, RT1318, RT1320) pick the channel of the stream they play (the
+ * sof-soundwire UCM profile's Speaker device does it): a single amplifier plays both channels (L,R), a pair plays
+ * one channel each (L,L and R,R). Each amplifier's control carries its name prefix, "rt1316-1" or "rt1320-2", and
+ * the pair is taken in name order. The prefixes need not start at 1: a BIOS that declares one RT1320 twice
+ * leaves only "rt1320-2" (#562), still a single amplifier. The RT1308 names its choices without the comma. Only
+ * prefixes of that form count: an I2S board's amplifiers keep the channels their machine driver gave them.
  */
+#define MAX_AMPLIFIERS 2
+
+static const char RX_CHANNEL_SELECT[] = " RX Channel Select";
+static const char *const SINGLE_CHANNELS[][2] = { { "L,R", "LR" } };
+static const char *const PAIR_CHANNELS[][2] = { { "L,L", "LL" }, { "R,R", "RR" } };
+
+/* "rt1320-2 RX Channel Select": the select of an amplifier named "<codec>-<number>". */
+static int is_amplifier_select(const char *name)
+{
+	size_t end = strlen(name), digits;
+	if (!ends_with(name, RX_CHANNEL_SELECT))
+		return 0;
+	end -= strlen(RX_CHANNEL_SELECT);
+	for (digits = 0; digits < end && name[end - digits - 1] >= '0' && name[end - digits - 1] <= '9'; digits++)
+		;
+	return digits > 0 && digits < end && name[end - digits - 1] == '-';
+}
+
+static int find_amplifier_selects(struct mixer *mixer, struct mixer_ctl **ctls)
+{
+	int count = 0;
+	for (unsigned i = 0; i < mixer_get_num_ctls(mixer); i++) {
+		struct mixer_ctl *ctl = mixer_get_ctl(mixer, i);
+		const char *name = mixer_ctl_get_name(ctl);
+		if (!name || mixer_ctl_get_type(ctl) != MIXER_CTL_TYPE_ENUM || !is_amplifier_select(name))
+			continue;
+		if (count == MAX_AMPLIFIERS)
+			return -1;
+		ctls[count++] = ctl;
+	}
+	if (count == MAX_AMPLIFIERS && strcmp(mixer_ctl_get_name(ctls[0]), mixer_ctl_get_name(ctls[1])) > 0) {
+		struct mixer_ctl *first = ctls[1];
+		ctls[1] = ctls[0];
+		ctls[0] = first;
+	}
+	return count;
+}
+
+static void set_amplifier_channel(struct mixer_ctl *ctl, const char *const *choices)
+{
+	const char *name = mixer_ctl_get_name(ctl);
+	for (int i = 0; i < 2; i++) {
+		if (mixer_ctl_set_enum_by_string(ctl, choices[i]))
+			continue;
+		printf("%s = %s\n", name, choices[i]);
+		touched++;
+		return;
+	}
+}
+
 static void set_amplifier_channels(struct mixer *mixer)
 {
-	static const char *const SELECTS[] = { "rt1316-1 RX Channel Select", "rt1316-2 RX Channel Select" };
-	static const char *const SINGLE[] = { "L,R" };
-	static const char *const PAIR[] = { "L,L", "R,R" };
-	struct mixer_ctl *ctls[2] = { mixer_get_ctl_by_name(mixer, SELECTS[0]), mixer_get_ctl_by_name(mixer, SELECTS[1]) };
-	const char *const *values = ctls[1] ? PAIR : SINGLE;
-	for (int i = 0; i < 2; i++) {
-		if (!ctls[i] || mixer_ctl_set_enum_by_string(ctls[i], values[i]))
-			continue;
-		printf("%s = %s\n", SELECTS[i], values[i]);
-		touched++;
-	}
+	struct mixer_ctl *ctls[MAX_AMPLIFIERS];
+	int count = find_amplifier_selects(mixer, ctls);
+	const char *const (*channels)[2] = count == MAX_AMPLIFIERS ? PAIR_CHANNELS : SINGLE_CHANNELS;
+	for (int i = 0; i < count; i++)
+		set_amplifier_channel(ctls[i], channels[i]);
 }
 
 static void set_bytes(struct mixer *mixer, const char *name, const unsigned char *bytes, size_t count)
