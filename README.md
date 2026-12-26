@@ -1057,7 +1057,7 @@ AMD Renoir laptops with an ES8336 on the ACP (`acp3x-es83xx`, the Huawei MateBoo
 KLVL-WXX9, #632) had only the HDMI card. The GPU's HDMI controller took card 0, so `pc-audio.sh` bound the ES8336 card again
 to make it card 0, and the second bind failed: the machine driver never gave back the speaker and headphone enable GPIOs
 it took from the codec ("could not get speakers-enable GPIO", "devm_snd_soc_register_card(acp3x-es83xx) failed: -16"),
-nor the jack ("Unbalanced enable for IRQ"). The kernel patch `0103` gives its link an exit that takes the jack back,
+nor the jack ("Unbalanced enable for IRQ"). The kernel patch `0046` gives its link an exit that takes the jack back,
 puts both GPIOs and drops the ACPI GPIO mapping, so the card comes back as card 0. `pc-audio.sh` now logs a card that
 does not come back after it binds it again.
 
