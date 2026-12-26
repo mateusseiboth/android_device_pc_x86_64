@@ -19,6 +19,11 @@ Fix 3, vfork-thread-map: CloneGuestThread leaves a guest vfork() child (popen, p
 GuestThreadMap after its execve, and a new thread that later gets the same pid aborts in
 GuestThreadMap::InsertThread. After clone() returns for a CLONE_VFORK clone, a cave removes the
 child's entry and destroys its GuestThread (build_vfork_thread_map).
+
+Fix 4, guest-seccomp: the guest seccomp syscall went to the host with the guest's arm64 BPF filter,
+which traps every x86_64 syscall (Chromium's renderer sandbox, #601), and PrctlForGuest passed
+PR_SET_SECCOMP mode 2 on after rewriting jump constants. Both now fail with EINVAL, like a kernel
+without CONFIG_SECCOMP, as our Berberis fork does in source (build_guest_seccomp).
 """
 import hashlib
 import json
@@ -72,6 +77,22 @@ VFORK_PLT = {'GetInstance': '_ZN8berberis14GuestThreadMap11GetInstanceEv',
              'RemoveThread': '_ZN8berberis14GuestThreadMap12RemoveThreadEi',
              'Destroy': '_ZN8berberis11GuestThread7DestroyEPS0_',
              'clone': 'clone'}
+
+# Fix 4, guest-seccomp. RunGuestSyscallImpl (rdi = guest nr, rsi/rdx/rcx = arguments 1-3) sends arm64
+# __NR_seccomp (277) to `mov $317,%edi; jmp <tail>`, and the tail tail-calls syscall@plt. PrctlForGuest
+# tests `option == PR_SET_SECCOMP && arg2 == SECCOMP_MODE_FILTER` and then walks the filter.
+SECCOMP_JUMP_TABLE = (0x7cca26, '4881ffc2010000')   # cmp $0x1c2,%rdi: the dispatch of RunGuestSyscallImpl
+SECCOMP_CASE = 0x7cd129
+SECCOMP_CASE_OLD = 'bf3d010000e9240900'               # mov $0x13d,%edi; jmp (first 4 bytes of rel32)
+SECCOMP_TAIL = 0x7cda57                               # xor %eax,%eax; add $8,%rsp; pop %rbx; pop %rbp; jmp syscall@plt
+SECCOMP_TAIL_OLD = '31c04883c4085b5de9'
+PRCTL_FUNCTION = 0x7cffc0                             # PrctlForGuest
+PRCTL_HOOK = 0x7cffdf
+PRCTL_HOOK_OLD = '83ff160f95c0488975c84883fe020f95c108c10f85e8000000'
+PRCTL_PASS = 0x7d00e0                                 # reloads the arguments and tail-calls prctl@plt
+PRCTL_EPILOGUE = (0x7d00f4, '4883c4285b415c415d415e415f5d')
+PRCTL_END = 0x7d000d                                  # first branch target after the test (the log path)
+EINVAL = 22
 
 
 def disassemble(path):
@@ -423,6 +444,72 @@ def build_vfork_thread_map(path, data, original):
     return patches
 
 
+def build_guest_seccomp(path, data, original):
+    """A guest seccomp filter is BPF built for arm64: it checks AUDIT_ARCH_AARCH64 and arm64 syscall
+    numbers, but the host kernel runs it on x86_64 syscalls, the translator's own included, and kills
+    the process. Strict mode would kill the translator on its next mmap. seccomp() with
+    SECCOMP_SET_MODE_STRICT (0) or SECCOMP_SET_MODE_FILTER (1) and prctl(PR_SET_SECCOMP, any mode) now
+    fail with EINVAL, what a kernel without CONFIG_SECCOMP returns. Chromium's sandbox then reports
+    "Continuing without Seccomp-BPF" and keeps its renderer alive. Other seccomp operations
+    (SECCOMP_GET_ACTION_AVAIL, SECCOMP_GET_NOTIF_SIZES) still reach the host."""
+    insns = disassemble(path)
+    insns_at = {address: (size, text) for address, size, text in insns}
+    errno_plt = find_plt(insns, '__errno')
+    checks = (SECCOMP_JUMP_TABLE, (SECCOMP_CASE, SECCOMP_CASE_OLD), (SECCOMP_TAIL, SECCOMP_TAIL_OLD),
+              (PRCTL_HOOK, PRCTL_HOOK_OLD), PRCTL_EPILOGUE)
+    for offset, old in checks:
+        if original[offset:offset + len(old) // 2].hex() != old:
+            raise SystemExit('%s %#x: the seccomp paths are not what 37.2 r08 has' % (BRIDGE, offset))
+    if insns_at.get(SECCOMP_CASE + 5, (0, ''))[1] != 'jmp %x <_ZN8berberis16RunKernelSyscallEPNS_11ThreadStateE@@Base+0x10e7>' % SECCOMP_TAIL:
+        raise SystemExit('%s: the seccomp case does not jump to the syscall tail' % BRIDGE)
+    if not insns_at.get(PRCTL_FUNCTION + 0x1f, (0, ''))[1].startswith('cmp $0x16,%edi'):
+        raise SystemExit('%s: PrctlForGuest does not test PR_SET_SECCOMP where 37.2 r08 does' % BRIDGE)
+    targets = find_branch_targets(insns)
+    if any(PRCTL_HOOK <= target < PRCTL_END for target in targets):
+        raise SystemExit('%s: a branch lands inside the PrctlForGuest patch' % BRIDGE)
+    if PRCTL_END not in targets:
+        raise SystemExit('%s: PrctlForGuest is laid out differently' % BRIDGE)
+
+    # RunGuestSyscallImpl, case __NR_seccomp. Its frame is push %rbp; push %rbx; push %rax.
+    code = [(bytes.fromhex('83fe01'), None),             # cmp $1,%esi (the operation, unsigned int)
+            (b'\x0f\x87\0\0\0\0', 'host'),           # ja host
+            (b'\xe8\0\0\0\0', errno_plt),              # call __errno@plt
+            (bytes.fromhex('c700') + EINVAL.to_bytes(4, 'little'), None),  # movl $EINVAL,(%rax)
+            (bytes.fromhex('48c7c0ffffffff'), None),     # mov $-1,%rax
+            (bytes.fromhex('4883c4085b5dc3'), None),     # add $8,%rsp; pop %rbx; pop %rbp; ret
+            ('label', 'host'),
+            (bytes.fromhex('bf3d010000'), None),         # mov $317,%edi
+            (b'\xe9\0\0\0\0', SECCOMP_TAIL)]          # jmp to the syscall tail
+    caves = place_chain(find_free_padding(insns, data, original), SECCOMP_CASE, code)
+    hook = b'\xe9' + (caves[0][0] - (SECCOMP_CASE + 5)).to_bytes(4, 'little', signed=True) + b'\x90' * 5
+    patches = []
+    for offset, blob in caves + [(SECCOMP_CASE, hook)]:
+        if offset != SECCOMP_CASE and data[offset:offset + len(blob)] != b'\xcc' * len(blob):
+            raise SystemExit('%s %#x: cave is not free padding' % (BRIDGE, offset))
+        data[offset:offset + len(blob)] = blob
+        what = ('RunGuestSyscallImpl: guest seccomp SET_MODE_STRICT/FILTER fails with EINVAL'
+                if offset == SECCOMP_CASE else 'cave for the guest seccomp EINVAL')
+        patches.append(dict(fix='guest-seccomp', offset=offset, old=original[offset:offset + len(blob)].hex(),
+                            new=blob.hex(), what=what))
+
+    # PrctlForGuest: the filter walk after the PR_SET_SECCOMP test becomes "fail with EINVAL". The
+    # store of arg2 stays first, since the pass-through path reloads it.
+    errno_call = PRCTL_HOOK + 4 + 3 + 6
+    blob = (bytes.fromhex('488975c8')                            # mov %rsi,-0x38(%rbp)
+            + bytes.fromhex('83ff16')                            # cmp $PR_SET_SECCOMP,%edi
+            + b'\x0f\x85' + (PRCTL_PASS - (PRCTL_HOOK + 13)).to_bytes(4, 'little', signed=True)  # jne pass
+            + b'\xe8' + (errno_plt - (errno_call + 5)).to_bytes(4, 'little', signed=True)        # call __errno
+            + bytes.fromhex('c700') + EINVAL.to_bytes(4, 'little')                               # movl $22,(%rax)
+            + bytes.fromhex('b8ffffffff')                        # mov $-1,%eax
+            + bytes.fromhex(PRCTL_EPILOGUE[1]) + b'\xc3')       # add $0x28,%rsp; pop x6; ret
+    if PRCTL_HOOK + len(blob) > PRCTL_END:
+        raise SystemExit('%s: the PrctlForGuest patch does not fit' % BRIDGE)
+    data[PRCTL_HOOK:PRCTL_HOOK + len(blob)] = blob
+    patches.append(dict(fix='guest-seccomp', offset=PRCTL_HOOK, old=original[PRCTL_HOOK:PRCTL_HOOK + len(blob)].hex(),
+                        new=blob.hex(), what='PrctlForGuest: PR_SET_SECCOMP fails with EINVAL'))
+    return patches
+
+
 def main():
     folder = Path(sys.argv[1])
     table = {}
@@ -433,6 +520,7 @@ def main():
         if path.name == BRIDGE:
             patches += build_shrl_fold(data)
             patches += build_vfork_thread_map(path, data, original)
+            patches += build_guest_seccomp(path, data, original)
         if not patches:
             continue
         table[path.name] = dict(sha256_in=hashlib.sha256(original).hexdigest(),

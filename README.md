@@ -3224,9 +3224,9 @@ the file's first one with its CPU number, and the file's header and footer kept;
 over the originals, before zygote starts. Both are installed only when `vendor/pc-ndk-local` is there. To check on
 a running system: `adb shell grep -c ^processor /system/etc/berberis/cpuinfo.arm64.txt` gives the PC's CPU count.
 
-**Fixes to libndk_translation 37.2 r08** (`ndk-translation-fixes/`). The folder holds byte patches for three
+**Fixes to libndk_translation 37.2 r08** (`ndk-translation-fixes/`). The folder holds byte patches for four
 bugs in the translator. The first two crashed WordCraft at start, the third aborted Where Winds Meet after
-hours of play (#526):
+hours of play (#526), the fourth sent arm64 seccomp filters (Chromium's renderer sandbox) to the host kernel (#601):
 
 1. The JNI and proxy trampolines leave the old `JNIEnv*` in the high bits of `x0` after a `jboolean`, `jbyte`,
    `jchar` or `jshort` result. Rust's `jni` crate then panics with `Expected an exception after ExceptionCheck`.
@@ -3235,6 +3235,9 @@ hours of play (#526):
 3. A child made by arm64 `vfork()` (`popen`, `posix_spawn`) stays in the guest thread table after its `execve`.
    When the kernel reuses its pid for a new thread of the app, the app aborts with
    `guest_thread_map.cc:48: CHECK failed: result.second`.
+4. Guest `seccomp()` and `prctl(PR_SET_SECCOMP)` reach the host with the guest's arm64 BPF filter, which kills
+   the process on x86_64. Both now fail with `EINVAL`, like a kernel without seccomp, so Chromium's renderer
+   runs without seccomp-bpf instead of trapping on every syscall.
 
 `python3 ndk-translation-fixes/apply_ndk_fixes.py vendor/pc-ndk-local` patches the local folder:
 

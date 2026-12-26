@@ -1,7 +1,7 @@
 {
  "libndk_translation.so": {
   "sha256_in": "0bc127323f8b3937deb03b9208c9d0c6434aa934e2fa4f6325b61256a8d8bc24",
-  "sha256_out": "484373e8d7a6c8e5ee9b44d786907bc12e436f83616365bf2a4ac10c88b70af1",
+  "sha256_out": "3f902addbb508fff0c03398c7ecb6a350c8cc984c1a119806e0132ed455fa825",
   "patches": [
    {
     "fix": "narrow-return",
@@ -1031,6 +1031,69 @@
     "old": "48d3ea",
     "new": "d3ea90",
     "what": "InsnFolding::NewInsnFromTwoImmediatesOperation, case Shrl: shr %cl,%rdx -> shr %cl,%edx"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8176340,
+    "old": "cccccccccccccccccccc",
+    "new": "bf3d010000e979170000",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8176786,
+    "old": "cccccccccccccccccccccccc",
+    "new": "4883c4085b5dc3e936feffff",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8177412,
+    "old": "cccccccccccccccccccc",
+    "new": "e867e90000e926150000",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8177748,
+    "old": "cccccccccccccccccccccc",
+    "new": "0f877afaffffe9a5feffff",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8177956,
+    "old": "cccccccccccccccc",
+    "new": "83fe01e928ffffff",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8180009,
+    "old": "bf3d010000e924090000",
+    "new": "e9f6f7ffff9090909090",
+    "what": "RunGuestSyscallImpl: guest seccomp SET_MODE_STRICT/FILTER fails with EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8182836,
+    "old": "cccccccccccccccccccccc",
+    "new": "c70016000000e975010000",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8183220,
+    "old": "cccccccccccccccccccccccc",
+    "new": "48c7c0ffffffffe9d2e6ffff",
+    "what": "cave for the guest seccomp EINVAL"
+   },
+   {
+    "fix": "guest-seccomp",
+    "offset": 8191967,
+    "old": "83ff160f95c0488975c84883fe020f95c108c10f85e80000000fb7036685c00f84dc0000004531ed48895db0",
+    "new": "488975c883ff160f85f4000000e87fb00000c70016000000b8ffffffff4883c4285b415c415d415e415f5dc3",
+    "what": "PrctlForGuest: PR_SET_SECCOMP fails with EINVAL"
    }
   ]
  },
