@@ -3508,6 +3508,122 @@ static void use_bfq_on_hard_disks(void)
 		closedir(d);
 }
 
+/* ---- what the kernel found, when no disk holds the install folder ---------------------- */
+
+/* The last lines on the screen then list every disk and every USB device that is not a hub, so the photo of
+ * that screen tells a stick the kernel never saw from one it saw as a device but not as a disk (no storage
+ * driver bound to it). The kernel's own USB lines scroll away during the minutes of mount attempts. #574 */
+#define USB_DEVICES "/sys/bus/usb/devices"
+#define USB_CLASS_HUB "09"
+#define USB_CLASS_STORAGE "08"
+
+static int is_whole_disk(const char *name)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "/sys/class/block/%s/partition", name);
+	return access(path, F_OK) != 0;
+}
+
+static void say_disk(const char *name)
+{
+	char path[PATH_MAX], raw[64] = "", model[64] = "", size[32] = "";
+	snprintf(path, sizeof path, "/sys/class/block/%s/size", name);
+	read_file(path, raw, sizeof raw);
+	format_size(size, sizeof size, strtoull(raw, NULL, 10) * 512ULL);
+	snprintf(path, sizeof path, "/sys/class/block/%s/device/model", name);
+	read_file(path, raw, sizeof raw);
+	copy_label(model, sizeof model, (const unsigned char *)raw, strcspn(raw, "\n"));
+	say("disk %s: %s%s%s, %s", name, disk_kind(name), model[0] ? " " : "", model, size);
+}
+
+static int say_disks(void)
+{
+	DIR *d = opendir("/sys/class/block");
+	int count = 0;
+	for (struct dirent *e; d && (e = readdir(d));) {
+		if (e->d_name[0] == '.' || !is_candidate(e->d_name) || !is_whole_disk(e->d_name))
+			continue;
+		say_disk(e->d_name);
+		count++;
+	}
+	if (d)
+		closedir(d);
+	return count;
+}
+
+static void read_usb_attr(const char *entry, const char *attr, char *out, size_t len)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, USB_DEVICES "/%s/%s", entry, attr);
+	read_file(path, out, len);
+	out[strcspn(out, "\n")] = 0;
+}
+
+/* ", storage, driver usb-storage" for a device with a mass storage interface (", storage, no driver" when
+ * none took it), "" for any other device. Its interfaces are the entries named "<device>:<config>.<n>". */
+static void describe_usb_storage(const char *device, char *out, size_t len)
+{
+	DIR *d = opendir(USB_DEVICES);
+	size_t prefix = strlen(device);
+	out[0] = 0;
+	for (struct dirent *e; d && !out[0] && (e = readdir(d));) {
+		char class[8], path[PATH_MAX], driver[PATH_MAX];
+		if (strncmp(e->d_name, device, prefix) || e->d_name[prefix] != ':')
+			continue;
+		read_usb_attr(e->d_name, "bInterfaceClass", class, sizeof class);
+		if (strcmp(class, USB_CLASS_STORAGE))
+			continue;
+		snprintf(path, sizeof path, USB_DEVICES "/%s/driver", e->d_name);
+		ssize_t n = readlink(path, driver, sizeof driver - 1);
+		driver[n > 0 ? n : 0] = 0;
+		const char *name = strrchr(driver, '/');
+		snprintf(out, len, ", storage, %s%s", name ? "driver " : "no driver", name ? name + 1 : "");
+	}
+	if (d)
+		closedir(d);
+}
+
+static void say_usb_device(const char *device)
+{
+	char vendor[8], product_id[8], raw[64], product[64], storage[96];
+	read_usb_attr(device, "idVendor", vendor, sizeof vendor);
+	read_usb_attr(device, "idProduct", product_id, sizeof product_id);
+	read_usb_attr(device, "product", raw, sizeof raw);
+	copy_label(product, sizeof product, (const unsigned char *)raw, strlen(raw));
+	describe_usb_storage(device, storage, sizeof storage);
+	say("USB device %s: %s:%s%s%s%s", device, vendor, product_id, product[0] ? " " : "", product, storage);
+}
+
+/* Root hubs are usbN (one per bus), interfaces have a ':' in their name, the rest are the devices plugged in. */
+static void say_usb_devices(void)
+{
+	DIR *d = opendir(USB_DEVICES);
+	int buses = 0, devices = 0;
+	for (struct dirent *e; d && (e = readdir(d));) {
+		char class[8];
+		int root_hub = !strncmp(e->d_name, "usb", 3);
+		buses += root_hub;
+		if (e->d_name[0] == '.' || root_hub || strchr(e->d_name, ':'))
+			continue;
+		read_usb_attr(e->d_name, "bDeviceClass", class, sizeof class);
+		if (!strcmp(class, USB_CLASS_HUB))
+			continue;
+		say_usb_device(e->d_name);
+		devices++;
+	}
+	if (d)
+		closedir(d);
+	say("%d USB buses, %d USB devices besides the hubs", buses, devices);
+}
+
+static void halt_with_what_was_found(const char *msg)
+{
+	if (!say_disks())
+		say("no disk found");
+	say_usb_devices();
+	halt_with(msg);
+}
+
 static int stage1(void)
 {
 	mkdir("/proc", 0755);
@@ -3531,7 +3647,7 @@ static int stage1(void)
 	int tries = 0;
 	while (find_install(&o, &p)) {
 		if (++tries >= FIND_TRIES)
-			halt_with("install folder not found on any disk");
+			halt_with_what_was_found("install folder not found on any disk");
 		sleep(1);
 	}
 	if (strcmp(p.data_kind, "tmpfs"))
