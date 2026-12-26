@@ -1,0 +1,3 @@
+# Waydroid container fstab: the host LXC runtime mounts system, vendor, and /data.
+# Only virtual/placeholder entries are needed here.
+/dev/null   /data   ext4   defaults   wait

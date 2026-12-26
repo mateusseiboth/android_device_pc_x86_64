@@ -1,0 +1,9 @@
+# Enforcing-clean domain for waydroid-init (runs once on post-fs-data).
+type waydroid_init, domain;
+type waydroid_init_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(waydroid_init)
+
+# Read GPU render node metadata and sysfs driver info.
+r_dir_file(waydroid_init, sysfs)
+allow waydroid_init gpu_device:chr_file r_file_perms;
