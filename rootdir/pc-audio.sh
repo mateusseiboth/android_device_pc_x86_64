@@ -197,8 +197,12 @@ restore_power_save() {
 # named DMIC (#59). An AMD laptop (Ryzen with the ACP: acp, acp6x, acp63) does the same with a platform card
 # of its own that has no playback, and a capture PCM named "DMIC capture dmic-hifi-0" (#303, #292), beside the
 # HD Audio card of the speakers. Hand the HAL that PCM (vendor.audio.mic.alsa, read each time a stream opens).
+# A Stoney Ridge Chromebook's ACP card (acpd7219m98357, acpr5682m98357, #604) has two capture PCMs for the ADAU7002
+# that carries the built-in microphones, "DMIC0 Capture adau7002-hifi-3" and "DMIC1 Capture adau7002-hifi-4", and
+# the card's UCM profile (alsa-ucm-conf AMD/acp-da7219-rt5682-max98357) records them from DMIC1.
 find_mic() {
-    grep -lE '^id: DMIC( \(\*\))?$' /proc/asound/card0/pcm*c/info 2>/dev/null | head -n 1 | grep . && return
+    grep -lE '^id: (DMIC|DMIC1 Capture adau7002-hifi-[0-9]+)( \(\*\))?$' /proc/asound/card0/pcm*c/info 2>/dev/null |
+        head -n 1 | grep . && return
     for card in /proc/asound/card[0-9]*; do
         [ "$(cat "$card/id")" = DMIC ] || continue
         ls -d "$card"/pcm*c 2>/dev/null | head -n 1 | sed 's|$|/info|'
@@ -221,15 +225,20 @@ find_dmic_pcm() {
 # and the audio HAL opens device 0, the jack's. Hand the HAL the speakers' PCM (vendor.audio.speaker.alsa,
 # read each time a stream opens). A DSP (dynamic) PCM's id carries a " (*)" suffix, "Speaker (*)" in
 # /proc/asound/pcm (#162: matching "Speaker" alone published nothing). A card whose speakers are on device 0 (HD Audio) keeps the default.
-SPEAKER_PCM='Speaker|CS35L41 Stereo Playback.*|Built-in Speakers'
+# The ACP cards of AMD's Stoney Ridge and Picasso Chromebooks (acpd7219m98357, acp3xalc5682m98357, #604) play the
+# headset codec on device 0, "Playback da7219-hifi-0", and the speaker amplifier on a link named "HiFi Playback"
+# ("HiFi Playback HiFi-2", a MAX98357A).
+SPEAKER_PCM='Speaker|CS35L41 Stereo Playback.*|Built-in Speakers|HiFi Playback .*'
 
 # On a Chromebook's SOF card the headset jack is a PCM of its own, "Headset", after the speakers' on device 0
 # (#555: a Lenovo 500e Gen 2's sof-glkda7219max, DA7219 headset codec on device 1), and with headphones in the
 # HAL went on playing on the speakers; a headset microphone opened a capture device 0 that does not exist. A
 # SoundWire card records the headset microphone on "Jack In", device 1. Hand the HAL those PCMs
 # (vendor.audio.headset.alsa and vendor.audio.headset_mic.alsa, read each time a stream opens).
+# A Stoney Ridge Chromebook's ACP card (#604) records the headset codec on a link of its own, device 1, named
+# "Capture" and the codec's DAI ("Capture da7219-hifi-1", or rt5682-aif1 on the RT5682 model).
 HEADSET_PCM='Headset'
-HEADSET_MIC_PCM='Headset|Jack In'
+HEADSET_MIC_PCM='Headset|Jack In|Capture (da7219-hifi|rt5682-aif1)-[0-9]+'
 
 # Card 0's PCM in direction $1 (p or c) whose id is one of $2, the path of its info file.
 find_pcm() {

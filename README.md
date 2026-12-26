@@ -979,6 +979,15 @@ from the other AVS card (`vendor.audio.speaker.alsa`, `vendor.audio.headset.alsa
 settings: boost, DAC filter and low-power mode on, speaker pins on, the amplifier at +10.875 dB and the topology's
 `DSP Volume` at about -8 dB.
 
+AMD Stoney Ridge Chromebooks (the ACP with a DA7219 or an RT5682 and a MAX98357A, such as the Acer Chromebook Spin 311,
+#604) had only the HDMI card. The ACP's I2S controllers are platform devices named `designware-i2s`, and their module
+answers to `platform:designware_i2s`: Linux's modprobe takes `-` and `_` in an alias as the same character, ueventd
+compares them as written, so the I2S never got its driver and the machine driver waited for it forever. `pc-drivers.sh`
+now loads the module of any unbound platform, I2C or SPI device whose name matches an alias once `-` and `_` are
+swapped. The card (`acpd7219m98357`) then becomes card 0, and `pc-audio.sh` publishes its PCMs as the card's UCM
+profile has them: the speakers on `HiFi Playback` (device 2; device 1 on a Picasso `acp3xalc5682m98357`), the headset
+microphone on `Capture da7219-hifi-1` (or `rt5682-aif1`), and the built-in microphones on `DMIC1 Capture` (device 4).
+
 Bay Trail and Cherry Trail boards (the Atom's SST DSP, such as the Chuwi Hi12 with an ES8316, #328) have a mixer inside the DSP
 and the kernel leaves its routes off, so the HAL's PCM 0 failed with "no backend DAIs enabled" and nothing played. `pc-mixer`
 now turns on the DSP's media, `pcm0` and `codec_out0` routes and sets the levels of the ES8316, or of the NAU88L24 (`chtnau8824`, a Mobile Demand Flex10A, #294: speaker mixer, `Ext Spk Switch`, microphone), or of the RT5640 (`bytcr-rt5640`,
