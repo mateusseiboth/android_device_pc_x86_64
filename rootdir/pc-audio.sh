@@ -200,8 +200,11 @@ restore_power_save() {
 # A Stoney Ridge Chromebook's ACP card (acpd7219m98357, acpr5682m98357, #604) has two capture PCMs for the ADAU7002
 # that carries the built-in microphones, "DMIC0 Capture adau7002-hifi-3" and "DMIC1 Capture adau7002-hifi-4", and
 # the card's UCM profile (alsa-ucm-conf AMD/acp-da7219-rt5682-max98357) records them from DMIC1.
+# A SoundWire card built from SDCA function topologies records the codec's microphone function ("SmartMic", an
+# RT1320's or RT712's) on device 4, "Microphone" (#628: a Surface Laptop 7 with Intel, where the HAL opened capture
+# device 0, which that card does not have, and recorded nothing). The sof-soundwire UCM profile records hw:,4 too.
 find_mic() {
-    grep -lE '^id: (DMIC|DMIC1 Capture adau7002-hifi-[0-9]+)( \(\*\))?$' /proc/asound/card0/pcm*c/info 2>/dev/null |
+    grep -lE '^id: (DMIC|DMIC1 Capture adau7002-hifi-[0-9]+|Microphone)( \(\*\))?$' /proc/asound/card0/pcm*c/info 2>/dev/null |
         head -n 1 | grep . && return
     for card in /proc/asound/card[0-9]*; do
         [ "$(cat "$card/id")" = DMIC ] || continue
