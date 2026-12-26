@@ -158,6 +158,7 @@ two that live outside the Android tree).
 | [drm_hwcomposer](https://github.com/mateusseiboth/android_external_drm_hwcomposer) | Screen output on any GPU (opens every DRM card, smooth on two monitors, modesets only when needed). |
 | [minigbm](https://github.com/mateusseiboth/android_external_minigbm) | Graphics buffers for every GPU through Mesa (gbm_mesa), with Android 17's AIDL allocator and aligned NV12 and YV12 strides for cameras and decoders. |
 | [aospext](https://github.com/mateusseiboth/android_glodroid_aospext) | Builds Mesa inside the Android build. |
+| [Berberis](https://github.com/mateusseiboth/android_frameworks_libs_binary_translation) | ARM apps on x86_64 (frameworks/libs/binary_translation): guest seccomp is reported as unsupported (#601). |
 | [adb](https://github.com/mateusseiboth/android_packages_modules_adb) | adb root for the signed-in user. |
 | [logging](https://github.com/mateusseiboth/android_system_logging) | System apps read the logs without a consent dialog. |
 | [FreeRDP](https://github.com/mateusseiboth/FreeRDP) | FreeRDP, the RDP library behind the remote desktop and the RDP client. |

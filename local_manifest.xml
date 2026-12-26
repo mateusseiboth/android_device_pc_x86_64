@@ -136,4 +136,9 @@
   <remove-project name="LineageOS/android_packages_modules_Wifi" />
   <project path="packages/modules/Wifi" name="android_packages_modules_Wifi" remote="pc" revision="pc"
            groups="pdk-cw-fs,pdk-fs,sysui-studio" />
+  <!-- Berberis (ARM apps on x86_64): our fork of AOSP's frameworks/libs/binary_translation, branch lineage-next =
+       AOSP plus our fixes (guest seccomp reported as unsupported, #601). -->
+  <remove-project name="platform/frameworks/libs/binary_translation" />
+  <project path="frameworks/libs/binary_translation" name="android_frameworks_libs_binary_translation" remote="pc"
+           revision="lineage-next" groups="pdk" />
 </manifest>
