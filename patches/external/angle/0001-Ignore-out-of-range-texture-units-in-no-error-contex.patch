@@ -1,0 +1,113 @@
+From 940e0a26207e945a15fc6bd8ef1d1a62fc927d58 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 26 Dec 2026 12:41:58 -0400
+Subject: [PATCH] Ignore out-of-range texture units in no-error contexts
+
+A context created with EGL_CONTEXT_OPENGL_NO_ERROR_KHR skips the
+validation that rejects a sampler uniform value or an active texture
+unit at or above GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS. Those values then
+index arrays sized by the texture unit limits.
+
+Genshin Impact calls glUniform1i(sampler, 192) on such a context when
+its environment quality is set to high. 192 is the combined limit, so
+ProgramExecutable::updateSamplerUniform reads past its per-unit arrays
+and State::updateTextureBinding clears mActiveTexturesCache[192], which
+is the begin pointer of mCompleteTextureBindings. The notification for
+the old unit then calls ObserverBinding::bind() on a null binding and
+the process dies with SIGSEGV at address 0x18.
+
+Ignore such values in ProgramExecutable::setUniform1iv (which also
+serves glUniform1iv and glProgramUniform1i*) and in glActiveTexture, as
+the validated path does after raising GL_INVALID_VALUE or
+GL_INVALID_ENUM. Validated contexts never reach these checks with a bad
+value, so they see no change.
+---
+ src/libANGLE/ProgramExecutable.cpp      | 29 ++++++++++++++++++++++++-
+ src/libANGLE/ProgramExecutable.h        |  3 +++
+ src/libANGLE/context_private_call.inl.h |  9 +++++++-
+ 3 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/src/libANGLE/ProgramExecutable.cpp b/src/libANGLE/ProgramExecutable.cpp
+index bcef653..c5ea023 100644
+--- a/src/libANGLE/ProgramExecutable.cpp
++++ b/src/libANGLE/ProgramExecutable.cpp
+@@ -2698,14 +2698,41 @@ void ProgramExecutable::setUniform1iv(Context *context,
+     const VariableLocation &locationInfo = mUniformLocations[location.value];
+     GLsizei clampedCount                 = clampUniformCount(locationInfo, count, 1, v);
+ 
++    const bool isSampler = isSamplerUniformIndex(locationInfo.index);
++    if (isSampler && !areSamplerTextureUnitsInRange(context, clampedCount, v))
++    {
++        // A context created with EGL_CONTEXT_OPENGL_NO_ERROR_KHR skips the validation that
++        // rejects these values with GL_INVALID_VALUE. The texture units index arrays sized by the
++        // texture unit limits, so an out-of-range unit writes past them (a unit equal to the limit
++        // clears the State's texture binding vector and the next call crashes). Ignore the call,
++        // as the validated path does.
++        return;
++    }
++
+     mImplementation->setUniform1iv(location.value, clampedCount, v);
+ 
+-    if (isSamplerUniformIndex(locationInfo.index))
++    if (isSampler)
+     {
+         updateSamplerUniform(context, locationInfo, clampedCount, v);
+     }
+ }
+ 
++bool ProgramExecutable::areSamplerTextureUnitsInRange(const Context *context,
++                                                      GLsizei count,
++                                                      const GLint *v) const
++{
++    const GLint maxUnits = context != nullptr ? context->getCaps().maxCombinedTextureImageUnits
++                                              : IMPLEMENTATION_MAX_ACTIVE_TEXTURES;
++    for (GLsizei index = 0; index < count; ++index)
++    {
++        if (v[index] < 0 || v[index] >= maxUnits)
++        {
++            return false;
++        }
++    }
++    return true;
++}
++
+ void ProgramExecutable::setUniform2iv(UniformLocation location, GLsizei count, const GLint *v)
+ {
+     setUniformGeneric<GLint, 2, &rx::ProgramExecutableImpl::setUniform2iv>(location, count, v);
+diff --git a/src/libANGLE/ProgramExecutable.h b/src/libANGLE/ProgramExecutable.h
+index fdf2bf6..24a361d 100644
+--- a/src/libANGLE/ProgramExecutable.h
++++ b/src/libANGLE/ProgramExecutable.h
+@@ -835,6 +835,9 @@ class ProgramExecutable final : public angle::Subject
+                               const VariableLocation &locationInfo,
+                               GLsizei clampedCount,
+                               const GLint *v);
++    bool areSamplerTextureUnitsInRange(const Context *context,
++                                       GLsizei count,
++                                       const GLint *v) const;
+ 
+     // Scans the sampler bindings for type conflicts with sampler 'textureUnitIndex'.
+     void setSamplerUniformTextureTypeAndFormat(size_t textureUnitIndex);
+diff --git a/src/libANGLE/context_private_call.inl.h b/src/libANGLE/context_private_call.inl.h
+index a2abb1f..e88b500 100644
+--- a/src/libANGLE/context_private_call.inl.h
++++ b/src/libANGLE/context_private_call.inl.h
+@@ -148,7 +148,14 @@ inline void ContextPrivateActiveTexture(PrivateState *privateState,
+                                         PrivateStateCache *privateStateCache,
+                                         GLenum texture)
+ {
+-    privateState->setActiveSampler(texture - GL_TEXTURE0);
++    // Without validation (EGL_CONTEXT_OPENGL_NO_ERROR_KHR) an out-of-range unit would index past the
++    // per-unit binding arrays on the next bind. Ignore it, as the validated path does.
++    const GLuint unit = texture - GL_TEXTURE0;
++    if (unit >= static_cast<GLuint>(privateState->getCaps().maxCombinedTextureImageUnits))
++    {
++        return;
++    }
++    privateState->setActiveSampler(unit);
+ }
+ 
+ inline void ContextPrivateCullFace(PrivateState *privateState,
+-- 
+2.56.1
+
