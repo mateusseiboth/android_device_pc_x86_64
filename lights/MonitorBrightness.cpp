@@ -24,8 +24,10 @@ namespace monitors {
 
 namespace {
 
-// At most one round of writes in this time; levels that arrive meanwhile only keep the newest.
-constexpr std::chrono::milliseconds kMinInterval(100);
+// A level is written once it has stayed the same this long (the slider stopped)...
+constexpr std::chrono::milliseconds kSettle(250);
+// ...and never sooner than this after the previous write: each write may land in the monitor's EEPROM.
+constexpr std::chrono::milliseconds kMinInterval(500);
 
 // Connector types with a DDC bus to an external monitor. eDP, LVDS and DSI are the PC's own panel, whose
 // brightness is the backlight's.
@@ -114,11 +116,51 @@ bool isDrmHotplug(const char* message, size_t length) {
     return drm && hotplug;
 }
 
+std::optional<int> nextVcpValue(int level, int maximum, int lastSent) {
+    const int value = scaleToMonitor(level, maximum);
+    if (value == lastSent) return std::nullopt;
+    return value;
+}
+
+Debouncer::Debouncer(std::chrono::milliseconds settle, std::chrono::milliseconds interval,
+                     std::function<void(int)> send)
+    : settle_(settle), interval_(interval), send_(std::move(send)) {}
+
+void Debouncer::push(int level) {
+    const std::lock_guard lock(mutex_);
+    pending_ = level;
+    ++pushes_;
+    wake_.notify_one();
+}
+
+// Waits until no new level came for settle_ and interval_ has passed since the last send; any new level
+// starts the wait over.
+void Debouncer::run() {
+    std::unique_lock lock(mutex_);
+    while (true) {
+        wake_.wait(lock, [this] { return pending_.has_value(); });
+        while (true) {
+            const unsigned seen = pushes_;
+            const auto deadline =
+                    std::max(std::chrono::steady_clock::now() + settle_, lastSend_ + interval_);
+            if (!wake_.wait_until(lock, deadline, [&] { return pushes_ != seen; })) break;
+        }
+        const int level = *pending_;
+        pending_.reset();
+        lastSend_ = std::chrono::steady_clock::now();
+        lock.unlock();
+        send_(level);
+        lock.lock();
+    }
+}
+
 MonitorBrightness::MonitorBrightness(std::string drmRoot, std::string devRoot)
-    : drmRoot_(std::move(drmRoot)), devRoot_(std::move(devRoot)) {}
+    : drmRoot_(std::move(drmRoot)),
+      devRoot_(std::move(devRoot)),
+      debouncer_(kSettle, kMinInterval, [this](int level) { apply(level); }) {}
 
 void MonitorBrightness::start() {
-    std::thread([this] { runWorker(); }).detach();
+    std::thread([this] { debouncer_.run(); }).detach();
     std::thread([this] { runHotplugListener(); }).detach();
 }
 
@@ -133,22 +175,7 @@ void MonitorBrightness::set(int level) {
     if (lastRequested_ == level) return;
     lastRequested_ = level;
     if (first) return;
-    pending_ = level;
-    wake_.notify_one();
-}
-
-void MonitorBrightness::runWorker() {
-    std::unique_lock lock(mutex_);
-    while (true) {
-        wake_.wait(lock, [this] { return pending_.has_value(); });
-        const int level = *pending_;
-        pending_.reset();
-        lock.unlock();
-        const auto started = std::chrono::steady_clock::now();
-        apply(level);
-        std::this_thread::sleep_until(started + kMinInterval);
-        lock.lock();
-    }
+    debouncer_.push(level);
 }
 
 void MonitorBrightness::runHotplugListener() {
@@ -203,15 +230,19 @@ void MonitorBrightness::applyTo(const Connector& connector, Monitor& monitor, in
             return;
         }
         monitor.maximum = luminance->maximum;
+        monitor.lastSent = luminance->current;
         LOG(INFO) << connector.name << ": DDC/CI brightness on " << connector.bus << ", "
                   << luminance->current << " of " << luminance->maximum;
     }
-    const int value = scaleToMonitor(level, monitor.maximum);
-    if (!bus.setVcp(ddc::kLuminance, static_cast<uint16_t>(value))) {
+    const std::optional<int> value = nextVcpValue(level, monitor.maximum, monitor.lastSent);
+    if (!value) return;
+    if (!bus.setVcp(ddc::kLuminance, static_cast<uint16_t>(*value))) {
         LOG(WARNING) << connector.name << ": the monitor stopped answering on " << connector.bus
                      << ", skipped until it is plugged again";
         monitor.failed = true;
+        return;
     }
+    monitor.lastSent = *value;
 }
 
 }  // namespace monitors

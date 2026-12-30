@@ -5,14 +5,18 @@
 // PC's own panel): the display HAL does not say which connector holds the primary display, and with two
 // monitors on a desk the slider is expected to dim both.
 //
-// The binder call only hands the level over; a worker thread talks to the monitors, at most once every
-// 100 ms with the newest level, since a DDC/CI write takes 50 ms or more and some monitors store every
-// value in their EEPROM. A monitor that does not answer (DDC/CI off in its menu, or not supported) is left
+// The binder call only hands the level over; a worker thread talks to the monitors. Many monitors store
+// every VCP change in their EEPROM, which wears out, so the worker debounces: it writes once the level has
+// stayed the same for 250 ms, never sooner than 500 ms after the previous write, always the newest level,
+// and not at all when the monitor already has that value. Dragging the slider makes one to three writes.
+// A monitor that does not answer (DDC/CI off in its menu, or not supported) is left
 // alone until the next hotplug, with one line in the log.
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -35,6 +39,33 @@ int scaleToMonitor(int level, int maximum);
 // A kernel uevent (ACTION@DEVPATH, then NUL-separated KEY=VALUE fields) for a display plugged or unplugged.
 bool isDrmHotplug(const char* message, size_t length);
 
+// The value to write for Android's level, or nothing when the monitor already has it (lastSent: the value
+// last written, or read from the monitor; -1 when unknown).
+std::optional<int> nextVcpValue(int level, int maximum, int lastSent);
+
+// Hands levels to send() on its own thread once they have been stable for settle, at most once per
+// interval, only the newest one.
+class Debouncer {
+public:
+    Debouncer(std::chrono::milliseconds settle, std::chrono::milliseconds interval,
+              std::function<void(int)> send);
+
+    void push(int level);
+    // The thread's loop; never returns.
+    void run();
+
+private:
+    const std::chrono::milliseconds settle_;
+    const std::chrono::milliseconds interval_;
+    const std::function<void(int)> send_;
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::optional<int> pending_;
+    unsigned pushes_ = 0;
+    std::chrono::steady_clock::time_point lastSend_;
+};
+
 class MonitorBrightness {
 public:
     MonitorBrightness(std::string drmRoot = "/sys/class/drm", std::string devRoot = "/dev");
@@ -48,10 +79,10 @@ private:
     struct Monitor {
         std::string bus;
         int maximum = 0;
+        int lastSent = -1;
         bool failed = false;
     };
 
-    void runWorker();
     void runHotplugListener();
     void apply(int level);
     void applyTo(const Connector& connector, Monitor& monitor, int level);
@@ -59,9 +90,8 @@ private:
     const std::string drmRoot_;
     const std::string devRoot_;
 
+    Debouncer debouncer_;
     std::mutex mutex_;
-    std::condition_variable wake_;
-    std::optional<int> pending_;
     std::optional<int> lastRequested_;
 
     // Bumped on every display hotplug; the worker then forgets what it knew about the monitors.
