@@ -35,18 +35,9 @@
                      samplingRates="8000 11025 16000 32000 44100 48000"
                      channelMasks="AUDIO_CHANNEL_OUT_MONO AUDIO_CHANNEL_OUT_STEREO"/>
         </mixPort>
-        <mixPort name="compressed_offload" role="source" maxOpenCount="1" maxActiveCount="1"
-                 flags="AUDIO_OUTPUT_FLAG_DIRECT AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD AUDIO_OUTPUT_FLAG_NON_BLOCKING">
-            <profile name="" format="AUDIO_FORMAT_APE"
-                     samplingRates="44100 48000"
-                     channelMasks="AUDIO_CHANNEL_OUT_MONO AUDIO_CHANNEL_OUT_STEREO"/>
-            <profile name="" format="AUDIO_FORMAT_MP3"
-                     samplingRates="44100 48000"
-                     channelMasks="AUDIO_CHANNEL_OUT_MONO AUDIO_CHANNEL_OUT_STEREO"/>
-            <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
-                     samplingRates="44100 48000"
-                     channelMasks="AUDIO_CHANNEL_OUT_MONO AUDIO_CHANNEL_OUT_STEREO"/>
-        </mixPort>
+        <!-- No compressed offload port (#721): the HAL's offload stream is the AOSP example's DSP simulator,
+             which reads the file headers and never writes to ALSA, so MP3 from an offload-capable player
+             (Twelve) played silence. AudioFlinger decodes in software and mixes into the primary output. -->
         <!-- HDMI and DisplayPort (#250): no profile here, the display's ELD gives them once it is connected. -->
         <mixPort name="hdmi output" role="source"/>
         <mixPort name="primary input" role="sink">
@@ -112,11 +103,11 @@
     </devicePorts>
     <routes>
         <route type="mix" sink="Speaker"
-               sources="primary output,compressed_offload"/>
+               sources="primary output"/>
         <route type="mix" sink="Wired Headset"
-               sources="primary output,compressed_offload"/>
+               sources="primary output"/>
         <route type="mix" sink="Wired Headphones"
-               sources="primary output,compressed_offload"/>
+               sources="primary output"/>
         <route type="mix" sink="HDMI Out"
                sources="hdmi output"/>
         <route type="mix" sink="primary input"
