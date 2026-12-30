@@ -1,0 +1,78 @@
+From 4a9bb81e2f94985af928d2faa5ee9cc3b8a5e355 Mon Sep 17 00:00:00 2001
+From: JSREON <JSREON@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 18:02:18 +0800
+Subject: [PATCH 21/22] libcamera: add the Himax HM2051
+
+The HM2051 (2 MP, 10-bit Bayer, 1.75 um pixels) is the front camera of
+the Dell Inspiron 5280 2-in-1, behind an Intel IPU3 (kernel/patches/0125
+to 0129 of the device tree). The IPU3 IPA refuses a sensor without a
+camera sensor helper, so the camera only ran when the driver called the
+sensor hm1246:
+
+- a sensor helper with a linear gain model, gain = 1 + code / 16, the
+  way the driver programs register 0x0018. It is provisional: there is
+  no public HM2051 datasheet, and HM0435's describes the same register
+  as a 3-bit exponent;
+- static properties: pixel size, no test patterns, and 2-frame
+  exposure, gain and blanking delays.
+
+From JSREON's Inspiron 5280 handoff (issue #719 of
+android_device_pc_x86_64). [Mateus Seiboth: the helper's comment says
+the gain model is provisional.]
+
+Issue #719 of android_device_pc_x86_64.
+---
+ src/ipa/libipa/camera_sensor_helper.cpp           | 15 +++++++++++++++
+ src/libcamera/sensor/camera_sensor_properties.cpp | 10 ++++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index 21377ff..719a1ed 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -542,6 +542,21 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("hm1246", CameraSensorHelperHm1246)
+ 
++class CameraSensorHelperHm2051 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperHm2051()
++	{
++		/*
++		 * Provisional: the driver takes the 8-bit gain register as the
++		 * analogue gain above unity in 1/16 steps, gain = 1 + code / 16.
++		 * No HM2051 documentation confirms it.
++		 */
++		gain_ = AnalogueGainLinear{ 1, 16, 0, 16 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("hm2051", CameraSensorHelperHm2051)
++
+ class CameraSensorHelperImx214 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index 545284d..6180365 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -195,6 +195,16 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "hm2051", {
++			.unitCellSize = { 1750, 1750 },
++			.testPatternModes = { },
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "imx214", {
+ 			.unitCellSize = { 1120, 1120 },
+ 			.testPatternModes = {
+-- 
+2.56.1
+

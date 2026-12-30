@@ -1,0 +1,46 @@
+From 8b967737f990fc36d24b2d84d2e3cc9fc12c6488 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 30 Dec 2026 12:30:00 -0400
+Subject: [PATCH 22/22] android: the AE range minimum is never above its
+ maximum
+
+The front camera of the Dell Inspiron 5280 (HM2051) has a fixed frame
+length: 1800 x 1260 at 68.04 MHz, exactly 30 fps. The frame duration
+limits are in whole microseconds, so the maximum frame duration is
+33333 us, a little under 1/30 s, and ceil(10^9 / 33333000) gives a
+minimum of 31 fps while the maximum is 30: the HAL advertised the AE
+target range [31, 30]. android.util.Range refuses a lower bound above
+the upper one, so apps fail as they read it. The driver worked around
+it with a pixel rate of 68.037 MHz.
+
+Cap the minimum at the maximum YUV frame rate. In that case the maximum
+frame duration is still below 10^9 / minFps, which is what the camera
+service expects. Any range that was valid stays the same.
+
+Issue #719 of android_device_pc_x86_64.
+---
+ src/android/camera_capabilities.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
+index 628e215..c311194 100644
+--- a/src/android/camera_capabilities.cpp
++++ b/src/android/camera_capabilities.cpp
+@@ -1445,6 +1445,14 @@ int CameraCapabilities::initializeStaticMetadata()
+ 	 * smaller than 10^9 / minFps.
+ 	 */
+ 	int32_t minFps = std::ceil(1e9 / maxFrameDuration_);
++	/*
++	 * A sensor with a fixed frame length has a maximum frame duration
++	 * just at 10^9 / maxYUVFps, which the microsecond frame duration
++	 * limits truncate below it: minFps would come out one above the
++	 * maximum, an invalid range. The maximum frame duration is then
++	 * still smaller than 10^9 / maxYUVFps.
++	 */
++	minFps = std::min(minFps, maxYUVFps);
+ 	int32_t availableAeFpsTarget[] = {
+ 		minFps, maxYUVFps, maxYUVFps, maxYUVFps,
+ 	};
+-- 
+2.56.1
+
