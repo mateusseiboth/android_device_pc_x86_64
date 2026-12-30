@@ -75,6 +75,9 @@ persist.sys.pc.gpu.zink u:object_r:pc_gpu_settings_prop:s0 exact bool
 # Settings > System > Graphics: Vulkan (hasvk) on Intel Gen7 GPUs (pc-gpu.rc keeps it as /metadata/pc-hasvk-gen7 for
 # pc-drivers.sh).
 persist.sys.pc.gpu.hasvk_gen7 u:object_r:pc_gpu_settings_prop:s0 exact bool
+# Settings > System > Graphics: a laptop's NVIDIA 3D controller kept on nouveau and powered for Linux apps (#730; pc-gpu.rc
+# keeps it as /metadata/pc-dgpu-linux for pc-drivers.sh).
+persist.sys.pc.gpu.dgpu_linux u:object_r:pc_gpu_settings_prop:s0 exact bool
 # Settings > System > Graphics: AMD graphics at full speed (#724), read by pc-gpu-clock.sh through init.pc.rc.
 persist.sys.pc.gpu.amd_high_clocks u:object_r:pc_gpu_settings_prop:s0 exact bool
 # The arm64 translator's optimized inter-region ABI (#700, off unless set to true): init turns it into

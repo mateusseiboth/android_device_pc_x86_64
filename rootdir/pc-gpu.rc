@@ -27,3 +27,13 @@ on property:persist.sys.pc.gpu.hasvk_gen7=true
 
 on property:persist.sys.pc.gpu.hasvk_gen7=false
     rm /metadata/pc-hasvk-gen7
+
+# Settings > System > Graphics > Use the NVIDIA GPU in Linux apps (persist.sys.pc.gpu.dgpu_linux, off unless set to true,
+# #730): pc-drivers.sh keeps nouveau on a laptop's NVIDIA 3D controller (PCI class 0x0302, no outputs) and the card
+# powered when /metadata/pc-dgpu-linux is there, from the next start on, so Linux apps can render on it (DRI_PRIME=1)
+# while Android draws on the GPU of the panel. Off, the card is left without a driver and powered down (#27, #53).
+on property:persist.sys.pc.gpu.dgpu_linux=true
+    write /metadata/pc-dgpu-linux 1
+
+on property:persist.sys.pc.gpu.dgpu_linux=false
+    rm /metadata/pc-dgpu-linux

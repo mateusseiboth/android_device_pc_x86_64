@@ -89,10 +89,71 @@ fi
 # A laptop's second GPU from NVIDIA, a 3D controller only (PCI class 0x0302: no outputs), draws nothing
 # here, and with nouveau bound it took card0 on the starts where it probed after the integrated GPU:
 # SurfaceFlinger and the composer then crashed over and over (the screen flashing, #27). Without a
-# driver it has no card, and the integrated GPU is the only one.
-for gpu in /sys/bus/pci/drivers/nouveau/0000:*; do
+# driver it has no card, and the integrated GPU is the only one. Unless Settings keeps it for Linux apps (below).
+dgpu_linux=/metadata/pc-dgpu-linux
+[ -e $dgpu_linux ] || for gpu in /sys/bus/pci/drivers/nouveau/0000:*; do
     [ "$(cat "$gpu/class" 2>/dev/null)" = 0x030200 ] && echo "${gpu##*/}" > /sys/bus/pci/drivers/nouveau/unbind
 done
+
+# An NVIDIA 3D controller: Settings > System > Graphics shows "Use the NVIDIA GPU in Linux apps" where there is one.
+is_nvidia_3d() {
+    [ "$(cat "$1/vendor" 2>/dev/null)" = 0x10de ] && [ "$(cat "$1/class" 2>/dev/null)" = 0x030200 ]
+}
+for gpu in /sys/bus/pci/devices/0000:*; do
+    is_nvidia_3d "$gpu" && setprop vendor.pc.gpu.nvidia_3d true
+done
+
+# Use the NVIDIA GPU in Linux apps, an opt-in (Settings > System > Graphics keeps it as /metadata/pc-dgpu-linux,
+# pc-gpu.rc, #730): the 3D controller keeps nouveau and stays powered, and Linux apps render on it with PRIME offload
+# (DRI_PRIME=1, NVK) while Android draws on the GPU of the panel. Whichever card and render node nouveau takes (it can
+# probe first and take card0 and renderD128), the composer leaves out a card without connectors, and pc-gpu-power.sh
+# names the render node of the GPU with the connected panel or screen, which minigbm, Mesa, the Vulkan HAL, the codec2
+# service and PcWayland follow. The card stays on at idle: the laptop draws more power and runs warmer.
+keep_power_on() {
+    [ -w "$1/power/control" ] && echo on > "$1/power/control"
+}
+# A card nouveau's first probe left without a driver gets it as #730's reporter did by hand: the bridge and both
+# functions held on, then `enable`, which brings a card the PCI core powered off (D3cold) back through its ACPI power
+# resource (power/control alone does not wake a card without a driver), then the bind. A card pinned to another driver
+# (driver_override, vfio) is left alone. Never a PCI remove and rescan: on a powered-off card that left it unreadable
+# until the next start (reads of all ones, "unknown chipset (ffffffff)").
+bind_nouveau() {
+    [ -e "$1/driver" ] && return 0
+    [ -d /sys/bus/pci/drivers/nouveau ] || return 1
+    case "$(cat "$1/driver_override" 2>/dev/null)" in "" | "(null)" | nouveau) ;; *) return 1 ;; esac
+    keep_power_on "$2"
+    keep_power_on "$1"
+    keep_power_on "${1%.0}.1"
+    echo 1 > "$1/enable"
+    echo "${1##*/}" > /sys/bus/pci/drivers/nouveau/bind
+}
+# While nouveau drives it the card is held on: nouveau's probe turns runtime power management on (power/control auto),
+# and resuming a card that runtime power management had powered off panicked the kernel on a start where the card was
+# already in a bad state. Held on, it is never powered off while the system runs; system sleep still suspends it. A
+# card that did not bind is powered down below, as without the option, its enable and audio function back as they were.
+is_on_nouveau() {
+    [ "$(basename "$(readlink -f "$1/driver")")" = nouveau ]
+}
+keep_dgpu_for_linux() {
+    for gpu in /sys/bus/pci/devices/0000:*; do
+        is_nvidia_3d "$gpu" || continue
+        bridge=$(readlink -f "$gpu/..")
+        audio_control=$(cat "${gpu%.0}.1/power/control" 2>/dev/null)
+        enabled=$(cat "$gpu/enable" 2>/dev/null)
+        bind_nouveau "$gpu" "$bridge"
+        is_on_nouveau "$gpu" || {
+            [ -n "$audio_control" ] && echo "$audio_control" > "${gpu%.0}.1/power/control"
+            [ "$enabled" = 0 ] && echo 0 > "$gpu/enable"
+            echo "pc-drivers: ${gpu##*/} is not on nouveau, not kept for Linux apps" > /dev/kmsg
+            continue
+        }
+        keep_power_on "$gpu"
+        keep_power_on "$bridge"
+        echo "pc-drivers: ${gpu##*/} kept on nouveau for Linux apps" > /dev/kmsg
+    done
+}
+[ -e $dgpu_linux ] && keep_dgpu_for_linux
+
 # Without nouveau (unbound here, or kept off with nouveau.modeset=0) nothing powers that card down, and it
 # stayed on at idle: the laptop ran hot with the fan spinning (#53). Runtime power management lets the PCI
 # core turn the card off while no driver uses it, and the bridge above it with it.

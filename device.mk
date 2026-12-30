@@ -146,8 +146,8 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-ksu.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-ksu.rc
 
-# Settings > System > Graphics, NVK for NVIDIA cards older than Turing and hasvk for Intel Gen7: init keeps
-# /metadata/pc-nvk-older and /metadata/pc-hasvk-gen7 for pc-drivers.sh, which reads it before /data may be decrypted (a system rc file, as pc-ksu.rc).
+# Settings > System > Graphics, NVK for NVIDIA cards older than Turing, hasvk for Intel Gen7, Zink and the NVIDIA GPU in Linux apps: init keeps
+# /metadata/pc-nvk-older, /metadata/pc-hasvk-gen7, /metadata/pc-zink and /metadata/pc-dgpu-linux for pc-drivers.sh, which reads them before /data may be decrypted (a system rc file, as pc-ksu.rc).
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-gpu.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-gpu.rc \
     device/pc/pc_x86_64/rootdir/pc-wifi-direct.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-wifi-direct.rc

@@ -19,7 +19,7 @@ system_restricted_prop(pc_ksu_settings_prop)
 system_restricted_prop(pc_sleep_settings_prop)
 
 # Settings > System > Graphics (persist.sys.pc.gpu.*): set by Settings, read by init (pc-gpu.rc, init.pc.rc) and the vendor
-# scripts it starts (pc-gpu-clock.sh, NVIDIA reclocking and AMD clocks). pc-gpu.rc keeps the NVK, hasvk and Zink choices in /metadata for pc-drivers.sh.
+# scripts it starts (pc-gpu-clock.sh, NVIDIA reclocking and AMD clocks). pc-gpu.rc keeps the NVK, hasvk, Zink and NVIDIA-for-Linux-apps choices in /metadata for pc-drivers.sh.
 system_restricted_prop(pc_gpu_settings_prop)
 
 # Settings > System > ARM apps (persist.sys.pc.arm.*): set by Settings or by root, read by init (pc-arm-cpuinfo.rc),
