@@ -1,9 +1,11 @@
 #!/system/bin/sh
 # NVIDIA reclocking with nouveau, an opt-in: Settings > System > Graphics (persist.sys.pc.gpu.reclock), init.pc.rc.
 # nouveau leaves an NVIDIA card at the clocks its firmware started it with, often a third of what the card can do.
-# On the cards whose clocks nouveau can change itself (Kepler, GTX 600 and 700, and the GeForce GT 2xx/3xx of the
-# Tesla family) its pstate file in debugfs takes "auto", the card's fastest performance level, on AC and battery;
-# nouveau's fan control follows the temperature. Maxwell, Pascal and Volta refuse it (their clocks need NVIDIA's
+# On the cards whose clocks nouveau can change itself (Kepler, GTX 600 and 700, Fermi, GeForce 400 and 500, and the
+# GeForce GT 2xx/3xx of the Tesla family) its pstate file in debugfs takes "auto", the card's fastest performance
+# level, on AC and battery; nouveau's fan control follows the temperature. On Fermi only the core and shader clocks
+# go up, at the voltage the card's VBIOS gives for that level; the memory clock and the PCIe link stay as the
+# firmware set them (kernel patch 0124, #703). Maxwell, Pascal and Volta refuse it (their clocks need NVIDIA's
 # signed power firmware, which nouveau does not have), and from Turing on the GSP firmware sets the clocks itself.
 # Off, a card this script raised goes back to its slowest level; a card it never touched is left alone.
 # "pc-gpu-clock.sh amd" is the other option of that page, AMD graphics at full speed (amd_clocks below).

@@ -88,7 +88,8 @@ on property:sys.boot_completed=1 && property:persist.vendor.pc.mem_sleep=*
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-wakeup.sh mem_sleep
 
 # NVIDIA reclocking (Settings > System > Graphics, or `setprop persist.sys.pc.gpu.reclock true`): pc-gpu-clock.sh sets
-# a Kepler or GeForce GT 2xx/3xx card to its fastest level, and back to its slowest when turned off. Off by default.
+# a Kepler, Fermi (core and shader clocks only) or GeForce GT 2xx/3xx card to its fastest level, and back to its
+# slowest when turned off. Off by default.
 on property:sys.boot_completed=1 && property:persist.sys.pc.gpu.reclock=*
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-gpu-clock.sh
 
