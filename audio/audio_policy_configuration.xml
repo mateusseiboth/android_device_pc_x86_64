@@ -7,8 +7,9 @@
         <xi:include href="primary_audio_policy_configuration.xml"/>
         <xi:include href="r_submix_audio_policy_configuration.xml"/>
         <xi:include href="usb_audio_policy_configuration.xml"/>
-        <!-- The audio APEX declares IModule/bluetooth: audioserver waits for every declared module. -->
-        <xi:include href="bluetooth_with_le_audio_policy_configuration_7_0.xml"/>
+        <!-- The audio APEX declares IModule/bluetooth: audioserver waits for every declared module. AOSP's
+             Bluetooth module plus the headset's call link (SCO), #663. -->
+        <xi:include href="bluetooth_audio_policy_configuration.xml"/>
     </modules>
 
     <xi:include href="audio_policy_volumes.xml"/>

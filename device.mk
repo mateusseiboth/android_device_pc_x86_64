@@ -426,7 +426,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/audio/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
     device/pc/pc_x86_64/audio/primary_audio_policy_configuration_44k1.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration_44k1.xml \
     device/pc/pc_x86_64/audio/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
-    frameworks/av/services/audiopolicy/config/bluetooth_with_le_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_with_le_audio_policy_configuration_7_0.xml
+    device/pc/pc_x86_64/audio/bluetooth_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration.xml
 
 # USB HAL (usb/hal): the USB-C ports of /sys/class/typec with their roles and partners, so Settings > Connected
 # devices > USB shows a docked or plugged USB-C device, can change its role, and holds the PCI tunnels switch of
@@ -536,6 +536,19 @@ PRODUCT_VENDOR_PROPERTIES += \
     bluetooth.profile.mcp.server.enabled=true \
     bluetooth.profile.vcp.controller.enabled=true \
     bluetooth.profile.asha.central.enabled=true
+# A Bluetooth headset's microphone and call audio (HFP, #663): the SCO link carries its sound over HCI (no PCM
+# lines to an audio DSP on a PC), so the Bluetooth stack takes the HFP software path of the Bluetooth audio HAL, and
+# the audio framework opens the link when a stream starts on the headset's SCO devices (SCO managed by audio:
+# AudioDeviceBroker and HeadsetService read bluetooth.sco.managed_by_audio, the flags are on in this release). The
+# audio policy's bluetooth module lists those devices (audio/bluetooth_audio_policy_configuration.xml), and the HCI
+# HAL sets the USB isochronous alternate setting that btusb leaves to it under the user channel. Enhanced Setup
+# Synchronous Connection off: Qualcomm Rome radios (0cf3:e500 and others) advertise it without supporting it (the
+# kernel warns "advertised, but not supported" and works around it only for its own stack, not for the user
+# channel); the legacy command sets up the same links when the codec runs on the host, as here.
+PRODUCT_VENDOR_PROPERTIES += \
+    bluetooth.sco.managed_by_audio=true \
+    bluetooth.hfp.software_datapath.enabled=true \
+    bluetooth.sco.disable_enhanced_connection=true
 # Bluetooth in suspend as on Googlebook, opt-in (persist.sys.pc.bt.suspend=1, then restart Bluetooth):
 # when the screen turns off or the lid closes, the stack disconnects every device, stops scanning and
 # advertising and lets only keyboards and mice wake the PC (AdapterSuspend, flag adapter_suspend_mgmt in
