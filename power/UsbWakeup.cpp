@@ -20,6 +20,10 @@ constexpr char kEnabled[] = "enabled";
 constexpr char kDisabled[] = "disabled";
 // Hubs only carry the devices behind them: a hub's own switch says nothing about a keyboard.
 constexpr char kHubClass[] = "09";
+// A device on a port the firmware calls fixed is built in (a folio keyboard, a touchpad, the ASUS N-KEY
+// device): it keeps the kernel's switch and never arms its controller (#681). "removable" and "unknown"
+// ports count as outside ones.
+constexpr char kFixedPort[] = "fixed";
 
 // The host controllers: UHCI, OHCI, EHCI and xHCI. A USB4 host interface (0x0c0340) has no USB devices
 // below it in sysfs and keeps what its driver chose.
@@ -28,8 +32,7 @@ constexpr std::array<const char*, 4> kHostControllerClasses = {"0x0c0300", "0x0c
 
 struct UsbDevice {
     std::string path;  // resolved sysfs path, under its controller's PCI device
-    bool isRootHub;
-    bool mayWake;
+    bool mayWake;      // an outside device whose own switch is on
 };
 
 std::string resolvePath(const std::string& path) {
@@ -48,18 +51,30 @@ bool isUnder(const std::string& path, const std::string& dir) {
     return path.rfind(dir + "/", 0) == 0;
 }
 
-// Devices only ("2-2", "usb2"): interfaces ("2-2:1.0") have no wakeup switch of their own.
+bool isRootHub(const std::string& entry) {
+    return entry.rfind("usb", 0) == 0;
+}
+
+// Devices only ("2-2"): interfaces ("2-2:1.0") have no wakeup switch of their own, and root hubs
+// ("usb2") are left to the kernel.
+bool isDevice(const std::string& entry) {
+    return entry.find(':') == std::string::npos && !isRootHub(entry);
+}
+
+bool mayWake(const std::string& base) {
+    if (readValue(base + "/bDeviceClass") == kHubClass) return false;
+    if (readValue(base + "/removable") == kFixedPort) return false;
+    return readValue(base + "/power/wakeup") == kEnabled;
+}
+
 std::vector<UsbDevice> findUsbDevices() {
     std::vector<UsbDevice> devices;
     for (const std::string& entry : listDir(kUsbDevices)) {
-        if (entry.find(':') != std::string::npos) continue;
+        if (!isDevice(entry)) continue;
         const std::string base = std::string(kUsbDevices) + "/" + entry;
         const std::string path = resolvePath(base);
         if (path.empty()) continue;
-        const bool isRootHub = entry.rfind("usb", 0) == 0;
-        const bool isHub = readValue(base + "/bDeviceClass") == kHubClass;
-        const bool mayWake = !isRootHub && !isHub && readValue(base + "/power/wakeup") == kEnabled;
-        devices.push_back({path, isRootHub, mayWake});
+        devices.push_back({path, mayWake(base)});
     }
     return devices;
 }
@@ -86,11 +101,7 @@ void updateUsbWakeup() {
         if (!isHostControllerClass(readValue(base + "/class"))) continue;
         const std::string controller = resolvePath(base);
         if (controller.empty()) continue;
-        const char* state = hasWakingDevice(controller, devices) ? kEnabled : kDisabled;
-        setWakeup(controller, state);
-        for (const UsbDevice& device : devices) {
-            if (device.isRootHub && isUnder(device.path, controller)) setWakeup(device.path, state);
-        }
+        setWakeup(controller, hasWakingDevice(controller, devices) ? kEnabled : kDisabled);
     }
 }
 

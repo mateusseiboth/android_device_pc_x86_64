@@ -245,6 +245,12 @@ void fillFromEnergy(HealthInfo* info) {
     if (info->batteryCurrentAverageMicroamps == 0) info->batteryCurrentAverageMicroamps = current;
 }
 
+// Many ACPI drivers report current_now unsigned, so a discharging battery showed a positive current (#689).
+// Android's current is negative while the battery discharges; a charging one keeps what the driver says.
+int32_t signedForStatus(int32_t current, BatteryStatus status) {
+    return status == BatteryStatus::DISCHARGING && current > 0 ? -current : current;
+}
+
 class PcHealth : public Health {
     std::mutex averageMutex_;
     CurrentAverage average_;
@@ -262,7 +268,8 @@ class PcHealth : public Health {
 
     ndk::ScopedAStatus getCurrentNowMicroamps(int32_t* out) override {
         auto total = aggregateEnergy();
-        if (!total || total->packs.size() < 2 || !total->powerKnown) return Health::getCurrentNowMicroamps(out);
+        if (!total || total->packs.size() < 2 || !total->powerKnown)
+            return signedForCharge(Health::getCurrentNowMicroamps(out), out);
         HealthInfo info;
         auto result = getHealthInfo(&info);
         if (!result.isOk()) return result;
@@ -272,7 +279,8 @@ class PcHealth : public Health {
 
     ndk::ScopedAStatus getCurrentAverageMicroamps(int32_t* out) override {
         auto total = aggregateEnergy();
-        if (!total || total->packs.size() < 2 || !total->powerKnown) return Health::getCurrentAverageMicroamps(out);
+        if (!total || total->packs.size() < 2 || !total->powerKnown)
+            return signedForCharge(Health::getCurrentAverageMicroamps(out), out);
         HealthInfo info;
         auto result = getHealthInfo(&info);
         if (!result.isOk()) return result;
@@ -332,12 +340,22 @@ class PcHealth : public Health {
             PLOG(ERROR) << "cannot register the reading timer";
     }
 
+  private:
+    ndk::ScopedAStatus signedForCharge(ndk::ScopedAStatus result, int32_t* out) {
+        BatteryStatus status = BatteryStatus::UNKNOWN;
+        if (result.isOk() && getChargeStatus(&status).isOk()) *out = signedForStatus(*out, status);
+        return result;
+    }
+
   protected:
     // An old battery's firmware can report more charge left than its full capacity, and the kernel's
     // capacity then passes 100 (296% on a Dell N5110, #1): the level stays between 0 and 100.
     void UpdateHealthInfo(HealthInfo* info) override {
         info->batteryLevel = std::clamp(info->batteryLevel, 0, 100);
         fillFromEnergy(info);
+        info->batteryCurrentMicroamps = signedForStatus(info->batteryCurrentMicroamps, info->batteryStatus);
+        info->batteryCurrentAverageMicroamps =
+                signedForStatus(info->batteryCurrentAverageMicroamps, info->batteryStatus);
         fillMissingReadings(info);
         std::lock_guard<std::mutex> lock(averageMutex_);
         batteryPublisher_.update();

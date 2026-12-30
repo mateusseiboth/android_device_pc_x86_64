@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The LineageOS Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+
+<!--
+     A generic laptop, in mA drawn from the battery at its nominal voltage (a 3- or 4-cell pack, 11 to 15 V).
+     No PC was measured: the values are typical of a 15 to 28 W laptop, so the share of each app is an estimate.
+     They only need to be in scale with one another; Settings > Battery usage hides the app list while
+     screen.full.display0 is under 10 mA, which AOSP's placeholder profile (0.1 mA everywhere) always is.
+-->
+<device name="Android">
+  <item name="none">0</item>
+
+  <!-- Display: panel electronics, then the backlight at full brightness on top of it (about 3.5 W and 7 W).
+       The built-in panel is display 0; an external monitor does not run on the battery. -->
+  <item name="ambient.on.display0">0</item>
+  <item name="screen.on.display0">300</item>
+  <item name="screen.full.display0">600</item>
+
+  <!-- CPU. cpu.suspend: asleep (s2idle or S3). cpu.idle: awake with no core running.
+       cpu.active: the package (uncore, memory) while awake, shared among apps by their CPU time. -->
+  <item name="cpu.suspend">5</item>
+  <item name="cpu.idle">50</item>
+  <array name="cpu.active">
+      <value>100</value>
+  </array>
+
+  <!-- Each running core. The x86 cpufreq drivers (intel_pstate, amd-pstate, acpi-cpufreq) make one scaling
+       policy per CPU, policyN for cpuN, and the pstate ones list no frequency steps. AOSP's cluster format
+       (cpu.clusters.cores, cpu.core_power.cluster0) only reaches policy0, so every policy is named here,
+       for up to 64 CPUs; a policy the PC does not have is ignored. 120 mA a core: 12 busy threads add
+       about 1.4 A (16 W). -->
+  <item name="cpu.scaling_policy_power.policy0">120</item>
+  <item name="cpu.scaling_policy_power.policy1">120</item>
+  <item name="cpu.scaling_policy_power.policy2">120</item>
+  <item name="cpu.scaling_policy_power.policy3">120</item>
+  <item name="cpu.scaling_policy_power.policy4">120</item>
+  <item name="cpu.scaling_policy_power.policy5">120</item>
+  <item name="cpu.scaling_policy_power.policy6">120</item>
+  <item name="cpu.scaling_policy_power.policy7">120</item>
+  <item name="cpu.scaling_policy_power.policy8">120</item>
+  <item name="cpu.scaling_policy_power.policy9">120</item>
+  <item name="cpu.scaling_policy_power.policy10">120</item>
+  <item name="cpu.scaling_policy_power.policy11">120</item>
+  <item name="cpu.scaling_policy_power.policy12">120</item>
+  <item name="cpu.scaling_policy_power.policy13">120</item>
+  <item name="cpu.scaling_policy_power.policy14">120</item>
+  <item name="cpu.scaling_policy_power.policy15">120</item>
+  <item name="cpu.scaling_policy_power.policy16">120</item>
+  <item name="cpu.scaling_policy_power.policy17">120</item>
+  <item name="cpu.scaling_policy_power.policy18">120</item>
+  <item name="cpu.scaling_policy_power.policy19">120</item>
+  <item name="cpu.scaling_policy_power.policy20">120</item>
+  <item name="cpu.scaling_policy_power.policy21">120</item>
+  <item name="cpu.scaling_policy_power.policy22">120</item>
+  <item name="cpu.scaling_policy_power.policy23">120</item>
+  <item name="cpu.scaling_policy_power.policy24">120</item>
+  <item name="cpu.scaling_policy_power.policy25">120</item>
+  <item name="cpu.scaling_policy_power.policy26">120</item>
+  <item name="cpu.scaling_policy_power.policy27">120</item>
+  <item name="cpu.scaling_policy_power.policy28">120</item>
+  <item name="cpu.scaling_policy_power.policy29">120</item>
+  <item name="cpu.scaling_policy_power.policy30">120</item>
+  <item name="cpu.scaling_policy_power.policy31">120</item>
+  <item name="cpu.scaling_policy_power.policy32">120</item>
+  <item name="cpu.scaling_policy_power.policy33">120</item>
+  <item name="cpu.scaling_policy_power.policy34">120</item>
+  <item name="cpu.scaling_policy_power.policy35">120</item>
+  <item name="cpu.scaling_policy_power.policy36">120</item>
+  <item name="cpu.scaling_policy_power.policy37">120</item>
+  <item name="cpu.scaling_policy_power.policy38">120</item>
+  <item name="cpu.scaling_policy_power.policy39">120</item>
+  <item name="cpu.scaling_policy_power.policy40">120</item>
+  <item name="cpu.scaling_policy_power.policy41">120</item>
+  <item name="cpu.scaling_policy_power.policy42">120</item>
+  <item name="cpu.scaling_policy_power.policy43">120</item>
+  <item name="cpu.scaling_policy_power.policy44">120</item>
+  <item name="cpu.scaling_policy_power.policy45">120</item>
+  <item name="cpu.scaling_policy_power.policy46">120</item>
+  <item name="cpu.scaling_policy_power.policy47">120</item>
+  <item name="cpu.scaling_policy_power.policy48">120</item>
+  <item name="cpu.scaling_policy_power.policy49">120</item>
+  <item name="cpu.scaling_policy_power.policy50">120</item>
+  <item name="cpu.scaling_policy_power.policy51">120</item>
+  <item name="cpu.scaling_policy_power.policy52">120</item>
+  <item name="cpu.scaling_policy_power.policy53">120</item>
+  <item name="cpu.scaling_policy_power.policy54">120</item>
+  <item name="cpu.scaling_policy_power.policy55">120</item>
+  <item name="cpu.scaling_policy_power.policy56">120</item>
+  <item name="cpu.scaling_policy_power.policy57">120</item>
+  <item name="cpu.scaling_policy_power.policy58">120</item>
+  <item name="cpu.scaling_policy_power.policy59">120</item>
+  <item name="cpu.scaling_policy_power.policy60">120</item>
+  <item name="cpu.scaling_policy_power.policy61">120</item>
+  <item name="cpu.scaling_policy_power.policy62">120</item>
+  <item name="cpu.scaling_policy_power.policy63">120</item>
+
+  <!-- Memory bandwidth, one bucket. -->
+  <array name="memory.bandwidths">
+      <value>20</value>
+  </array>
+
+  <!-- Used only when the health HAL reports no capacity; Android takes the battery's real one from it. -->
+  <item name="battery.capacity">4000</item>
+
+  <!-- Wi-Fi (an M.2 card): associated and idle, transferring, scanning. -->
+  <item name="wifi.on">5</item>
+  <item name="wifi.active">120</item>
+  <item name="wifi.scan">80</item>
+  <item name="wifi.controller.idle">5</item>
+  <item name="wifi.controller.rx">100</item>
+  <item name="wifi.controller.tx">150</item>
+  <array name="wifi.controller.tx_levels">
+  </array>
+  <!-- 0: the time-based values above are used, not an energy figure from the card. -->
+  <item name="wifi.controller.voltage">0</item>
+  <array name="wifi.batchedscan">
+      <value>.0002</value> <!-- 1-8/hr -->
+      <value>.002</value>  <!-- 9-64/hr -->
+      <value>.02</value>   <!-- 65-512/hr -->
+      <value>.2</value>    <!-- 513-4,096/hr -->
+      <value>2</value>     <!-- 4097-/hr -->
+  </array>
+
+  <!-- Bluetooth. -->
+  <item name="bluetooth.on">1</item>
+  <item name="bluetooth.active">15</item>
+  <item name="bluetooth.controller.idle">1</item>
+  <item name="bluetooth.controller.rx">15</item>
+  <item name="bluetooth.controller.tx">20</item>
+  <item name="bluetooth.controller.voltage">0</item>
+
+  <!-- Playback: the codec and amplifier; video decoding on the GPU. -->
+  <item name="audio">30</item>
+  <item name="video">80</item>
+
+  <!-- A webcam has no flash. -->
+  <item name="camera.flashlight">0</item>
+  <item name="camera.avg">60</item>
+
+  <!-- No cellular radio or GPS to account for. -->
+  <item name="gps.on">0</item>
+  <array name="gps.signalqualitybased">
+      <value>0</value>
+      <value>0</value>
+  </array>
+  <item name="gps.voltage">0</item>
+  <item name="radio.active">0</item>
+  <item name="radio.scanning">0</item>
+  <array name="radio.on">
+      <value>0</value>
+  </array>
+  <modem>
+    <sleep>0</sleep>
+    <idle>0</idle>
+    <active rat="DEFAULT">
+      <receive>0</receive>
+      <transmit level="0">0</transmit>
+      <transmit level="1">0</transmit>
+      <transmit level="2">0</transmit>
+      <transmit level="3">0</transmit>
+      <transmit level="4">0</transmit>
+    </active>
+  </modem>
+  <item name="modem.controller.voltage">0</item>
+</device>
