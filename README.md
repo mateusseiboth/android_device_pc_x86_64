@@ -80,10 +80,10 @@ Detailed documentation is organized in the [GitHub Wiki](https://github.com/mate
 
 | Page | Topics |
 |---|---|
-| [Desktop & Customization](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Desktop-and-Customization) | Desktop UI, widgets, Single bar, display scale/font/VRR, wallpapers, app icon/name editing, Device settings, Smart pointer, Alt+F4 and keyboard shortcuts |
+| [Desktop & Customization](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Desktop-and-Customization) | Desktop UI, widgets, notification count on the dots, Single bar, display scale/font/VRR, wallpapers, app icon/name editing, Device settings, Smart pointer, Alt+F4 and keyboard shortcuts |
 | [Apps, ARM & Google Services](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Apps-ARM-and-Google-Services) | microG and Google apps add-ons, WebView, Gemini/Magic Pointer, ARM apps (Berberis & Houdini 14), Mobile mode device profiles, Games & Key Mapper, Chromium, BackTalk & eSpeak NG |
 | [Linux Terminal](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Linux-Terminal) | Linux containers (`pc-containerd`), PcWayland windows, Linux App Store (Flathub), host device passthrough, systemd |
-| [Audio & USB](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Audio-and-USB) | Sound panel, per-app volume, bit-perfect USB DAC audio, Studio mic, USB-C/Thunderbolt/USB4, hardware audio codecs, SoundWire/SOF/AVS/HDMI/DP audio |
+| [Audio & USB](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Audio-and-USB) | Sound panel, per-app volume, bit-perfect USB DAC audio, Studio mic, Bluetooth speaker mode, USB-C/Thunderbolt/USB4, hardware audio codecs, SoundWire/SOF/AVS/HDMI/DP audio |
 | [Networking & Sharing](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Networking-and-Sharing) | SMB folder sharing (`ksmbd`), system-wide ad blocking, WireGuard VPN, DLNA/Miracast Cast receiver |
 | [Security & Root](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Security-and-Root) | UEFI Secure Boot (shim/MOK), data encryption, USB protection while locked, App lock, Root access & KernelSU |
 
@@ -93,7 +93,7 @@ Detailed documentation is organized in the [GitHub Wiki](https://github.com/mate
 |---|---|
 | [Hardware: Graphics & Video](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Hardware-Graphics-and-Video) | Vulkan/OpenGL ES, NVIDIA/NVK, Intel Gen7 `hasvk`, ANGLE fallback, hybrid/discrete GPUs, software graphics, VA-API Codec2, multi-display, CPU requirements & microcode |
 | [Hardware: Connectivity & Cameras](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Hardware-Connectivity-and-Cameras) | Wi-Fi, Broadcom `wl`/`b43` firmware, Bluetooth & firmware downloads, LTE/GNSS modems, USB webcams, Intel IPU3/IPU6 and MacBook FaceTime HD cameras |
-| [Hardware: Input, Sensors & Devices](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Hardware-Input-Sensors-and-Devices) | IIO sensors, SD/eMMC storage, keyboards & backlight, touchpads & tablet mode, game controllers & Xbox Wireless Adapters, wake-ups, device-specific hardware notes |
+| [Hardware: Input, Sensors & Devices](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Hardware-Input-Sensors-and-Devices) | IIO sensors, SD/eMMC storage and optical drives, keyboards & backlight, touchpads (semi-MT ALPS too) & tablet mode, game controllers & Xbox Wireless Adapters, wake-ups, device-specific hardware notes |
 | [Surface Devices](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Surface-Devices) | `linux-surface` patches, Surface Pro/Book/Laptop/Go quirks, `iptsd` touch & pen, Type Cover |
 | [Tested Devices](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Tested-Devices) | Community-tested laptops, tablets, 2-in-1s, virtual machines, and desktop motherboards, CPUs and GPUs |
 
@@ -102,7 +102,7 @@ Detailed documentation is organized in the [GitHub Wiki](https://github.com/mate
 | Page | Topics |
 |---|---|
 | [Power, Battery & Kernel Tuning](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Power-Battery-and-Kernel-Tuning) | Battery health HAL, Power HAL profiles/boosts/cooling/fan curves, adaptive charging, zram/mmd, BORE, MGLRU, `amd-pstate` and sysctls |
-| [Boot, Logs & Debugging](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Boot-Logs-and-Debugging) | Boot animation, live `pc-bootlog`, boot/panic log collection, live USB log capture, `adb` over network, wakeup reasons and `pm_trace` sleep debugging |
+| [Boot, Logs & Debugging](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Boot-Logs-and-Debugging) | Boot animation with boot progress, live `pc-bootlog`, boot/panic log collection, live USB log capture, `adb` over network, wakeup reasons and `pm_trace` sleep debugging |
 | [Sources & Projects](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Sources-and-Projects) | `local_manifest.xml`, patches, all system apps, forks, repository directory tree, unit tests and To do list |
 | [Building from Source](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Building-from-Source) | Full build chain, kernel-only builds, Mesa host tools, Secure Boot key generation, Waydroid images |
 
@@ -167,6 +167,8 @@ repositories, patches, system apps and the repository tree.
 ## Reporting issues
 
 - Please test on the latest build first and attach logs from **Diagnostics > Logs > Save logs**.
+- [Open an issue](https://github.com/mateusseiboth/android_device_pc_x86_64/issues/new/choose) with the **Bug report** or
+  **Feature request** form; a blank issue is still possible.
 - If the system does not boot, see
   [Logs and panics](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Boot-Logs-and-Debugging#logs-and-panics)
   to capture logs onto a USB stick.
