@@ -71,3 +71,8 @@ set_prop(pc_radios, vendor_pc_wifi_prop)
 # Individual internal battery readings published by the Health HAL.
 vendor_restricted_prop(vendor_pc_battery_prop)
 get_prop(system_app, vendor_pc_battery_prop)
+
+# Kill switch for the external monitors' brightness over DDC/CI (persist.vendor.pc.ddc.brightness), set by hand (setprop
+# as root); the lights HAL reads it.
+vendor_internal_prop(vendor_pc_ddc_prop)
+get_prop(hal_light_pc, vendor_pc_ddc_prop)

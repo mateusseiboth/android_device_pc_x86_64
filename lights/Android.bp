@@ -1,9 +1,14 @@
-// The display's backlight for Android's brightness (Lights.cpp).
+// The display's backlight for Android's brightness (Lights.cpp), or the external monitors' own brightness
+// over DDC/CI when there is no backlight (MonitorBrightness.cpp, Ddc.cpp).
 cc_binary {
     name: "android.hardware.lights-service.pc",
     relative_install_path: "hw",
     vendor: true,
-    srcs: ["Lights.cpp"],
+    srcs: [
+        "Ddc.cpp",
+        "Lights.cpp",
+        "MonitorBrightness.cpp",
+    ],
     init_rc: ["lights-pc.rc"],
     vintf_fragments: ["lights-pc.xml"],
     shared_libs: [

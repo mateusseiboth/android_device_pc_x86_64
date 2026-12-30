@@ -1,0 +1,22 @@
+# Our lights HAL (lights/): Android's brightness on the backlight in sysfs, or, without one, on the external monitors
+# over DDC/CI (#737) through the I2C bus of each connector's cable (/dev/i2c-N, I2C_RDWR).
+type hal_light_pc, domain;
+hal_server_domain(hal_light_pc, hal_light)
+
+type hal_light_pc_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(hal_light_pc)
+
+# The i2c-dev nodes (CONFIG_I2C_CHARDEV, kernel/config.d/i2c-dev.config). Nothing else on the device opens them.
+type pc_i2c_device, dev_type;
+allow hal_light_pc pc_i2c_device:chr_file rw_file_perms;
+
+# /sys/class/backlight/* (brightness is written), /sys/class/drm/card*-* (status, the ddc link and the AUX
+# channel's i2c-N child): their folders sit under each GPU's PCI device, which genfscon cannot name one by one.
+r_dir_file(hal_light_pc, sysfs)
+allow hal_light_pc sysfs:file w_file_perms;
+
+# Display hotplugs (DRM uevents): a monitor that did not answer over DDC/CI gets another try once plugged again.
+allow hal_light_pc self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+
+# Whether the primary display is a monitor (set by the display HAL).
+get_prop(hal_light_pc, vendor_pc_display_prop)
