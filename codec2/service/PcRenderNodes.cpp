@@ -39,8 +39,12 @@ bool isHwDecodeHeldBack(const char *node) {
 std::optional<PcRenderNode> findRenderNode(const PcNodeProbe &probe) {
     char panelNode[PROPERTY_VALUE_MAX] = {};
     if (property_get(kPanelNodeProp, panelNode, "") > 0) {
+        // The screen's GPU is known: decode there or not at all. Another GPU's decoder would write into buffers
+        // gralloc allocated on the screen's GPU (#398). A Fermi card on nouveau has no video firmware, so H.264
+        // went to the Intel iGPU while gralloc ran on nouveau (#703); the software decoders take over instead.
         std::optional<PcNodeCaps> caps = probe(panelNode);
         if (caps) return PcRenderNode{panelNode, *caps};
+        return std::nullopt;
     }
     for (int minor = kFirstRenderMinor; minor <= kLastRenderMinor; minor++) {
         const std::string node = "/dev/dri/renderD" + std::to_string(minor);

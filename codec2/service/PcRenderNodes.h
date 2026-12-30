@@ -44,8 +44,8 @@ bool isHwDecodeHeldBack(const char *node);
 
 /*
  * The render node of the GPU that drives the panel (vendor.pc.gpu.render_node, set by pc-gpu-power.sh) when
- * the probe accepts it, so the component and gralloc use the same GPU (#398). Otherwise the first of
- * /dev/dri/renderD128..135 the probe accepts, or nothing.
+ * the probe accepts it, so the component and gralloc use the same GPU (#398), and nothing when the probe rejects
+ * it (#703). Without that property, the first of /dev/dri/renderD128..135 the probe accepts, or nothing.
  */
 std::optional<PcRenderNode> findRenderNode(const PcNodeProbe &probe);
 
