@@ -165,31 +165,47 @@ std::string readDmi(const char* field) {
 
 /** A board whose firmware gives no mount matrix, or a wrong one, and the matrix it needs. */
 struct BoardMount {
-    const char* vendor;   // /sys/class/dmi/id/sys_vendor
+    const char* vendor;   // the start of /sys/class/dmi/id/sys_vendor (the hwdb's "svnChuwi*")
     const char* product;  // /sys/class/dmi/id/product_name
     Matrix mount;
+    // Only the sensor of this ACPI device (BOSC0200: its IIO device sits under i2c-BOSC0200:00),
+    // for a board sold with more than one kind of sensor; nullptr: every sensor of the board.
+    const char* acpiId;
 };
 
 // From systemd's hwdb.d/60-sensor.hwdb, which Linux desktops follow, written the same way.
-constexpr std::array<BoardMount, 4> kBoardMounts = {{
+constexpr std::array<BoardMount, 5> kBoardMounts = {{
         // Lenovo Legion Go (83E1): a portrait panel shown landscape. amd_sfh gives no mount matrix;
         // two poses of #477 (landscape, and standing on its left side) agree with the hwdb's.
-        {"LENOVO", "83E1", {0, 1, 0, -1, 0, 0, 0, 0, 1}},
+        {"LENOVO", "83E1", {0, 1, 0, -1, 0, 0, 0, 0, 1}, nullptr},
         // Lenovo IdeaPad Miix 510 (80U1, 80XE): the BMA222E (BOSC0200) gives no usable mount matrix
         // and the screen turned 90 degrees off in every pose; #566 set the hwdb's by property and
         // every pose came out right.
-        {"LENOVO", "80U1", {0, -1, 0, -1, 0, 0, 0, 0, 1}},
-        {"LENOVO", "80XE", {0, -1, 0, -1, 0, 0, 0, 0, 1}},
+        {"LENOVO", "80U1", {0, -1, 0, -1, 0, 0, 0, 0, 1}, nullptr},
+        {"LENOVO", "80XE", {0, -1, 0, -1, 0, 0, 0, 0, 1}, nullptr},
         // Gateway GWTC116-2: the display's KXCJ91008 (KIOX010A) reports x mirrored and ACPI gives no
         // mount matrix, so the screen turned left for right.
-        {"GPU Company", "GWTC116-2", {-1, 0, 0, 0, 1, 0, 0, 0, 1}},
+        {"GPU Company", "GWTC116-2", {-1, 0, 0, 0, 1, 0, 0, 0, 1}, nullptr},
+        // Chuwi Hi13 (CWI534) with a BMA250 (BOSC0200): the matrix ACPI gives is wrong and the
+        // sensor's own axes are the screen's, as the hwdb says. The Hi13 with a KXCJ9 (KIOX000A)
+        // keeps the matrix its driver gives.
+        {"Chuwi", "Hi13", {1, 0, 0, 0, 1, 0, 0, 0, 1}, "BOSC0200"},
 }};
+
+/** Whether the IIO device in dir belongs to the ACPI device acpiId (its path has "<acpiId>:"). */
+bool isOnAcpiDevice(const std::string& dir, const char* acpiId) {
+    std::error_code error;
+    auto real = std::filesystem::canonical(dir, error);
+    return !error && real.string().find(std::string(acpiId) + ":") != std::string::npos;
+}
 
 std::optional<Matrix> readBoardMountMatrix(const std::string& dir) {
     static const std::string vendor = readDmi("sys_vendor");
     static const std::string product = readDmi("product_name");
     for (const auto& board : kBoardMounts) {
-        if (vendor != board.vendor || product != board.product) continue;
+        if (!::android::base::StartsWith(vendor, board.vendor)) continue;
+        if (product != board.product) continue;
+        if (board.acpiId != nullptr && !isOnAcpiDevice(dir, board.acpiId)) continue;
         ALOGI("%s: mount matrix of the %s %s", dir.c_str(), board.vendor, board.product);
         return board.mount;
     }
@@ -198,13 +214,19 @@ std::optional<Matrix> readBoardMountMatrix(const std::string& dir) {
 
 /**
  * The mount matrix the property sets, else the board's (kBoardMounts), else the one the driver or
- * ACPI gives, else identity.
+ * ACPI gives, else identity. The driver's file is named for how far it is shared: the type's
+ * (in_accel_mount_matrix: kxcjk-1013, mxc4005, inv_mpu6050), the direction's (in_mount_matrix:
+ * bmc150-accel, bmi160, bma180, bma400) or the device's (mount_matrix: st_accel). Without
+ * in_mount_matrix the BMA253 (BOSC0200) of a Dell Inspiron 5280 lost its ACPI matrix,
+ * "-1, 0, 0; 0, -1, 0; 0, 0, -1", and the screen turned upside down (#718).
  */
 Matrix readMountMatrix(const std::string& dir, const std::string& type) {
     if (auto matrix = readMountMatrixProperty(dir)) return *matrix;
     if (auto matrix = readBoardMountMatrix(dir)) return *matrix;
     std::string text;
-    for (const std::string& file : {"/in_" + type + "_mount_matrix", std::string("/mount_matrix")}) {
+    const std::array<std::string, 3> files = {"/in_" + type + "_mount_matrix", "/in_mount_matrix",
+                                              "/mount_matrix"};
+    for (const std::string& file : files) {
         if (!::android::base::ReadFileToString(dir + file, &text)) continue;
         if (auto matrix = parseMountMatrix(text)) return *matrix;
     }
