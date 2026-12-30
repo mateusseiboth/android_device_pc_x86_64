@@ -757,8 +757,9 @@ PRODUCT_PACKAGES += \
 
 # Smart pointer (packages/apps/PcSmartPointer): shake the pointer or press Meta+G and act on what is under it (copy,
 # search, translate, share, save, an optional assistant). Off until switched on in the Mouse and the Touchpad
-# settings. microG edition only: its overlay makes it the contextual search app (editions/overlay-config.xml), and
-# the Google apps edition hides the app (addons/make_addon.py SMART_POINTER_PATHS) for Google's Magic Pointer.
+# settings. The pointer is microG edition only: its overlay makes it the contextual search app
+# (editions/overlay-config.xml); in the Google apps edition the app hides its pointer settings for Google's Magic
+# Pointer. Its area tool (Meta+Shift+S or a Quick Settings tile, #732) works in both editions.
 # Both overlay-config files name the overlay, so it is built for both editions.
 PRODUCT_PACKAGES += \
     PcSmartPointer \
