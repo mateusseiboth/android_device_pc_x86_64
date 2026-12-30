@@ -1,0 +1,156 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Subject: [PATCH] drm/i915/hdmi: HUANANZHI B250-D4 HDMI ports are native HDMI
+
+On the HUANANZHI B250-D4 (Kaby Lake, BIOS 03/15/2021) a 1920x1080 100 Hz
+monitor on the HDMI connector only gets 1080p at 60, 59.94 and 50 Hz.
+The 75 Hz (174.5 MHz) and 100 Hz (228.8 MHz) modes of its EDID are
+pruned, while Windows drives the same monitor at 100 Hz.
+
+The board ships the Intel reference VBT (the GPU even keeps the Intel
+reference subsystem id 8086:2015). That VBT declares DP and HDMI on the
+HDMI ports, so intel_bios_encoder_supports_dp_dual_mode() calls them
+DP++ ports. It also claims an LSPCON on another port that has none
+("Failed to probe lspcon"), another sign the table was never adapted.
+
+A native HDMI monitor has nothing at the DP dual mode I2C address, so
+drm_dp_dual_mode_detect() returns DRM_DP_DUAL_MODE_UNKNOWN. intel_hdmi_dp_dual_mode_detect() then assumes
+a type 1 DVI adaptor because the VBT says DP++,
+drm_dp_dual_mode_max_tmds_clock() returns 165000 kHz for it, and
+hdmi_port_clock_limit() caps every mode at 165 MHz. The sink (HDMI
+VSDB max TMDS 250 MHz) and source (300 MHz on gen9) limits never get a
+say.
+
+Add a DMI quirk for this board that makes the HDMI code treat its ports
+as native HDMI, the same thing upstream already does for ports the VBT
+does not mark as DP++: no type 1 adaptor is assumed, and a detected
+adaptor's limit is ignored on gen8+. The source limit, the VBT HDMI max
+data rate and the sink's EDID limit still apply.
+
+The quirk matches the board vendor and name exactly, so no other machine
+changes. The cost on this board: if it also has a real DisplayPort
+connector, a passive DP++ to HDMI/DVI dongle plugged there is no longer
+capped at the dongle's limit (165 MHz for type 1, the reported one for
+type 2), and a mode above what the dongle handles may show a blank
+screen until a lower mode is picked. The DP and LSPCON paths do not
+use this code and are unchanged.
+
+Reported in issue #729 of android_device_pc_x86_64.
+
+---
+diff --git a/drivers/gpu/drm/i915/display/intel_hdmi.c b/drivers/gpu/drm/i915/display/intel_hdmi.c
+index b9d11fb85..5b5840601 100644
+--- a/drivers/gpu/drm/i915/display/intel_hdmi.c
++++ b/drivers/gpu/drm/i915/display/intel_hdmi.c
+@@ -66,6 +66,7 @@
+ #include "intel_lspcon.h"
+ #include "intel_panel.h"
+ #include "intel_pfit.h"
++#include "intel_quirks.h"
+ #include "intel_snps_phy.h"
+ #include "intel_vrr.h"
+ 
+@@ -2492,6 +2493,19 @@ intel_hdmi_unset_edid(struct drm_connector *_connector)
+ 	connector->detect_edid = NULL;
+ }
+ 
++/*
++ * A DP++ port may have an undetectable type 1 adaptor between the source and
++ * the sink. The VBT says which ports are DP++, unless a quirk says the VBT is
++ * wrong about it.
++ */
++static bool intel_hdmi_is_dp_dual_mode_port(struct intel_encoder *encoder)
++{
++	struct intel_display *display = to_intel_display(encoder);
++
++	return intel_bios_encoder_supports_dp_dual_mode(encoder->devdata) &&
++		!intel_has_quirk(display, QUIRK_IGNORE_VBT_DP_DUAL_MODE);
++}
++
+ static void
+ intel_hdmi_dp_dual_mode_detect(struct drm_connector *_connector)
+ {
+@@ -2515,7 +2529,7 @@ intel_hdmi_dp_dual_mode_detect(struct drm_connector *_connector)
+ 	 */
+ 	if (type == DRM_DP_DUAL_MODE_UNKNOWN) {
+ 		if (!connector->base.force &&
+-		    intel_bios_encoder_supports_dp_dual_mode(encoder->devdata)) {
++		    intel_hdmi_is_dp_dual_mode_port(encoder)) {
+ 			drm_dbg_kms(display->drm,
+ 				    "Assuming DP dual mode adaptor presence based on VBT\n");
+ 			type = DRM_DP_DUAL_MODE_TYPE1_DVI;
+@@ -2538,7 +2552,7 @@ intel_hdmi_dp_dual_mode_detect(struct drm_connector *_connector)
+ 
+ 	/* Older VBTs are often buggy and can't be trusted :( Play it safe. */
+ 	if ((DISPLAY_VER(display) >= 8 || display->platform.haswell) &&
+-	    !intel_bios_encoder_supports_dp_dual_mode(encoder->devdata)) {
++	    !intel_hdmi_is_dp_dual_mode_port(encoder)) {
+ 		drm_dbg_kms(display->drm,
+ 			    "Ignoring DP dual mode adaptor max TMDS clock for native HDMI port\n");
+ 		hdmi->dp_dual_mode.max_tmds_clock = 0;
+diff --git a/drivers/gpu/drm/i915/display/intel_quirks.c b/drivers/gpu/drm/i915/display/intel_quirks.c
+index 7d7db774d..798299771 100644
+--- a/drivers/gpu/drm/i915/display/intel_quirks.c
++++ b/drivers/gpu/drm/i915/display/intel_quirks.c
+@@ -100,6 +100,17 @@ static void quirk_disable_psr2(struct intel_display *display)
+ 	drm_info(display->drm, "PSR2 support not currently available for this setup, applying disable PSR2 quirk\n");
+ }
+ 
++/*
++ * Some desktop boards ship the Intel reference VBT, which marks their HDMI
++ * connectors as DP++ ports. A native HDMI connector then gets the 165 MHz
++ * limit of a type 1 DP dual mode adaptor that is not there.
++ */
++static void quirk_ignore_vbt_dp_dual_mode(struct intel_display *display)
++{
++	intel_set_quirk(display, QUIRK_IGNORE_VBT_DP_DUAL_MODE);
++	drm_info(display->drm, "Applying ignore VBT DP dual mode quirk\n");
++}
++
+ struct intel_quirk {
+ 	int device;
+ 	int subsystem_vendor;
+@@ -142,6 +153,12 @@ static int intel_dmi_no_pps_backlight(const struct dmi_system_id *id)
+ 	return 1;
+ }
+ 
++static int intel_dmi_native_hdmi(const struct dmi_system_id *id)
++{
++	DRM_INFO("HDMI ports are native HDMI on %s\n", id->ident);
++	return 1;
++}
++
+ static const struct intel_dmi_quirk intel_dmi_quirks[] = {
+ 	{
+ 		.dmi_id_list = &(const struct dmi_system_id[]) {
+@@ -188,6 +205,19 @@ static const struct intel_dmi_quirk intel_dmi_quirks[] = {
+ 		},
+ 		.hook = quirk_no_pps_backlight_power_hook,
+ 	},
++	{
++		.dmi_id_list = &(const struct dmi_system_id[]) {
++			{
++				.callback = intel_dmi_native_hdmi,
++				.ident = "HUANANZHI B250-D4",
++				.matches = {DMI_EXACT_MATCH(DMI_BOARD_VENDOR, "HUANANZHI"),
++					    DMI_EXACT_MATCH(DMI_BOARD_NAME, "B250-D4"),
++				},
++			},
++			{ }
++		},
++		.hook = quirk_ignore_vbt_dp_dual_mode,
++	},
+ };
+ 
+ static struct intel_quirk intel_quirks[] = {
+diff --git a/drivers/gpu/drm/i915/display/intel_quirks.h b/drivers/gpu/drm/i915/display/intel_quirks.h
+index 970a4fe52..b52f6ad5b 100644
+--- a/drivers/gpu/drm/i915/display/intel_quirks.h
++++ b/drivers/gpu/drm/i915/display/intel_quirks.h
+@@ -23,6 +23,7 @@ enum intel_quirk_id {
+ 	QUIRK_EDP_LIMIT_RATE_HBR2,
+ 	QUIRK_DISABLE_EDP_PANEL_REPLAY,
+ 	QUIRK_DISABLE_PSR2,
++	QUIRK_IGNORE_VBT_DP_DUAL_MODE,
+ };
+ 
+ void intel_init_quirks(struct intel_display *display);
