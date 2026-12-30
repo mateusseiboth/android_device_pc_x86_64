@@ -1,0 +1,44 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 30 Dec 2026 12:05:00 -0400
+Subject: [PATCH] media: ipu-bridge: add the Himax HM2051
+
+The CIO2 connects only the sensors ipu-bridge knows. Add the HM2051
+under its own HID (HIMX2051) and under INT347B, the HID the Dell
+Inspiron 5280 2-in-1 gives its front camera (#719): one lane at
+240 MHz, the link frequency of the hm2051 driver's modes. The entries
+touch no other sensor.
+
+The upstream series that adds these entries (part 3 of 6,
+https://lists.openwall.net/linux-kernel/2026/11/30/1176) lists HIMX2051
+with 19200000 as quoted in #719, the sensor's input clock, as the link
+frequency; 240 MHz is the frequency the driver reports and the one the
+Inspiron 5280 was tested with.
+
+Co-developed-by: JSREON (github.com/JSREON)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/719
+---
+ drivers/media/pci/intel/ipu-bridge.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/media/pci/intel/ipu-bridge.c b/drivers/media/pci/intel/ipu-bridge.c
+index ac9cab8..cf040ae 100644
+--- a/drivers/media/pci/intel/ipu-bridge.c
++++ b/drivers/media/pci/intel/ipu-bridge.c
+@@ -54,6 +54,8 @@ static const struct ipu_sensor_config ipu_supported_sensors[] = {
+ 	IPU_SENSOR_CONFIG("GCTI5024", 1, 420000000),
+ 	/* Himax HM11B1 */
+ 	IPU_SENSOR_CONFIG("HIMX11B1", 1, 384000000),
++	/* Himax HM2051 */
++	IPU_SENSOR_CONFIG("HIMX2051", 1, 240000000),
+ 	/* Himax HM2170 */
+ 	IPU_SENSOR_CONFIG("HIMX2170", 1, 384000000),
+ 	/* Himax HM2172 */
+@@ -72,6 +74,8 @@ static const struct ipu_sensor_config ipu_supported_sensors[] = {
+ 	IPU_SENSOR_CONFIG("INT3479", 1, 422400000),
+ 	/* Omnivision OV8865 */
+ 	IPU_SENSOR_CONFIG("INT347A", 1, 360000000),
++	/* Himax HM2051 (Dell Inspiron 5280 2-in-1) */
++	IPU_SENSOR_CONFIG("INT347B", 1, 240000000),
+ 	/* Omnivision OV7251 */
+ 	IPU_SENSOR_CONFIG("INT347E", 1, 319200000),
+ 	/* Hynix Hi-556 */

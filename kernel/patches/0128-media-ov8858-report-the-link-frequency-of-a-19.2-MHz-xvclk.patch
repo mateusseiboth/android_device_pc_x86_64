@@ -1,0 +1,197 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 30 Dec 2026 12:10:00 -0400
+Subject: [PATCH] media: ov8858: report the link frequency of a 19.2 MHz xvclk
+
+The OV8858 of the Dell Latitude 5175, 5285 and 5290 2-in-1 and of the
+Inspiron 5280 2-in-1 gets its clock from the TPS68470 PMIC, at the
+19.2 MHz the firmware asks for ("xvclk mismatched, modes are based on
+24MHz" in the 5175's log, #510). The mode tables are written for
+24 MHz, and the sensor PLL scales with its input clock: on 19.2 MHz the
+same tables send 288 MHz on the link, not the 360 MHz the driver
+reported, and the pixel rate is 230.4 MHz, not 288 MHz. The CIO2 sets
+up its receiver from the link frequency and libcamera computes frame
+durations and exposure times from the pixel rate.
+
+Report the link frequency and pixel rate of the clock the sensor
+actually gets: 360/288 MHz on 24 MHz, 288/230.4 MHz on 19.2 MHz. Any
+other rate keeps the 24 MHz values with the warning, as before. The
+power-on delay (8192 clock cycles) follows the clock too.
+
+The clock is not set to 24 MHz instead: on all these boards the
+TPS68470 clock also feeds the front sensor, which needs 19.2 MHz (the
+OV5670 refuses any other rate at probe, and the HM2051's tables are for
+19.2 MHz). A change from one sensor would retune the other's clock.
+
+get_selection reports the pixel array: 3296x2480 for NATIVE_SIZE and
+CROP_BOUNDS, and the 3264x2448 active area at (16, 16), which both
+modes read out (1632x1224 bins it), for CROP and CROP_DEFAULT.
+libcamera takes the pixel array size, active area and analogue crop
+from them.
+
+Based on JSREON's Inspiron 5280 change (#719), tested there with the
+rear camera's preview and still capture. Changes from it: the selection
+targets give the array and the active area instead of the current
+format's size, and an unexpected clock rate keeps the warning.
+
+Co-developed-by: JSREON (github.com/JSREON)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/719
+---
+ drivers/media/i2c/ov8858.c | 80 ++++++++++++++++++++++++++++++++------
+ 1 file changed, 68 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/media/i2c/ov8858.c b/drivers/media/i2c/ov8858.c
+index 524e87b..82bbf22 100644
+--- a/drivers/media/i2c/ov8858.c
++++ b/drivers/media/i2c/ov8858.c
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/pm_runtime.h>
+@@ -28,8 +29,22 @@
+ #include <media/v4l2-mediabus.h>
+ #include <media/v4l2-subdev.h>
+ 
+-#define OV8858_LINK_FREQ		360000000U
+-#define OV8858_XVCLK_FREQ		24000000
++/*
++ * The mode tables are written for a 24 MHz xvclk. The sensor PLL scales with
++ * xvclk, so the same tables on a 19.2 MHz xvclk give a 288 MHz link.
++ */
++#define OV8858_LINK_FREQ		360000000LL
++#define OV8858_XVCLK_FREQ		24000000UL
++#define OV8858_LINK_FREQ_19_2M		288000000LL
++#define OV8858_XVCLK_FREQ_19_2M		19200000UL
++
++/* The whole pixel array, and its active area that both modes read out. */
++#define OV8858_NATIVE_WIDTH		3296
++#define OV8858_NATIVE_HEIGHT		2480
++#define OV8858_ACTIVE_LEFT		16
++#define OV8858_ACTIVE_TOP		16
++#define OV8858_ACTIVE_WIDTH		3264
++#define OV8858_ACTIVE_HEIGHT		2448
+ 
+ #define OV8858_REG_SIZE_SHIFT		16
+ #define OV8858_REG_ADDR_MASK		0xffff
+@@ -119,6 +134,8 @@ struct ov8858 {
+ 	const struct regval	*global_regs;
+ 
+ 	unsigned int		num_lanes;
++	unsigned long		xvclk_rate;
++	s64			link_freq;
+ };
+ 
+ static inline struct ov8858 *sd_to_ov8858(struct v4l2_subdev *sd)
+@@ -1222,10 +1239,6 @@ static const struct ov8858_mode ov8858_modes[] = {
+ 	},
+ };
+ 
+-static const s64 link_freq_menu_items[] = {
+-	OV8858_LINK_FREQ
+-};
+-
+ static const char * const ov8858_test_pattern_menu[] = {
+ 	"Disabled",
+ 	"Vertical Color Bar Type 1",
+@@ -1491,11 +1504,37 @@ static int ov8858_init_state(struct v4l2_subdev *sd,
+ 	return 0;
+ }
+ 
++static int ov8858_get_selection(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *sd_state,
++				struct v4l2_subdev_selection *sel)
++{
++	switch (sel->target) {
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = OV8858_NATIVE_WIDTH;
++		sel->r.height = OV8858_NATIVE_HEIGHT;
++		return 0;
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++		/* Both modes read the whole active area (1632x1224 bins it). */
++		sel->r.left = OV8858_ACTIVE_LEFT;
++		sel->r.top = OV8858_ACTIVE_TOP;
++		sel->r.width = OV8858_ACTIVE_WIDTH;
++		sel->r.height = OV8858_ACTIVE_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
+ static const struct v4l2_subdev_pad_ops ov8858_pad_ops = {
+ 	.enum_mbus_code = ov8858_enum_mbus_code,
+ 	.enum_frame_size = ov8858_enum_frame_sizes,
+ 	.get_fmt = v4l2_subdev_get_fmt,
+ 	.set_fmt = ov8858_set_fmt,
++	.get_selection = ov8858_get_selection,
+ };
+ 
+ static const struct v4l2_subdev_ops ov8858_subdev_ops = {
+@@ -1616,9 +1655,6 @@ static int ov8858_power_on(struct ov8858 *ov8858)
+ 	unsigned long delay_us;
+ 	int ret;
+ 
+-	if (clk_get_rate(ov8858->xvclk) != OV8858_XVCLK_FREQ)
+-		dev_warn(dev, "xvclk mismatched, modes are based on 24MHz\n");
+-
+ 	ret = clk_prepare_enable(ov8858->xvclk);
+ 	if (ret < 0) {
+ 		dev_err(dev, "Failed to enable xvclk\n");
+@@ -1637,7 +1673,7 @@ static int ov8858_power_on(struct ov8858 *ov8858)
+ 	 * transaction, but a double sleep between the release of gpios
+ 	 * helps with sporadic failures observed at probe time.
+ 	 */
+-	delay_us = DIV_ROUND_UP(8192, OV8858_XVCLK_FREQ / 1000 / 1000);
++	delay_us = DIV_ROUND_UP(8192, ov8858->xvclk_rate / 1000 / 1000);
+ 
+ 	gpiod_set_value_cansleep(ov8858->reset_gpio, 0);
+ 	fsleep(delay_us);
+@@ -1708,12 +1744,12 @@ static int ov8858_init_ctrls(struct ov8858 *ov8858)
+ 		return ret;
+ 
+ 	ctrl = v4l2_ctrl_new_int_menu(handler, NULL, V4L2_CID_LINK_FREQ,
+-				      0, 0, link_freq_menu_items);
++				      0, 0, &ov8858->link_freq);
+ 	if (ctrl)
+ 		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+ 	/* pixel rate = link frequency * 2 * lanes / bpp */
+-	pixel_rate = OV8858_LINK_FREQ * 2 * ov8858->num_lanes / 10;
++	pixel_rate = div_u64(ov8858->link_freq * 2 * ov8858->num_lanes, 10);
+ 	v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE,
+ 			  0, pixel_rate, 1, pixel_rate);
+ 
+@@ -1884,6 +1920,26 @@ static int ov8858_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(ov8858->xvclk),
+ 				     "Failed to get xvclk\n");
+ 
++	/*
++	 * The rate the firmware asks for (clock-frequency) is already set. The
++	 * clock is not changed to 24 MHz here: on the TPS68470 boards it is
++	 * shared with a front sensor that needs 19.2 MHz (OV5670, HM2051).
++	 */
++	ov8858->xvclk_rate = clk_get_rate(ov8858->xvclk);
++	switch (ov8858->xvclk_rate) {
++	case OV8858_XVCLK_FREQ_19_2M:
++		ov8858->link_freq = OV8858_LINK_FREQ_19_2M;
++		break;
++	default:
++		dev_warn(dev, "xvclk is %lu Hz, modes are based on 24MHz\n",
++			 ov8858->xvclk_rate);
++		fallthrough;
++	case OV8858_XVCLK_FREQ:
++		ov8858->xvclk_rate = OV8858_XVCLK_FREQ;
++		ov8858->link_freq = OV8858_LINK_FREQ;
++		break;
++	}
++
+ 	ov8858->reset_gpio = devm_gpiod_get_optional(dev, "reset",
+ 						     GPIOD_OUT_HIGH);
+ 	if (IS_ERR(ov8858->reset_gpio))

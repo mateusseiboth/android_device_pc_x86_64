@@ -1,0 +1,254 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Wed, 30 Dec 2026 12:00:00 -0400
+Subject: [PATCH] media: hm2051: the front camera of the Dell Inspiron 5280
+ (INT347B)
+
+The Dell Inspiron 5280 2-in-1 describes its front HM2051 as ACPI INT347B
+(the HID of Windows' HM2051.inf), not HIMX2051, and powers it from its
+TPS68470 PMIC (#719). JSREON brought the camera up on that model and
+sent these changes, tested there with preview and still capture:
+
+- the ACPI id INT347B;
+- the avdd, dvdd and dovdd supplies, enabled before the clock on power
+  on and disabled after it on power off (the TPS68470 board data of the
+  5280 maps VSIO, AUX1 and AUX2 to them);
+- V4L2_SEL_TGT_CROP, the full array like the other targets: libcamera
+  reads the analogue crop from it;
+- a pixel rate of 68.04 MHz instead of 48 MHz: the 1616x1216 mode runs
+  at 30 fps with 1800-pixel lines and 1260 lines (1800 * 1260 * 30).
+  With 48 MHz libcamera computes 21 fps, and its Android HAL drops every
+  YUV stream below 30 fps, so the camera had no preview stream.
+
+Changes from the contribution:
+- the pixel rate is the exact 68.04 MHz, not 68.037 MHz: the lower value
+  only worked around a rounding error in libcamera's Android HAL (the
+  frame duration truncated to whole microseconds made it advertise an
+  AE range of [31, 30]); that is fixed in the HAL (camera/libcamera
+  patch 0022) instead;
+- no Kconfig option or module parameter to report another model name
+  (hm1246) to libcamera: libcamera gets an HM2051 sensor helper (camera/
+  libcamera patch 0021);
+- runtime PM callbacks that turn the sensor off and on: v3 has none, so
+  the sensor stayed powered from probe on. remove() turns it off only
+  when it is not runtime suspended, and a probe that fails after power
+  on now always turns it off;
+- the blanking controls follow the active mode (the 1296x736 mode has
+  its own line and frame length), and setting them is no longer an
+  error.
+
+Open: one lane at 240 MHz carries 480 Mbit/s, less than 1616x1216 RAW10
+at 30 fps needs, so the link frequency or the mode timing from the
+Windows driver's tables is not exact; captures work. The exposure and
+gain writes do not visibly take effect while streaming (the reporter
+tried the CMU register 0x0000 and HM1246's 0x0104 with several values),
+so automatic exposure alternates between dark and bright frames. The
+gain model (linear, 1 + code / 16) is provisional; HM0435's datasheet
+describes 0x0018 as a 3-bit exponent with digital gain in 0x001d, but
+without HM2051 documentation the v3 behaviour is kept.
+
+Co-developed-by: JSREON (github.com/JSREON)
+Link: https://github.com/mateusseiboth/android_device_pc_x86_64/issues/719
+---
+ drivers/media/i2c/hm2051.c | 83 +++++++++++++++++++++++++++++++++++---
+ 1 file changed, 77 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/media/i2c/hm2051.c b/drivers/media/i2c/hm2051.c
+index 34d2564..55eabc1 100644
+--- a/drivers/media/i2c/hm2051.c
++++ b/drivers/media/i2c/hm2051.c
+@@ -12,6 +12,7 @@
+ #include <linux/i2c.h>
+ #include <linux/module.h>
+ #include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
+ #include <media/v4l2-cci.h>
+ #include <media/v4l2-common.h>
+ #include <media/v4l2-ctrls.h>
+@@ -36,12 +37,24 @@
+ #define HM2051_GAIN_MAX			0xff
+ #define HM2051_GAIN_DEFAULT		200
+ 
+-#define HM2051_PIXEL_RATE		48000000ULL
++/*
++ * The 1616x1216 mode runs at 30 fps with 1800-pixel lines and 1260 lines per
++ * frame: 1800 * 1260 * 30 is 68.04 MHz. Reporting the link-derived 48 MHz
++ * made libcamera compute 21 fps, and its Android HAL drops every YUV stream
++ * below 30 fps.
++ */
++#define HM2051_PIXEL_RATE		68040000ULL
+ #define HM2051_LINK_FREQ		240000000ULL
+ 
+ #define HM2051_NATIVE_WIDTH		1616
+ #define HM2051_NATIVE_HEIGHT		1216
+ 
++static const char * const hm2051_supply_names[] = {
++	"avdd",
++	"dvdd",
++	"dovdd",
++};
++
+ struct hm2051_reg_block {
+ 	const struct cci_reg_sequence *regs;
+ 	unsigned int num_regs;
+@@ -406,6 +419,7 @@ struct hm2051 {
+ 	struct v4l2_ctrl_handler ctrl_handler;
+ 	struct regmap *regmap;
+ 	struct clk *xvclk;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(hm2051_supply_names)];
+ 	struct gpio_desc *reset_gpio;
+ 	struct gpio_desc *powerdown_gpio;
+ 	struct v4l2_ctrl *pixel_rate;
+@@ -446,10 +460,18 @@ static int hm2051_power_on(struct hm2051 *hm2051)
+ {
+ 	int ret;
+ 
+-	ret = clk_prepare_enable(hm2051->xvclk);
++	ret = regulator_bulk_enable(ARRAY_SIZE(hm2051_supply_names),
++				    hm2051->supplies);
+ 	if (ret)
+ 		return ret;
+ 
++	ret = clk_prepare_enable(hm2051->xvclk);
++	if (ret) {
++		regulator_bulk_disable(ARRAY_SIZE(hm2051_supply_names),
++				       hm2051->supplies);
++		return ret;
++	}
++
+ 	gpiod_set_value_cansleep(hm2051->powerdown_gpio, 0);
+ 	gpiod_set_value_cansleep(hm2051->reset_gpio, 0);
+ 	usleep_range(5000, 10000);
+@@ -461,6 +483,8 @@ static void hm2051_power_off(struct hm2051 *hm2051)
+ 	gpiod_set_value_cansleep(hm2051->reset_gpio, 1);
+ 	gpiod_set_value_cansleep(hm2051->powerdown_gpio, 1);
+ 	clk_disable_unprepare(hm2051->xvclk);
++	regulator_bulk_disable(ARRAY_SIZE(hm2051_supply_names),
++			       hm2051->supplies);
+ }
+ 
+ static int hm2051_identify(struct hm2051 *hm2051)
+@@ -508,6 +532,10 @@ static int hm2051_set_ctrl(struct v4l2_ctrl *ctrl)
+ 			  &ret);
+ 		cci_write(hm2051->regmap, HM2051_REG_CMU_UPDATE, 0x01, &ret);
+ 		break;
++	case V4L2_CID_HBLANK:
++	case V4L2_CID_VBLANK:
++		/* Fixed by the mode's register table. */
++		break;
+ 	default:
+ 		ret = -EINVAL;
+ 		break;
+@@ -667,8 +695,17 @@ static int hm2051_set_pad_format(struct v4l2_subdev *sd,
+ 	framefmt = v4l2_subdev_state_get_format(sd_state, 0);
+ 	*framefmt = fmt->format;
+ 
+-	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE)
++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
++		s64 hblank = mode->hts - mode->width;
++		s64 vblank = mode->vts - mode->height;
++
+ 		hm2051->cur_mode = mode;
++		/* The blanking is fixed per mode: report the chosen mode's. */
++		__v4l2_ctrl_modify_range(hm2051->hblank, hblank, hblank, 1,
++					 hblank);
++		__v4l2_ctrl_modify_range(hm2051->vblank, vblank, vblank, 1,
++					 vblank);
++	}
+ 
+ 	return 0;
+ }
+@@ -678,6 +715,7 @@ static int hm2051_get_selection(struct v4l2_subdev *sd,
+ 				struct v4l2_subdev_selection *sel)
+ {
+ 	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
+ 	case V4L2_SEL_TGT_NATIVE_SIZE:
+ 	case V4L2_SEL_TGT_CROP_BOUNDS:
+ 	case V4L2_SEL_TGT_CROP_DEFAULT:
+@@ -777,6 +815,7 @@ static const struct v4l2_subdev_internal_ops hm2051_internal_ops = {
+ static int hm2051_probe(struct i2c_client *client)
+ {
+ 	struct hm2051 *hm2051;
++	unsigned int i;
+ 	int ret;
+ 
+ 	hm2051 = devm_kzalloc(&client->dev, sizeof(*hm2051), GFP_KERNEL);
+@@ -790,6 +829,16 @@ static int hm2051_probe(struct i2c_client *client)
+ 
+ 	hm2051->cur_mode = &supported_modes[0];
+ 
++	for (i = 0; i < ARRAY_SIZE(hm2051_supply_names); i++)
++		hm2051->supplies[i].supply = hm2051_supply_names[i];
++
++	ret = devm_regulator_bulk_get(&client->dev,
++				      ARRAY_SIZE(hm2051_supply_names),
++				      hm2051->supplies);
++	if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to get regulators\n");
++
+ 	hm2051->xvclk = devm_v4l2_sensor_clk_get(&client->dev, "xvclk");
+ 	if (IS_ERR(hm2051->xvclk))
+ 		return dev_err_probe(&client->dev, PTR_ERR(hm2051->xvclk),
+@@ -827,10 +876,8 @@ static int hm2051_probe(struct i2c_client *client)
+ 	pm_runtime_enable(&client->dev);
+ 
+ 	ret = hm2051_identify(hm2051);
+-	if (ret) {
+-		hm2051_power_off(hm2051);
++	if (ret)
+ 		goto err_rpm;
+-	}
+ 
+ 	hm2051->sd.state_lock = hm2051->ctrl_handler.lock;
+ 	ret = v4l2_subdev_init_finalize(&hm2051->sd);
+@@ -849,6 +896,7 @@ err_subdev_cleanup:
+ err_rpm:
+ 	pm_runtime_disable(&client->dev);
+ 	pm_runtime_set_suspended(&client->dev);
++	hm2051_power_off(hm2051);
+ err_ctrl:
+ 	v4l2_ctrl_handler_free(&hm2051->ctrl_handler);
+ err_media:
+@@ -866,11 +914,33 @@ static void hm2051_remove(struct i2c_client *client)
+ 	media_entity_cleanup(&sd->entity);
+ 	v4l2_ctrl_handler_free(&hm2051->ctrl_handler);
+ 	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		hm2051_power_off(hm2051);
+ 	pm_runtime_set_suspended(&client->dev);
+ }
+ 
++static int hm2051_runtime_suspend(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++
++	hm2051_power_off(to_hm2051(sd));
++	return 0;
++}
++
++static int hm2051_runtime_resume(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++
++	return hm2051_power_on(to_hm2051(sd));
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(hm2051_pm_ops, hm2051_runtime_suspend,
++				 hm2051_runtime_resume, NULL);
++
+ static const struct acpi_device_id hm2051_acpi_ids[] = {
+ 	{ "HIMX2051" },
++	/* Dell Inspiron 5280 2-in-1, front camera */
++	{ "INT347B" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(acpi, hm2051_acpi_ids);
+@@ -885,6 +955,7 @@ static struct i2c_driver hm2051_i2c_driver = {
+ 	.driver = {
+ 		.name = "hm2051",
+ 		.acpi_match_table = hm2051_acpi_ids,
++		.pm = pm_ptr(&hm2051_pm_ops),
+ 	},
+ 	.probe = hm2051_probe,
+ 	.remove = hm2051_remove,
