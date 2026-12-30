@@ -1,4 +1,4 @@
-// The Google apps edition's quick viewer of DocumentsUI: Google's Viewer. Enabled by
+// The Google apps edition's quick viewer of DocumentsUI: Google's Viewer, and the picker's Cancel button. Enabled by
 // overlay-config-google.xml.
 runtime_resource_overlay {
     name: "PcGoogleViewerDocumentsUIOverlay",

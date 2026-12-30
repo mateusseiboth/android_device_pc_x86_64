@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="trusted_quick_viewer_package" translatable="false">org.lineageos.pcviewer</string>
+    <!-- The file picker shows Cancel next to Select: Back was its only way out, and gesture navigation with a
+         mouse has no Back button (#606). Both editions' overlays carry it. -->
+    <bool name="show_picker_cancel_button">true</bool>
 </resources>
