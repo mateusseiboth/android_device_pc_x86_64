@@ -213,6 +213,34 @@ esac
 # media keys) and /dev/vhost-net (networking of the Linux terminal's VMs).
 /system/bin/modprobe -a -d $modules uinput vhost_net
 
+# Lenovo IdeaPads whose firmware has DYTC version 4 (an IdeaPad 5 14ALC05, 82MF, Ryzen 5700U): ideapad_laptop refuses
+# that version unless allow_v4_dytc=Y ("DYTC_VERSION 4 support may not work", "DYTC interface is not available"), and
+# the PC gets no platform_profile. Settings > Battery keeps the opt-in as /metadata/pc-ideapad-dytc4 (pc-power.rc); off,
+# nothing here changes. ueventd loaded the module in the coldboot with kernel/modules.options, which has no condition,
+# so it loads again with the option: rmmod of it alone (and of the modules that hold it, lenovo_ymc on a Yoga), never
+# modprobe -r, which would also unload its unused dependencies. This runs before the framework: nothing has its input
+# device, rfkill or LEDs open yet, and the Power HAL, which then drives platform_profile with the Performance, Balanced
+# and Power saver profiles (it overrides Fn+Q's mode at boot), starts later. A module that would not unload stays as
+# ueventd loaded it, without the profile. Before the rfkill unblock below, so the reloaded module's radios are
+# unblocked too.
+is_ideapad() {
+    ls -d /sys/bus/platform/devices/VPC2004:* >/dev/null 2>&1
+}
+reload_ideapad_with_dytc4() {
+    [ -e /sys/firmware/acpi/platform_profile ] && return 0
+    [ "$(cat /sys/module/ideapad_laptop/parameters/allow_v4_dytc 2>/dev/null)" = Y ] && return 0
+    holders=$(ls /sys/module/ideapad_laptop/holders 2>/dev/null)
+    for module in $holders ideapad_laptop; do
+        [ -d "/sys/module/$module" ] && /system/bin/rmmod "$module"
+    done
+    /system/bin/modprobe -d $modules ideapad_laptop allow_v4_dytc=Y
+    [ -n "$holders" ] && /system/bin/modprobe -a -d $modules $holders
+    echo "pc-drivers: ideapad_laptop allow_v4_dytc=$(cat /sys/module/ideapad_laptop/parameters/allow_v4_dytc 2>/dev/null)" > /dev/kmsg
+}
+is_ideapad && [ -e /metadata/pc-ideapad-dytc4 ] && reload_ideapad_with_dytc4
+# Settings > Battery shows the switch on an IdeaPad without platform_profile (and keeps it while it is on).
+is_ideapad && [ ! -e /sys/firmware/acpi/platform_profile ] && setprop vendor.pc.power.ideapad_dytc4_possible true
+
 # Android does not use rfkill for Wi-Fi: a radio another system left blocked (airplane mode, the
 # laptop's Wi-Fi key) kept the Wi-Fi toggle from ever turning on, and a laptop's own switch blocks
 # every radio of its kind, Bluetooth too. Unblock them all, and the default for adapters plugged in

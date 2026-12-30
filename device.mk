@@ -147,8 +147,10 @@ PRODUCT_COPY_FILES += \
 
 # Settings > System > Graphics, NVK for NVIDIA cards older than Turing, hasvk for Intel Gen7, Zink and the NVIDIA GPU in Linux apps: init keeps
 # /metadata/pc-nvk-older, /metadata/pc-hasvk-gen7, /metadata/pc-zink and /metadata/pc-dgpu-linux for pc-drivers.sh, which reads them before /data may be decrypted (a system rc file, as pc-ksu.rc).
+# Settings > Battery, IdeaPad DYTC version 4: pc-power.rc keeps /metadata/pc-ideapad-dytc4 for pc-drivers.sh the same way.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-gpu.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-gpu.rc \
+    device/pc/pc_x86_64/rootdir/pc-power.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-power.rc \
     device/pc/pc_x86_64/rootdir/pc-wifi-direct.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-wifi-direct.rc
 
 # /vendor/etc/fstab.zram.custom -> /data/vendor/fstab.zram.custom, the size picked in Settings (#326,

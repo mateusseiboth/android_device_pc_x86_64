@@ -17,6 +17,9 @@ persist.sys.pc.power.pl2_ac u:object_r:pc_power_settings_prop:s0 exact int
 persist.sys.pc.power.pl2_battery u:object_r:pc_power_settings_prop:s0 exact int
 # ADPF hints from SurfaceFlinger and HWUI to the Power HAL's hint sessions (rootdir/init.pc.tuning.rc), opt-in, at the next start.
 persist.sys.pc.power.adpf u:object_r:pc_power_settings_prop:s0 exact bool
+# Settings > Battery: ideapad_laptop with allow_v4_dytc=Y on IdeaPads with DYTC version 4, from the next start (rootdir/pc-power.rc
+# keeps it as /metadata/pc-ideapad-dytc4 for pc-drivers.sh).
+persist.sys.pc.power.ideapad_dytc4 u:object_r:pc_power_settings_prop:s0 exact bool
 # Settings > System > Power > Memory, the zram swap size at the next boot (rootdir/init.pc.tuning.rc, #326).
 persist.sys.pc.zram u:object_r:pc_power_settings_prop:s0 exact enum auto off 25 50 custom
 # With zram=custom: the size in percent of the RAM.

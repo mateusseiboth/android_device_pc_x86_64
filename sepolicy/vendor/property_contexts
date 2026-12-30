@@ -37,6 +37,9 @@ vendor.pc.power.pl1 u:object_r:vendor_pc_power_prop:s0 exact string
 vendor.pc.power.pl2 u:object_r:vendor_pc_power_prop:s0 exact string
 vendor.pc.power.pl1_firmware u:object_r:vendor_pc_power_prop:s0 exact int
 vendor.pc.power.pl2_firmware u:object_r:vendor_pc_power_prop:s0 exact int
+# Set by pc-drivers.sh (rootdir/): true on a Lenovo IdeaPad (ACPI VPC2004) without platform_profile; Settings > Battery
+# shows the switch for ideapad_laptop's DYTC version 4 (persist.sys.pc.power.ideapad_dytc4).
+vendor.pc.power.ideapad_dytc4_possible u:object_r:vendor_pc_power_prop:s0 exact bool
 
 # Set by pc-iptsd.sh (touch/): the IPTS touch screen's and touch pad's hidraw node; each starts an iptsd.
 vendor.iptsd.touchscreen u:object_r:vendor_iptsd_prop:s0 exact string
