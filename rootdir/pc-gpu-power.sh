@@ -63,6 +63,19 @@ publish_screen_render_node() {
     log "render node of the screen's GPU: /dev/dri/$(basename "$chosen")"
 }
 
+# Overlay planes on an Intel panel (#713): without them every frame of every layer is composed by the GPU, which at
+# 4K kept a UHD 620 busy and every app waiting for its next buffer (81 ms a frame in Settings). They stay off on
+# AMD, where the display core refused the planner's layouts and a Z13 hung (#351, device.mk), and on nouveau.
+# drm_hwcomposer reads the property every frame; it overrides ro.vendor.hwc.use_overlay_planes=0.
+use_panel_overlay_planes() {
+    case "$1" in
+        i915|xe) ;;
+        *) return 0 ;;
+    esac
+    setprop vendor.hwc.drm.use_overlay_planes panel
+    log "overlay planes on the panel ($1)"
+}
+
 render_on_connected_panel() {
     for status in /sys/class/drm/card*-eDP-*/status /sys/class/drm/card*-LVDS-*/status \
         /sys/class/drm/card*-DSI-*/status; do
@@ -73,6 +86,7 @@ render_on_connected_panel() {
         setprop drm.gpu.vendor_name "$driver"
         log "OpenGL on the panel's GPU: $driver"
         publish_render_node "$card"
+        use_panel_overlay_planes "$driver"
         return 0
     done
     return 1
