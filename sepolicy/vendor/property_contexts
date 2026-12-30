@@ -99,6 +99,9 @@ vendor.pc.gpu.hasvk_gen7 u:object_r:vendor_pc_gpu_prop:s0 exact bool
 # Set by pc-drivers.sh (rootdir/): the Vulkan opt-in the GPU depends on, on or off (nvk_older, hasvk_gen7), from
 # "pc-vulkan-probe opt-in"; Settings shows the matching switch on the Graphics page.
 vendor.pc.gpu.vulkan_opt_in u:object_r:vendor_pc_gpu_prop:s0 exact string
+# Set by pc-drivers.sh (rootdir/): true when the PC has an NVIDIA 3D controller (PCI class 0x0302, a hybrid laptop's
+# second GPU); Settings shows "Use the NVIDIA GPU in Linux apps" on the Graphics page (#730).
+vendor.pc.gpu.nvidia_3d u:object_r:vendor_pc_gpu_prop:s0 exact bool
 
 # Mesa's NOUVEAU_USE_ZINK: false in device.mk, true when pc-drivers.sh applies Settings > System > Graphics > OpenGL through
 # Zink (/metadata/pc-zink) on a GPU that runs NVK.
