@@ -81,11 +81,10 @@ A11Y_PATHS = [
     "system/product/app/PcEspeak",
 ]
 
-# Smart pointer, the microG edition's pointer actions: the Google apps edition has Google's Magic Pointer (Gemini
-# add-on) on the same shake and Meta+G, and two pointers must not answer one gesture.
-SMART_POINTER_PATHS = [
-    "system/system_ext/priv-app/PcSmartPointer",
-]
+# Smart pointer (packages/apps/PcSmartPointer) stays in the Google apps edition for its area tool (Meta+Shift+S, #732).
+# Its pointer is microG only: the Google apps edition has Google's Magic Pointer (Gemini add-on) on the same shake and
+# Meta+G, and the app itself turns its pointer settings off there (Edition.kt reads config_defaultContextualSearchPackageName,
+# which overlay-config-google.xml leaves to the Google app), so two pointers never answer one gesture.
 # Quick Share for the microG edition (packages/apps/PcQuickShare): the Google apps edition has Google's own.
 QUICKSHARE_PATHS = [
     "system/system_ext/app/PcQuickShare",
@@ -222,9 +221,9 @@ GOOGLE_FILES = [
      "system/product/etc/default-permissions/default-permissions-google.xml"),
 ]
 
-# What the Google apps edition hides from the system: microG, our Chromium, BackTalk and eSpeak NG, Smart pointer, and the open
-# apps the Googlebook's replace (the AOSP keyboard among them).
-GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS + A11Y_PATHS + SMART_POINTER_PATHS + QUICKSHARE_PATHS + [path for app in GOOGLEBOOK_APPS.values() for path in app["hidden"]]
+# What the Google apps edition hides from the system: microG, our Chromium, BackTalk and eSpeak NG, and the open apps
+# the Googlebook's replace (the AOSP keyboard among them).
+GAPPS_HIDDEN = MICROG_PATHS + CHROMIUM_PATHS + A11Y_PATHS + QUICKSHARE_PATHS + [path for app in GOOGLEBOOK_APPS.values() for path in app["hidden"]]
 
 TITLES = {"google": "Google apps", "none": "No Google services", "google-apps": "Google apps",
           "webview": "Android System WebView", "gemini": "Gemini"}
