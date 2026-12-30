@@ -90,6 +90,8 @@ vendor.pc.dgpu u:object_r:vendor_pc_dgpu_prop:s0 exact string
 vendor.pc.gpu.render_node u:object_r:vendor_pc_gpu_prop:s0 exact string
 # Set by pc-gpu-power.sh (rootdir/) to "panel" when an Intel GPU drives the panel (#713); read by drm_hwcomposer.
 vendor.hwc.drm.use_overlay_planes u:object_r:vendor_pc_gpu_prop:s0 exact string
+# "panel" when pc-gpu-power.sh turned overlay planes on for the panel (Intel or AMD): Settings shows their switch.
+vendor.pc.gpu.panel_planes u:object_r:vendor_pc_gpu_prop:s0 exact string
 # Set by pc-drivers.sh (rootdir/): true when NVK also runs NVIDIA cards older than Turing (the Settings choice or pc.nvk=older),
 # read by pc-vulkan-probe and the Vulkan HAL in every app (vulkan/vulkan_gpu.h).
 vendor.pc.gpu.nvk_older u:object_r:vendor_pc_gpu_prop:s0 exact bool

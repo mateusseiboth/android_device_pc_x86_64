@@ -93,6 +93,15 @@ on property:sys.boot_completed=1 && property:persist.vendor.pc.mem_sleep=*
 on property:sys.boot_completed=1 && property:persist.sys.pc.gpu.reclock=*
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-gpu-clock.sh
 
+# Overlay planes on the panel (Settings > System > Graphics, or `setprop persist.sys.pc.gpu.overlay_planes false`):
+# pc-gpu-power.sh turns them on for an Intel or AMD panel in post-fs; these apply the switch as soon as init loads the
+# persist properties, before SurfaceFlinger starts, and at each change. drm_hwcomposer reads the property every frame.
+on property:persist.sys.pc.gpu.overlay_planes=false
+    setprop vendor.hwc.drm.use_overlay_planes 0
+
+on property:persist.sys.pc.gpu.overlay_planes=true && property:vendor.pc.gpu.panel_planes=panel
+    setprop vendor.hwc.drm.use_overlay_planes panel
+
 # AMD graphics at full speed (Settings > System > Graphics, or `setprop persist.sys.pc.gpu.amd_high_clocks true`, #724):
 # pc-gpu-clock.sh amd sets every card amdgpu drives to its highest clocks, and back to auto when turned off, at once
 # and after each start. Off by default.

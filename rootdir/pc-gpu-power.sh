@@ -63,15 +63,19 @@ publish_screen_render_node() {
     log "render node of the screen's GPU: /dev/dri/$(basename "$chosen")"
 }
 
-# Overlay planes on an Intel panel (#713): without them every frame of every layer is composed by the GPU, which at
-# 4K kept a UHD 620 busy and every app waiting for its next buffer (81 ms a frame in Settings). They stay off on
-# AMD, where the display core refused the planner's layouts and a Z13 hung (#351, device.mk), and on nouveau.
-# drm_hwcomposer reads the property every frame; it overrides ro.vendor.hwc.use_overlay_planes=0.
+# Overlay planes on an Intel or AMD panel (#713, #351): without them every frame of every layer is composed by the
+# GPU, which at 4K kept a UHD 620 busy and every app waiting for its next buffer (81 ms a frame in Settings). On AMD
+# drm_hwcomposer keeps a pipe free, stacks planes with zpos values amdgpu takes and backs off refused layouts (tested
+# on the owner's AMD, 2026-12-30). Off on nouveau. drm_hwcomposer reads the property every frame; it overrides
+# ro.vendor.hwc.use_overlay_planes=0. vendor.pc.gpu.panel_planes tells init.pc.rc and Settings > System > Graphics
+# that this panel can have them; the switch there (persist.sys.pc.gpu.overlay_planes, on when unset) is read by
+# init.pc.rc, since persist properties are not loaded yet in post-fs.
 use_panel_overlay_planes() {
     case "$1" in
-        i915|xe) ;;
+        i915|xe|amdgpu) ;;
         *) return 0 ;;
     esac
+    setprop vendor.pc.gpu.panel_planes panel
     setprop vendor.hwc.drm.use_overlay_planes panel
     log "overlay planes on the panel ($1)"
 }

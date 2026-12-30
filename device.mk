@@ -86,12 +86,11 @@ PRODUCT_VENDOR_PROPERTIES += debug.stagefright.c2inputsurface=-1
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/seccomp_policy/mediaswcodec.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediaswcodec.policy
 
-# drm_hwcomposer: only the primary and cursor planes. "panel" (overlay planes on the PC's own panel) is
-# off again: on an AMD DCN 3.5 panel with Panel Replay the planner offered more planes than the display
-# core accepts and the machine hung or reset (#351, 20261215-1116). With overlay planes the taskbar of a
-# second monitor (AMD Renoir) also vanished whenever the screen stood still. drm_hwcomposer now keeps to
-# amdgpu's 4 planes per screen and backs off refused layouts; "panel" comes back only after tests on AMD
-# DCN 2.1 and 3.5 (setprop vendor.hwc.drm.use_overlay_planes panel tries it without a new build).
+# drm_hwcomposer: only the primary and cursor planes unless pc-gpu-power.sh sees an Intel or AMD panel, where it
+# sets vendor.hwc.drm.use_overlay_planes=panel (overlay planes on the PC's own panel, a switch in Settings > System
+# > Graphics). On AMD the planner once offered more planes than the display core accepts and a DCN 3.5 hung
+# (#351, 20261215-1116); drm_hwcomposer now keeps to amdgpu's planes, stacks them with absolute zpos values and
+# backs off refused layouts. Externals and nouveau keep 0.
 PRODUCT_VENDOR_PROPERTIES += ro.vendor.hwc.use_overlay_planes=0
 
 # Apps read and write files of the storage (/sdcard) straight on /data/media, past MediaProvider's FUSE daemon
