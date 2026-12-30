@@ -417,7 +417,22 @@ def parse_args():
         raise SystemExit(f'--sign-key: {a.sign_key} not found (make one with: make_update.py keygen DIR)')
     if a.kind == 'patch' and not all(c.isalnum() and c.islower() or c.isdigit() or c == '-' for c in a.name):
         raise SystemExit('--name: lowercase letters, digits and -')
+    check_manifest_text(a)
     return a
+
+
+# The text fields of manifest.json as PcInstaller's installd keeps them (installd/src/manifest.h): a char array
+# each, with its terminating zero. A longer value makes parse_manifest refuse the whole package as damaged
+# ("This file is damaged or is not a LineageOS update"): a 736 byte description did that to a test patch.
+MANIFEST_TEXT_CAPS = {'name': 64, 'description': 400, 'version': 64}
+
+
+def check_manifest_text(a):
+    for field, cap in MANIFEST_TEXT_CAPS.items():
+        value = getattr(a, field, None) or ''
+        size = len(value.encode('utf-8'))
+        if size > cap - 1:
+            raise SystemExit(f'--{field}: {size} bytes, installd takes {cap - 1} at most (installd/src/manifest.h)')
 
 
 def main():
