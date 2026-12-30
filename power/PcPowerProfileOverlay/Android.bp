@@ -1,0 +1,7 @@
+// The power profile of a PC (res/xml/power_profile.xml): what each part draws, which Android uses to share the
+// battery's use out among apps. AOSP's own profile is a placeholder of 0.1 mA, and Settings > Battery usage lists
+// no apps while the screen's entry is under 10 mA (#689).
+runtime_resource_overlay {
+    name: "PcPowerProfileOverlay",
+    vendor: true,
+}

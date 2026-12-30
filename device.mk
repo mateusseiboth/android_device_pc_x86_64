@@ -379,7 +379,10 @@ PRODUCT_COPY_FILES += \
 # Power (power/): profiles, device power saving on battery and the charge limit, our IPower. It
 # replaces AOSP's example APEX (com.android.hardware.power), whose IPower did nothing and whose
 # IPowerStats only reported made-up rails (a modem, a GPU); a PC has no power rails to read.
-PRODUCT_PACKAGES += android.hardware.power-service.pc
+# PcPowerProfileOverlay: a laptop's power profile, so Settings > Battery usage can list apps (#689).
+PRODUCT_PACKAGES += \
+    android.hardware.power-service.pc \
+    PcPowerProfileOverlay
 
 # Audio: AOSP's AIDL audio HAL over ALSA (HDA and USB), effects and policy.
 PRODUCT_PACKAGES += \
