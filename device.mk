@@ -192,6 +192,14 @@ PC_FIRMWARE_DIR ?= vendor/pc/firmware
 PC_FIRMWARE_LINKS_BP := $(wildcard $(PC_FIRMWARE_DIR)/Android.bp)
 PC_FIRMWARE_FILES := $(shell cd $(PC_FIRMWARE_DIR) 2>/dev/null && \
     find . $(if $(PC_FIRMWARE_LINKS_BP),-type f -not -path ./Android.bp,-xtype f) -printf '%P\n' | grep -v '[: ]')
+# The SOF topology linux-firmware has for Alder Lake and Raptor Lake Chromebooks with an RT1019 amplifier and an RT5682
+# headset codec plays static on the speakers and nothing on the headphones (#686: Lenovo 500e Yoga Gen 4, Google Pujjo,
+# Alder Lake N). audio/firmware has the one chromebook-linux-audio (WeirdTreeThing, BSD-3) installs in its place, which
+# Rontechie found fixes the sound. It goes in under the two names the kernel asks for (sof-adl-*, and sof-rpl-* on
+# Raptor Lake, which linux-firmware does not have; the file is the same), and linux-firmware's copy stays out: the
+# kernel would take the plain file before the .xz anyway, but this way only one of them is in the image.
+PC_FIRMWARE_FILES := $(filter-out intel/sof-tplg/sof-adl-rt1019-rt5682.tplg% intel/sof-tplg/sof-rpl-rt1019-rt5682.tplg%,\
+    $(PC_FIRMWARE_FILES))
 # linux-firmware's NVRAM files named after a board with spaces (an x86 board's DMI vendor and product) are in that tree
 # with an underscore for each space: stage_firmware.sh renames them, and brcmfmac asks for that name (#579).
 # Firmware linux-firmware does not have, kept in this repo, named after the one board it is for (#294):
@@ -204,7 +212,10 @@ PRODUCT_COPY_FILES += \
     $(foreach f,$(PC_FIRMWARE_FILES),$(PC_FIRMWARE_DIR)/$(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(f)) \
     device/pc/pc_x86_64/wifi/firmware/brcmfmac43455-sdio.mobiledemand-flex10a.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac43455-sdio.mobiledemand-flex10a.txt \
     device/pc/pc_x86_64/bluetooth/firmware/BCM4345C0.mobiledemand-flex10a.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4345C0.mobiledemand-flex10a.hcd \
-    device/pc/pc_x86_64/bluetooth/firmware/LICENCE.cypress:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/cypress-bt/LICENCE.cypress
+    device/pc/pc_x86_64/bluetooth/firmware/LICENCE.cypress:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/cypress-bt/LICENCE.cypress \
+    device/pc/pc_x86_64/audio/firmware/sof-adl-rt1019-rt5682.tplg:$(TARGET_COPY_OUT_VENDOR)/firmware/intel/sof-tplg/sof-adl-rt1019-rt5682.tplg \
+    device/pc/pc_x86_64/audio/firmware/sof-adl-rt1019-rt5682.tplg:$(TARGET_COPY_OUT_VENDOR)/firmware/intel/sof-tplg/sof-rpl-rt1019-rt5682.tplg \
+    device/pc/pc_x86_64/audio/firmware/LICENSE.chromebook-linux-audio:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/chromebook-linux-audio/LICENSE
 PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
 
 # Bluetooth patches that are not ours to ship (Broadcom's WIDCOMM license forbids redistribution): pc-bt-firmware.sh
