@@ -75,6 +75,8 @@ persist.sys.pc.gpu.zink u:object_r:pc_gpu_settings_prop:s0 exact bool
 # Settings > System > Graphics: Vulkan (hasvk) on Intel Gen7 GPUs (pc-gpu.rc keeps it as /metadata/pc-hasvk-gen7 for
 # pc-drivers.sh).
 persist.sys.pc.gpu.hasvk_gen7 u:object_r:pc_gpu_settings_prop:s0 exact bool
+# Settings > System > Graphics: AMD graphics at full speed (#724), read by pc-gpu-clock.sh through init.pc.rc.
+persist.sys.pc.gpu.amd_high_clocks u:object_r:pc_gpu_settings_prop:s0 exact bool
 # The arm64 translator's optimized inter-region ABI (#700, off unless set to true): init turns it into
 # ro.berberis.flags=opt-inter-region-abi at the next start (rootdir/pc-arm-cpuinfo.rc).
 persist.sys.pc.arm.inter_region_abi u:object_r:pc_arm_settings_prop:s0 exact bool

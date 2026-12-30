@@ -6,8 +6,38 @@
 # nouveau's fan control follows the temperature. Maxwell, Pascal and Volta refuse it (their clocks need NVIDIA's
 # signed power firmware, which nouveau does not have), and from Turing on the GSP firmware sets the clocks itself.
 # Off, a card this script raised goes back to its slowest level; a card it never touched is left alone.
+# "pc-gpu-clock.sh amd" is the other option of that page, AMD graphics at full speed (amd_clocks below).
 
 log() { /system/bin/log -t pc-gpu-clock "$*"; }
+
+# AMD graphics at full speed, an opt-in (persist.sys.pc.gpu.amd_high_clocks, #724): amdgpu's
+# power_dpm_force_performance_level takes "high", the card's highest core and memory clocks, or "auto", the driver's
+# own choice. Each card amdgpu drives (a Radeon card or a Ryzen's graphics); the connectors (card0-DP-1) have no
+# driver link. Off, only a card at "high" goes back to "auto": a level set some other way stays as it is.
+amd_clocks() {
+    high=$(getprop persist.sys.pc.gpu.amd_high_clocks)
+    for dev in /sys/class/drm/card[0-9]*/device; do
+        [ "$(basename "$(readlink "$dev/driver")")" = amdgpu ] || continue
+        file=$dev/power_dpm_force_performance_level
+        [ -e "$file" ] || continue
+        gpu=$(basename "$(readlink -f "$dev")")
+        current=$(cat "$file")
+        want=high
+        [ "$high" = true ] || want=auto
+        [ "$current" = "$want" ] && continue
+        [ "$want" = auto ] && [ "$current" != high ] && continue
+        if echo "$want" > "$file" 2>/dev/null; then
+            log "$gpu: $want"
+        else
+            log "$gpu: amdgpu did not take $want"
+        fi
+    done
+}
+
+if [ "$1" = amd ]; then
+    amd_clocks
+    exit 0
+fi
 
 debugfs=/sys/kernel/debug
 [ -d $debugfs/dri ] || mount -t debugfs debugfs $debugfs 2>/dev/null
