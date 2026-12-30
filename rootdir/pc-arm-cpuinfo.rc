@@ -19,18 +19,7 @@ service pc_arm_cpuinfo /system_ext/bin/pc-arm-cpuinfo.sh
     oneshot
     disabled
 
-# The arm64 translator's optimized inter-region ABI, an opt-in (#700): `setprop persist.sys.pc.arm.inter_region_abi true`
-# as root, from the next start on. With it libndk_translation keeps the guest's X0, X1, X8, X19, LR and SP in host
-# registers when translated code jumps from one region to another, where by default they go through the thread
-# state at every jump. Google ships it off; it is here to measure it in games (Geekbench, PUBG) and to stay off
-# unless it proves stable.
-# The translator reads ro.berberis.flags (a berberis.flags without "ro." wins over it) once, when zygote loads it
-# (runtime_primitives/platform.cc reads the flags in a static initializer), and every app inherits that, so the
-# property must be set before zygote starts and a change needs a restart. load-bpf-programs is the only event
-# between post-fs-data, where init.rc loads the persist properties, and zygote-start: init checks an action's
-# property conditions when its event fires, so a post-fs-data block never sees the persist value (#326), and
-# zygote-start's own block runs after init.rc's "start zygote".
-# No build.prop sets ro.berberis.flags now (ndk_translation.mk took accurate-sigsegv out on 2026-12-21). If one
-# sets it again, this setprop fails (a read-only property is set once) and has to carry both flags.
-on load-bpf-programs && property:persist.sys.pc.arm.inter_region_abi=true
-    setprop ro.berberis.flags opt-inter-region-abi
+# The arm64 translator's optimized inter-region ABI (#700, ro.berberis.flags=opt-inter-region-abi) is no longer set
+# from persist.sys.pc.arm.inter_region_abi: with it on, three PCs crashed in every arm64 app (#690 #739 #742,
+# SEGV_ACCERR in the guest linker64). The persist property stays (sepolicy), but nothing reads it, so a PC that
+# turned it on runs with the default ABI from the next start on. Settings hides the switch.

@@ -832,7 +832,7 @@ PRODUCT_COPY_FILES += \
 $(call inherit-product-if-exists, vendor/pc-ndk-local/ndk_translation.mk)
 # The translators' /proc/cpuinfo lists written again at boot with every CPU of the PC (rootdir/pc-arm-cpuinfo.sh,
 # #402): with 2 or 4 CPUs there while sysfs shows them all, the cpuinfo library of TensorFlow Lite crashed apps.
-# pc-arm-cpuinfo.rc also turns the opt-in persist.sys.pc.arm.inter_region_abi into ro.berberis.flags (#700).
+# The #700 opt-in persist.sys.pc.arm.inter_region_abi is no longer read (pc-arm-cpuinfo.rc).
 ifneq ($(wildcard vendor/pc-ndk-local/ndk_translation.mk),)
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-arm-cpuinfo.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-arm-cpuinfo.sh \
