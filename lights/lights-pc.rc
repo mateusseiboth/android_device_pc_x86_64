@@ -1,4 +1,4 @@
-# Root: the backlight's brightness file belongs to root in sysfs.
+# Root: the backlight's brightness file in sysfs and the monitors' DDC buses (/dev/i2c-N) belong to root.
 service vendor.light-pc /vendor/bin/hw/android.hardware.lights-service.pc
     class hal
     user root

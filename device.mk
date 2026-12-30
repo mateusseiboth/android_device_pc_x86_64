@@ -351,7 +351,7 @@ PRODUCT_VENDOR_PROPERTIES += \
 # older apps crash sharing a bitmap (the browser, F-Droid).
 PRODUCT_VENDOR_PROPERTIES += sys.use_memfd=true
 
-# Brightness: the display's backlight (lights/).
+# Brightness: the display's backlight, or the external monitors' over DDC/CI on a desktop (lights/).
 PRODUCT_PACKAGES += android.hardware.lights-service.pc
 # Sensors from the kernel's IIO devices (sensors/): the accelerometer turns the screen with
 # Auto-rotate on tablets and convertibles, the light sensor feeds adaptive brightness. A PC without

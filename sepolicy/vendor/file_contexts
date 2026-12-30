@@ -46,6 +46,10 @@
 # Health HAL (health/): AOSP's default one, with its domain.
 /(vendor|system/vendor)/bin/hw/android\.hardware\.health-service\.pc u:object_r:hal_health_default_exec:s0
 
+# Lights HAL (lights/): the backlight, or the external monitors' brightness over DDC/CI on their I2C buses (#737).
+/(vendor|system/vendor)/bin/hw/android\.hardware\.lights-service\.pc u:object_r:hal_light_pc_exec:s0
+/dev/i2c-[0-9]+ u:object_r:pc_i2c_device:s0
+
 # Sensors HAL (sensors/).
 /(vendor|system/vendor)/bin/hw/android\.hardware\.sensors-service\.pc u:object_r:hal_sensors_pc_exec:s0
 
