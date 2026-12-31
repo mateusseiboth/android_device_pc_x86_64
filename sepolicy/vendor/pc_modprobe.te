@@ -1,0 +1,22 @@
+# pc-modprobe.sh (rootdir/), the kernel's module loader (/proc/sys/kernel/modprobe): Intel Wi-Fi's op modes (iwlmvm
+# makes wlan0), Broadcom's parts, HD Audio's codec drivers, and the names pc-drivers.sh lists in /dev/pc-modules.byname.
+# The kernel ran it in its own domain, which may never exec a program (kernel.te neverallow); AOSP's answer is a domain
+# for the usermodehelper with domain_auto_trans. Android has no module loader for the kernel (ueventd loads by
+# modalias), and the modules live in /vendor/lib/modules, which only a vendor domain reads: the kernel (a core domain)
+# gets the platform's documented exemption for running a vendor executable (system_executes_vendor_violators). Without
+# it Intel Wi-Fi and HD Audio codecs never load under enforcing.
+# The types and the kernel's transition are in public/file.te and private/kernel.te (rules on the platform's kernel domain).
+allow pc_modprobe kernel:fd use;
+
+allow pc_modprobe { vendor_shell_exec toolbox_exec }:file rx_file_perms;
+allow pc_modprobe { system_file vendor_file }:dir r_dir_perms;
+allow pc_modprobe { system_file vendor_file }:lnk_file r_file_perms;
+# modprobe: modules.dep/alias and the .ko files, /proc/modules, the module signing keyring.
+allow pc_modprobe vendor_file:file r_file_perms;
+allow pc_modprobe vendor_file:system module_load;
+allow pc_modprobe self:capability sys_module;
+allow pc_modprobe proc_modules:file r_file_perms;
+allow pc_modprobe proc_cmdline:file r_file_perms;
+allow pc_modprobe kernel:key search;
+# The list pc-drivers.sh wrote.
+allow pc_modprobe pc_modules_dev_file:file r_file_perms;

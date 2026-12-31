@@ -22,6 +22,7 @@ is_speaker_44k1_only() {
 }
 
 is_speaker_44k1_only || exit 0
-mount -o bind,ro /vendor/etc/primary_audio_policy_configuration_44k1.xml "$POLICY" &&
+# init lays the 44.1 kHz policy over $POLICY (pc-platform.rc): only init may mount on vendor files.
+setprop vendor.pc.bind.audio_policy_44k1 1 &&
     log "speakers at 44.1 kHz only ($(cat /sys/class/dmi/id/product_name))" ||
     log "could not set the 44.1 kHz audio policy"

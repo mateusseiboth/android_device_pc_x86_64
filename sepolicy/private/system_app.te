@@ -21,3 +21,21 @@ set_prop(system_app, pc_arm_settings_prop)
 set_prop(system_app, pc_wifi_settings_prop)
 # Settings > Security > USB protection while locked, and PcUsbLock's lock screen state (usblock/pc-usb-lock.rc).
 set_prop(system_app, pc_usb_lock_prop)
+
+# PcInstaller and SetupWizard (system_app) and Launcher3 (priv_app) tell the live session by pc.live=1 on the kernel's
+# command line (LauncherEntry.isLiveSession, LiveInstallIcon): denied, the live ISO showed System updates instead of
+# Install and no Install icon on the desktop.
+allow { system_app priv_app } proc_cmdline:file r_file_perms;
+
+# Diagnostics (system_app): CPU load (/proc/stat), the batteries and chargers, wakeup sources, zram's use, network
+# interfaces, and the device names of the hardware list, all in sysfs.
+allow system_app proc_stat:file r_file_perms;
+r_dir_file(system_app, sysfs)
+r_dir_file(system_app, sysfs_gpu)
+r_dir_file(system_app, sysfs_wakeup)
+r_dir_file(system_app, sysfs_zram)
+allow system_app sysfs_net:dir search;
+
+# Diagnostics zips the boot logs in /metadata/pc-logs (pc-bootlog.sh gives them to the system group).
+allow system_app pc_logs_file:dir r_dir_perms;
+allow system_app pc_logs_file:file r_file_perms;

@@ -1,11 +1,6 @@
 # LineageOS for PCs (androidboot.hardware=pc).
 
 on early-init
-    # init.rc clears the kernel's module loader; drivers that load helpers by name need it back
-    # (iwlwifi's iwlmvm, which makes wlan0, and Intel sound's machine drivers).
-    write /proc/sys/kernel/modprobe /vendor/bin/pc-modprobe.sh
-    # Prevent Ctrl+Alt+Delete from triggering an immediate ungraceful kernel reboot.
-    write /proc/sys/kernel/ctrl-alt-del 0
     # Screen density: without it SurfaceFlinger falls back to a TV's (213), and a 1080p laptop screen
     # shows everything a third bigger. 160 draws a PC's pixels 1:1; androidboot.lcd_density=N on the
     # kernel command line picks another, and Settings > Display size still scales from it.
@@ -18,25 +13,25 @@ on early-init
 
 on post-fs
     # Modules no uevent asks for and unblocked radios before the framework starts (pc-drivers.sh).
-    exec - root root -- /system/bin/sh /vendor/bin/pc-drivers.sh
+    exec - root root -- /vendor/bin/pc-drivers.sh
     # The laptop's airplane mode, Wi-Fi and Bluetooth keys go to Android, before anyone can press them (pc-radio-keys).
     start pc-radio-keys
     # The discrete GPU of a hybrid laptop off or suspended when it drives nothing, before the composer opens the cards
     # (pc-gpu-power.sh; a MacBook with gmux waits for its GPUs for up to 20 s).
-    exec - root root -- /system/bin/sh /vendor/bin/pc-gpu-power.sh
+    exec - root root -- /vendor/bin/pc-gpu-power.sh
     # The OpenGL ES version of that GPU, which apps get as reqGlEsVersion (pc-opengles.sh, #454). 3.2 when the probe
     # gives none. Only here: ro.opengles.version is set once, so no build.prop may set it.
-    exec - root root -- /system/bin/sh /vendor/bin/pc-opengles.sh
+    exec - root root -- /vendor/bin/pc-opengles.sh
     setprop ro.opengles.version ${vendor.pc.opengles.version:-196610}
     # Drivers that take seconds to probe, kept out of ueventd (pc-slow-modules.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-slow-modules.sh
+    exec_background - root root -- /vendor/bin/pc-slow-modules.sh
     # The analog sound card as card 0 and its levels up, once the codecs answer (pc-audio.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-audio.sh
+    exec_background - root root -- /vendor/bin/pc-audio.sh
     # Webcam orientation of the laptops with a portrait-native panel (pc-camera.sh), before the camera HAL.
-    exec - root root -- /system/bin/sh /vendor/bin/pc-camera.sh
+    exec - root root -- /vendor/bin/pc-camera.sh
     # The 44.1 kHz audio policy of the 12-inch MacBook, whose speakers play no other rate (pc-audio-policy.sh), before
     # audioserver and the audio HAL read it.
-    exec - root root -- /system/bin/sh /vendor/bin/pc-audio-policy.sh
+    exec - root root -- /vendor/bin/pc-audio-policy.sh
     # The FaceTime HD camera of MacBooks, when Apple's firmware is already on this PC (pc-facetimehd.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-facetimehd.sh
     # Bluetooth patches downloaded on an earlier boot, bound where the kernel looks (pc-bt-firmware.sh).
@@ -51,16 +46,6 @@ on post-fs
     # The firmware of the Xbox Wireless Adapters, downloaded when one was plugged in before, bound where the kernel
     # looks (pc-xone-firmware.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-xone-firmware.sh
-
-on fs
-    # pc-init (the initrd) mounted the system and /data before Android started; there is nothing left
-    # for fs_mgr to mount. pc-crypto.sh says whether /data is encrypted (new data is, data from before
-    # file-based encryption stays as it is) and vold's fscrypt setup follows ro.crypto.type=file.
-    exec - root root -- /system/bin/sh /vendor/bin/pc-crypto.sh
-    setprop ro.crypto.state ${vendor.pc.crypto.state:-unsupported}
-    setprop ro.crypto.type ${vendor.pc.crypto.type:-none}
-    # What mount_all queues on /data, encrypted or not: init.rc starts class main and late_start on it.
-    trigger nonencrypted
 
 # Linux terminal (AVF): non-protected VMs on KVM, when VT-x/AMD-V is enabled (pc-hypervisor.sh). An
 # androidboot.hypervisor.* argument on the kernel command line is set first and wins.
@@ -80,18 +65,17 @@ on property:sys.boot_completed=1
     rm /data/.pc-boot-attempts
 
 on property:sys.boot_completed=1
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-wakeup.sh
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-tablet.sh
+    exec_background - root root -- /vendor/bin/pc-wakeup.sh
 
 # The sleep mode chosen with `setprop persist.vendor.pc.mem_sleep` applies at once (pc-wakeup.sh).
 on property:sys.boot_completed=1 && property:persist.vendor.pc.mem_sleep=*
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-wakeup.sh mem_sleep
+    exec_background - root root -- /vendor/bin/pc-wakeup.sh mem_sleep
 
 # NVIDIA reclocking (Settings > System > Graphics, or `setprop persist.sys.pc.gpu.reclock true`): pc-gpu-clock.sh sets
 # a Kepler, Fermi (core and shader clocks only) or GeForce GT 2xx/3xx card to its fastest level, and back to its
 # slowest when turned off. Off by default.
 on property:sys.boot_completed=1 && property:persist.sys.pc.gpu.reclock=*
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-gpu-clock.sh
+    exec_background - root root -- /vendor/bin/pc-gpu-clock.sh
 
 # Overlay planes on the panel (Settings > System > Graphics, or `setprop persist.sys.pc.gpu.overlay_planes false`):
 # pc-gpu-power.sh turns them on for an Intel or AMD panel in post-fs; these apply the switch as soon as init loads the
@@ -106,15 +90,15 @@ on property:persist.sys.pc.gpu.overlay_planes=true && property:vendor.pc.gpu.pan
 # pc-gpu-clock.sh amd sets every card amdgpu drives to its highest clocks, and back to auto when turned off, at once
 # and after each start. Off by default.
 on property:sys.boot_completed=1 && property:persist.sys.pc.gpu.amd_high_clocks=*
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-gpu-clock.sh amd
+    exec_background - root root -- /vendor/bin/pc-gpu-clock.sh amd
 
 # The sleep trace (#326), Diagnostics > Logs or `setprop persist.sys.pc.pm_trace true`: pc-wakeup.sh turns the
 # kernel's pm_trace on or off and starts or stops pc_pm_trace_clock, which asks for the network time after each wake.
 # The plain pc-wakeup.sh run above writes what a hang under the trace left in the RTC into the hung boot's logs.
 on property:sys.boot_completed=1 && property:persist.sys.pc.pm_trace=*
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-wakeup.sh pm_trace
+    exec_background - root root -- /vendor/bin/pc-wakeup.sh pm_trace
 
-service pc_pm_trace_clock /system/bin/sh /vendor/bin/pc-wakeup.sh clock
+service pc_pm_trace_clock /vendor/bin/pc-wakeup.sh clock
     user root
     group root
     disabled
@@ -248,57 +232,19 @@ on post-fs-data
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
     # Which Play services the system had at the last boot (pc-google-services-data.sh).
     mkdir /data/vendor/pc-addons 0700 root root
-    exec - root root -- /system/bin/sh /vendor/bin/pc-bootlog.sh /metadata/pc-logs
+    exec - root root -- /vendor/bin/pc-bootlog.sh /metadata/pc-logs
     start pc_bootlog
     start pc_medialog
     # The Clock never starts on the other clock's database when the google-apps add-on comes or goes (#409):
     # after init.rc's init_user0 (every user's device-encrypted keys), before any app.
     exec - root root -- /system/bin/sh /vendor/bin/pc-clock-data.sh
 
-# Logs of every boot in the install folder (metadata/pc-logs, readable from the PC's other system): all
-# buffers, kernel included, from early on, so a boot that never reaches the screen is logged too. 4 MB a
-# file, 4 files a boot, the last three boots (pc-bootlog.sh, which also lets the Diagnostics app read them:
-# hence the umask).
-service pc_bootlog /system/bin/sh -c "umask 027; exec logcat -b all -v threadtime -f /metadata/pc-logs/boot-1/logcat.txt -r 4096 -n 3"
-    user root
-    group root log
-    oneshot
-    disabled
-
-# The video decoders' own lines, apart (media.txt, 1 MB a file, 2 files a boot): an app that crashes over and
-# over fills the 16 MB of logcat.txt in a couple of minutes, and a video that failed before that was lost (#450).
-service pc_medialog /system/bin/sh -c "umask 027; exec logcat -b main -v threadtime -f /metadata/pc-logs/boot-1/media.txt -r 1024 -n 1 PcDecoder:V PcDecoderInterface:V PcComponentStore:V PcComponentBase:V PcProber:V PcOutputBlocks:V PcInputFrames:V PcEncoder:V PcEncoderInterface:V pc_vadec:V pc_vaenc:V android.hardware.media.c2-service.pc:V CCodec:V CCodecConfig:V CCodecBufferChannel:V Codec2Client:V MediaCodec:V MediaCodecList:V mpv:V *:S"
-    user root
-    group root log
-    oneshot
-    disabled
-
-# Debug (androidboot.pc.adb=1, the GRUB "adb over network" entry): adb on TCP 5555 from boot, for a PC
-# without serial port. Set before AdbService starts, so it reads adb as on; the person still approves
-# the computer's key on screen.
-on post-fs-data && property:ro.boot.pc.adb=1
-    setprop persist.sys.usb.config adb
-    setprop service.adb.tcp.port 5555
-
-# Wireless debugging (Developer options, which Shizuku pairs through) is served by adbd, which init.usb.rc
-# starts only for USB debugging and stops while the USB configuration is none, as it always is on a PC. With
-# only Wireless debugging on, adbd never ran after a reboot: the switch stayed on with no address or pairing
-# code, and AdbDebuggingManager retried the adbd socket every second (Dell Latitude 7490). AdbService starts
-# and stops adbd when the switch changes; this covers the boot and a USB configuration that drops to none.
-on property:sys.usb.config=none && property:persist.adb.tls_server.enable=1
-    start adbd
-
-# init.usb.configfs.rc (a PC with a USB device port) stops it after the action above: it starts
-# again once the boot completed.
-on property:sys.boot_completed=1 && property:persist.adb.tls_server.enable=1
-    start adbd
-
-# The Play Store out of the headless system user on installs made before it was left out (#123,
-# pc-headless-apps.sh).
-on property:sys.boot_completed=1 && property:ro.fw.mu.headless_system_user=true
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-headless-apps.sh
-
 # microG back clean at the first boot after the google-apps add-on went away: the data Google Play services, the
 # Services Framework and the Play Store left is cleared for every user (pc-google-services-data.sh).
 on property:sys.boot_completed=1
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-google-services-data.sh
+
+# A new USB microphone after the boot (pc-audio.sh): the audio HAL starts again on its PCM. pc-audio.sh runs in a vendor
+# domain, which may not send ctl.restart, so it sets vendor.pc.audio.restart_hal and init restarts the HAL here.
+on property:vendor.pc.audio.restart_hal=*
+    restart vendor.audio-hal-aidl

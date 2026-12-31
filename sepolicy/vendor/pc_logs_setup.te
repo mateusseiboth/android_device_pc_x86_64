@@ -1,0 +1,18 @@
+# pc-bootlog.sh (rootdir/, init.pc.rc post-fs-data): rotates /metadata/pc-logs (boot-1 to boot-3), saves what pstore kept
+# of a crash and copies the ACPI tables, then gives the folder to the system group for Diagnostics.
+type pc_logs_setup, domain;
+type pc_logs_setup_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_logs_setup pc_boot_script;
+init_daemon_domain(pc_logs_setup)
+
+allow pc_logs_setup metadata_file:dir rw_dir_perms;
+type_transition pc_logs_setup metadata_file:dir pc_logs_file "pc-logs";
+allow pc_logs_setup pc_logs_file:dir create_dir_perms;
+allow pc_logs_setup pc_logs_file:file create_file_perms;
+allow pc_logs_setup self:capability { chown fowner };
+allow pc_logs_setup proc_random:dir search;
+allow pc_logs_setup proc_random:file r_file_perms;
+# /sys/fs/pstore (emptied once saved: that frees the EFI variables) and /sys/firmware/acpi/tables.
+allow pc_logs_setup pstorefs:dir rw_dir_perms;
+allow pc_logs_setup pstorefs:file { r_file_perms unlink };
+r_dir_file(pc_logs_setup, sysfs_firmware_acpi_tables)

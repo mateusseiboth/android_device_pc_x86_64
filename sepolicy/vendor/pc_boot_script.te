@@ -1,0 +1,16 @@
+# Rules every boot script of ours shares (pc_drivers, pc_audio_setup, pc_gpu_setup, pc_crypto, pc_logs_setup,
+# pc_wakeup, pc_usb_lock): they ran as init, which init refuses under enforcing ("no domain transition"), so each now
+# has its own vendor domain and runs from its own label (the rc files exec the script, not /system/bin/sh with it).
+attribute pc_boot_script;
+
+# The interpreter (#!/system/bin/sh), toybox and the vendor's toybox, and logging to the kernel's log and to logd.
+allow pc_boot_script { shell_exec toolbox_exec vendor_shell_exec vendor_toolbox_exec }:file rx_file_perms;
+allow pc_boot_script kmsg_device:chr_file w_file_perms;
+# /system/bin and /vendor/bin are found through PATH: their symlinks (cat, grep, modprobe...) are read.
+allow pc_boot_script { system_file vendor_file }:dir r_dir_perms;
+allow pc_boot_script { system_file vendor_file }:lnk_file r_file_perms;
+# /proc/cmdline (pc.* arguments) and /proc/mounts.
+allow pc_boot_script proc_cmdline:file r_file_perms;
+# The PC's model (/sys/class/dmi/id/*) and the devices' attributes, plain sysfs; PCI IDs are sysfs_gpu.
+r_dir_file(pc_boot_script, sysfs)
+r_dir_file(pc_boot_script, sysfs_gpu)

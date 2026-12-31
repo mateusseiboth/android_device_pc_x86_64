@@ -18,6 +18,8 @@ is_portrait_panel() {
 }
 
 is_portrait_panel || exit 0
-mount -o bind /vendor/etc/external_camera_config_portrait_panel.xml /vendor/etc/external_camera_config.xml &&
+# init lays the portrait panel's configuration over external_camera_config.xml (pc-platform.rc): only init may mount on
+# vendor files.
+setprop vendor.pc.bind.camera_portrait 1 &&
     log "webcam orientation 90 (portrait-native panel)" ||
     log "could not set the webcam orientation"

@@ -1,1 +1,8 @@
 mapper/minigbm_gbm_mesa u:object_r:hal_graphics_mapper_service:s0
+
+# The software Gatekeeper's shared secret, which keystore2 fetches to agree the HMAC key with KeyMint (as Cuttlefish).
+android.hardware.security.sharedsecret.ISharedSecret/gatekeeper u:object_r:hal_gatekeeper_service:s0
+# The external (USB) camera provider (hardware/interfaces camera/provider/default, "external/0").
+android.hardware.camera.provider.ICameraProvider/external/0 u:object_r:hal_camera_service:s0
+# Widevine's DRM factory (gbos-local's widevine service).
+android.hardware.drm.IDrmFactory/widevine u:object_r:hal_drm_service:s0

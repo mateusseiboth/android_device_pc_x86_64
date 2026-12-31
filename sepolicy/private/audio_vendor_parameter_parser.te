@@ -1,0 +1,16 @@
+# AOSP's example audio parameter parser (/system_ext/bin/hw/android.hardware.audio.parameter_parser.example_service),
+# which audioserver asks for android.media.audio.IHalAdapterVendorExtension/default. It had no label, ran as init and
+# registered its service as default_android_service; under enforcing init refused to start it and audioserver waited on
+# the service. Same domain as Cuttlefish's.
+type audio_vendor_parameter_parser, domain, coredomain;
+type audio_vendor_parameter_parser_exec, system_file_type, exec_type, file_type;
+type audio_vendor_parameter_parser_service, service_manager_type;
+
+init_daemon_domain(audio_vendor_parameter_parser)
+binder_use(audio_vendor_parameter_parser)
+binder_service(audio_vendor_parameter_parser)
+add_service(audio_vendor_parameter_parser, audio_vendor_parameter_parser_service)
+binder_call(audioserver, audio_vendor_parameter_parser)
+allow audioserver audio_vendor_parameter_parser_service:service_manager find;
+# ro.audio.ihaladaptervendorextension_libname
+get_prop(audio_vendor_parameter_parser, system_audio_config_prop)

@@ -32,7 +32,10 @@ data_device=/dev/block/${data_source##*/}
 
 has_feature() {
     case "$data_type" in
-        ext4) /system/bin/tune2fs -l "$data_device" 2>/dev/null | grep -qE '^Filesystem features:.* encrypt( |$)' ;;
+        # s_feature_incompat of the ext4 superblock (1024 + 0x60), bit EXT4_FEATURE_INCOMPAT_ENCRYPT (0x10000). Read
+        # with od: this script's domain is a vendor one, which may not run /system/bin/tune2fs.
+        ext4) incompat=$(od -A n -t x4 -j 1120 -N 4 "$data_device" 2>/dev/null | tr -d ' ')
+            [ -n "$incompat" ] && [ $((0x$incompat & 0x10000)) -ne 0 ] ;;
         f2fs) grep -qw encrypt "/sys/fs/f2fs/${data_source##*/}/features" 2>/dev/null ;;
         *) return 1 ;;
     esac

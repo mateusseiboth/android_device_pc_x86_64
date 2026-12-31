@@ -1,0 +1,7 @@
+# The software codecs' message queues: without ashmem they are memfds, which were plain tmpfs, and mediaswcodec, the app
+# and system_server were denied them. Their own type, as audioserver_tmpfs and system_server_tmpfs, for whoever plays.
+type mediaswcodec_tmpfs, file_type;
+tmpfs_domain(mediaswcodec)
+allow { appdomain -isolated_app_all -sdk_sandbox_all system_server } mediaswcodec_tmpfs:file { read write getattr map };
+# The memfds the app and system_server hand to the codec.
+allow mediaswcodec { appdomain_tmpfs system_server_tmpfs }:file { read write getattr map };

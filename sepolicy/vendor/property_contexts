@@ -131,3 +131,19 @@ vendor.pc.battery.pack. u:object_r:vendor_pc_battery_prop:s0 prefix string
 
 # Kill switch for the external monitors' brightness over DDC/CI (lights/, #737): 0 turns it off; unset or 1 is on.
 persist.vendor.pc.ddc.brightness u:object_r:vendor_pc_ddc_prop:s0 exact bool
+
+# Set by pc-hypervisor.sh: the hypervisor this PC runs under, when it is a VM (log only). vendor_default_prop before,
+# which only init and vendor_init may set.
+vendor.pc.guest u:object_r:vendor_pc_kvm_prop:s0 exact string
+# Set by pc-wifi-features.sh (wifi/, run by pc-drivers.sh): what the Wi-Fi adapter can do, for the logs.
+vendor.pc.wifi.p2p u:object_r:vendor_pc_wifi_prop:s0 exact string
+vendor.pc.wifi.passpoint u:object_r:vendor_pc_wifi_prop:s0 exact string
+vendor.pc.wifi.nan u:object_r:vendor_pc_wifi_prop:s0 exact string
+# Set by pc-audio.sh: the tinyalsa period settings in VMware and VirtualBox guests (read by the audio HAL), and a new value
+# each time a new USB microphone needs the audio HAL started again (init.pc.rc restarts it).
+ro.hardware.audio.tinyalsa.period_count u:object_r:vendor_pc_audio_prop:s0 exact int
+ro.hardware.audio.tinyalsa.period_size_multiplier u:object_r:vendor_pc_audio_prop:s0 exact int
+vendor.pc.audio.restart_hal u:object_r:vendor_pc_audio_prop:s0 exact string
+# Files the boot scripts want laid over the image's (pc-platform.rc binds them, as only init may mount on vendor files):
+# no Vulkan, no Wi-Fi Direct, Aware or Passpoint, the 44.1 kHz audio policy, the portrait panel's webcam configuration.
+vendor.pc.bind. u:object_r:vendor_pc_bind_prop:s0 prefix bool

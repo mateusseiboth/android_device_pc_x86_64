@@ -1,0 +1,13 @@
+# pc-init (initrd/) keeps copying the kernel's log into /metadata/pc-logs/boot-1/kernel.txt for the whole boot, from the
+# kernel's domain; the folder is pc_logs_file since pc-platform.rc's restorecon.
+allow kernel pc_logs_file:dir search;
+allow kernel pc_logs_file:file { getattr append write };
+
+# Drivers ask for helper modules from kernel threads (request_module), which runs pc-modprobe.sh (vendor/pc_modprobe.te).
+allow kernel self:system module_request;
+
+# The kernel's module loader (/proc/sys/kernel/modprobe) is pc-modprobe.sh, a vendor script (vendor/pc_modprobe.te): the
+# kernel may never exec a program in its own domain, and a core domain may not run a vendor executable unless it carries
+# the platform's exemption for it. Without both, Intel Wi-Fi's iwlmvm and HD Audio's codec drivers never load.
+typeattribute kernel system_executes_vendor_violators;
+domain_auto_trans(kernel, pc_modprobe_exec, pc_modprobe)

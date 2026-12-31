@@ -78,3 +78,50 @@
 
 # USB HAL (usb/hal), in AOSP's domain for the USB HAL (rw on sysfs_typec, uevents).
 /(vendor|system/vendor)/bin/hw/android\.hardware\.usb-service\.pc u:object_r:hal_usb_default_exec:s0
+
+# More libraries the mapper and Mesa load in every process that draws, which the linker opens in the sphal namespace:
+# GBM's backend moved to lib/gbm/ with Mesa 25, and libui, the allocator interfaces and aconfig's reader are the
+# vendor copies minigbm's mapper links. As vendor_file, SurfaceFlinger, zygote and system_server were denied them
+# under enforcing and the display never came up.
+/(vendor|system/vendor)/lib(64)?/gbm/dri_gbm\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libui\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libaconfig_storage_read_api_cc\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/android\.hardware\.graphics\.allocator@[234]\.0\.so u:object_r:same_process_hal_file:s0
+
+# The odm tree sits inside the vendor tree inside the system image (/system/vendor/odm), a path the platform's
+# file_contexts does not name: its SELinux files were plain vendor_file, so init, vold, apexd, servicemanager and
+# zygote could not read odm_file_contexts, odm_service_contexts and odm_seapp_contexts. Same labels as /odm.
+/system/vendor/odm/etc(/.*)? u:object_r:vendor_configs_file:s0
+/system/vendor/odm/etc/selinux/odm_sepolicy\.cil u:object_r:sepolicy_file:s0
+/system/vendor/odm/etc/selinux/odm_file_contexts u:object_r:file_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_seapp_contexts u:object_r:seapp_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_property_contexts u:object_r:property_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_service_contexts u:object_r:vendor_service_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_hwservice_contexts u:object_r:hwservice_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_keystore2_key_contexts u:object_r:keystore2_key_contexts_file:s0
+/system/vendor/odm/etc/selinux/odm_mac_permissions\.xml u:object_r:mac_perms_file:s0
+
+# The IDs of every PCI function (uevent, vendor, device, class...), at any depth behind bridges: libdrm reads the GPU's to
+# pick Mesa's driver in every app, SurfaceFlinger, system_server, the allocator and the boot animation. They were plain
+# sysfs, which apps may never read; ueventd's restorecon of each device gives them sysfs_gpu, which every process that
+# loads the GPU's same-process HALs reads (gpu_sphal_domain). Only these attribute files: the rest of each device keeps
+# its own labels.
+/sys/devices/pci[0-9a-f]{4}:[0-9a-f]{2}(/[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])+/(uevent|vendor|device|subsystem_vendor|subsystem_device|revision|class) u:object_r:sysfs_gpu:s0
+
+# Boot scripts (pc_boot_script.te): each runs in its own domain.
+/(vendor|system/vendor)/bin/pc-modprobe\.sh u:object_r:pc_modprobe_exec:s0
+/(vendor|system/vendor)/bin/pc-drivers\.sh u:object_r:pc_drivers_exec:s0
+/(vendor|system/vendor)/bin/pc-slow-modules\.sh u:object_r:pc_drivers_exec:s0
+/(vendor|system/vendor)/bin/pc-audio\.sh u:object_r:pc_audio_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-audio-policy\.sh u:object_r:pc_audio_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-camera\.sh u:object_r:pc_audio_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-gpu-power\.sh u:object_r:pc_gpu_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-gpu-clock\.sh u:object_r:pc_gpu_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-opengles\.sh u:object_r:pc_gpu_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-crypto\.sh u:object_r:pc_crypto_exec:s0
+/(vendor|system/vendor)/bin/pc-bootlog\.sh u:object_r:pc_logs_setup_exec:s0
+/(vendor|system/vendor)/bin/pc-wakeup\.sh u:object_r:pc_wakeup_exec:s0
+/(vendor|system/vendor)/bin/pc-usb-lock\.sh u:object_r:pc_usb_lock_exec:s0
+/dev/rfkill u:object_r:pc_rfkill_device:s0
+/dev/pc-modules\.byname u:object_r:pc_modules_dev_file:s0
+/dev/pc-usb-lock(/.*)? u:object_r:pc_usb_lock_dev_file:s0

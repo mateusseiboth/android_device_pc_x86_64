@@ -1,2 +1,4 @@
 # App Lock password service of system_server (Settings > Privacy > App lock).
 app_lock_credential                       u:object_r:app_lock_credential_service:s0
+# The audio HAL adapter's vendor extension, served by AOSP's parameter parser (audio_vendor_parameter_parser.te).
+android.media.audio.IHalAdapterVendorExtension/default u:object_r:audio_vendor_parameter_parser_service:s0

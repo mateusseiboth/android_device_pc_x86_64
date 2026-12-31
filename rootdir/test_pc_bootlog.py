@@ -8,6 +8,8 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).parent / "pc-bootlog.sh"
 RC = (Path(__file__).parent / "init.pc.rc").read_text()
+# The logcat services run in init's own rc file (system_ext), in their own SELinux domain.
+PLATFORM_RC = (Path(__file__).parent / "pc-platform.rc").read_text()
 
 
 def run(folder):
@@ -34,17 +36,17 @@ class RotationTest(unittest.TestCase):
 
 
 class ServiceTest(unittest.TestCase):
-    def block(self, header):
-        return RC.split(header, 1)[1].split("\n\n", 1)[0]
+    def block(self, header, rc=RC):
+        return rc.split(header, 1)[1].split("\n\n", 1)[0]
 
     def test_rotates_then_logs_every_buffer_early(self):
         block = self.block("on post-fs-data")
-        rotate = block.index("exec - root root -- /system/bin/sh /vendor/bin/pc-bootlog.sh /metadata/pc-logs")
+        rotate = block.index("exec - root root -- /vendor/bin/pc-bootlog.sh /metadata/pc-logs")
         self.assertLess(rotate, block.index("start pc_bootlog"))
 
     def test_logcat_writes_into_boot_1_with_a_size_cap(self):
-        service = self.block("service pc_bootlog")
-        self.assertIn("exec logcat -b all -v threadtime -f /metadata/pc-logs/boot-1/logcat.txt", service)
+        service = self.block("service pc_bootlog", PLATFORM_RC)
+        self.assertIn("/system/bin/logcat -b all -v threadtime -f /metadata/pc-logs/boot-1/logcat.txt", service)
         self.assertIn("-r 4096 -n 3", service)
         self.assertIn("oneshot", service)
 

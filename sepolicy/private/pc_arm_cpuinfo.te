@@ -24,7 +24,7 @@ allow pc_arm_cpuinfo pc_arm_cpuinfo_file:file create_file_perms;
 
 # init makes the folder and binds the lists over the translators' files (only init may mount on /system files).
 allow init pc_arm_cpuinfo_file:dir { create search getattr setattr relabelto };
-allow init pc_arm_cpuinfo_file:file getattr;
+allow init pc_arm_cpuinfo_file:file { getattr setattr };
 allow init { system_file system_lib_file }:file mounton;
 
 # The translator opens the list inside each app process, and inside ARM programs run from adb shell. The SDK

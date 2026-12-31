@@ -55,27 +55,6 @@ on property:persist.vendor.pc.tcp_bbr=1
 on property:persist.vendor.pc.tcp_bbr=0
     write /proc/sys/net/ipv4/tcp_congestion_control cubic
 
-# The NMI watchdog wakes every CPU out of its idle state to check that none is stuck: nothing here reads
-# its report. 0 on the AMD test PC: about 0.05 W together with the next two, inside the noise.
-on boot
-    write /proc/sys/kernel/nmi_watchdog 0
-
-# Per-task scheduler statistics (Fedora turns them on) that nothing on the device reads: perfetto and
-# uid_sys_stats do not need them.
-on boot
-    write /proc/sys/kernel/sched_schedstats 0
-
-# Autogroup groups tasks by terminal session, for desktop Linux; Android groups apps with its own
-# cgroups (top-app, foreground, background), and a second grouping on top only gets in the way.
-on boot
-    write /proc/sys/kernel/sched_autogroup_enabled 0
-
-# Memory maps per process: the kernel's default of 65530 is too few for games that map memory in many small
-# pieces. Where Winds Meet (Mesa, Scudo) aborted with "internal map failure" at 65530 maps (#465, #479).
-# 1048576 as Fedora (SteamOS sets even more); it is only a limit and costs nothing until a process uses it.
-on boot
-    write /proc/sys/vm/max_map_count 1048576
-
 # Googlebook's SurfaceFlinger savings, each opt-in and applied at the next start: the persist properties load in
 # post-fs-data, before SurfaceFlinger starts with class core at boot, and it reads these once. Off by default
 # because our display HAL runs without overlay planes and several GPUs have not been tried (README, Power).

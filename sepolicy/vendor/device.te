@@ -1,0 +1,7 @@
+# /dev/rfkill: pc-drivers.sh unblocks every radio at boot and pc-radio-keys follows the laptop's radio keys. It had no
+# label (device), which no domain may open (domain.te neverallow).
+type pc_rfkill_device, dev_type;
+allow pc_radios pc_rfkill_device:chr_file rw_file_perms;
+
+# /dev/pc-modules.byname: the module names the kernel may ask for, written by pc-drivers.sh, read by pc-modprobe.sh.
+type pc_modules_dev_file, dev_type;

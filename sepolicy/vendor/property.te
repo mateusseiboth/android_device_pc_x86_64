@@ -76,3 +76,21 @@ get_prop(system_app, vendor_pc_battery_prop)
 # as root); the lights HAL reads it.
 vendor_internal_prop(vendor_pc_ddc_prop)
 get_prop(hal_light_pc, vendor_pc_ddc_prop)
+
+# The files the boot scripts want laid over the image's (vendor.pc.bind.*): set by pc_drivers and pc_audio_setup, read by
+# init (pc-platform.rc), which does the bind mount.
+vendor_internal_prop(vendor_pc_bind_prop)
+
+# What init.pc.rc and init.pc.tuning.rc trigger on or copy: init drops a vendor action whose trigger vendor_init cannot read
+# ("unexported property trigger"), so under enforcing the overlay planes, zram, ADPF, idle timer, layer caching, pm_trace,
+# NVIDIA and AMD clock switches and the USB lock never applied.
+get_prop(vendor_init, pc_gpu_settings_prop)
+get_prop(vendor_init, pc_power_settings_prop)
+get_prop(vendor_init, pc_display_settings_prop)
+get_prop(vendor_init, pc_sleep_settings_prop)
+get_prop(vendor_init, pc_usb_lock_prop)
+get_prop(vendor_init, vendor_pc_opengles_prop)
+get_prop(vendor_init, vendor_pc_audio_prop)
+# The overlay planes switch (init.pc.rc writes vendor.hwc.drm.use_overlay_planes) and Mesa's options set from rc files.
+set_prop(vendor_init, vendor_pc_gpu_prop)
+set_prop(vendor_init, vendor_mesa_prop)

@@ -1,0 +1,124 @@
+# What init itself must do for the PC (installed in system_ext, so these actions run in init's own domain): the vendor rc
+# files run in vendor_init, which may not set platform properties (ro.crypto.*, persist.sys.usb.config), trigger on them
+# (persist.adb.tls_server.enable, ro.fw.mu.headless_system_user), write these /proc knobs or mount on vendor files. Under
+# SELinux enforcing each of them failed there.
+
+on early-init
+    # init.rc clears the kernel's module loader; drivers that load helpers by name need it back
+    # (iwlwifi's iwlmvm, which makes wlan0, and Intel sound's machine drivers).
+    write /proc/sys/kernel/modprobe /vendor/bin/pc-modprobe.sh
+    # Prevent Ctrl+Alt+Delete from triggering an immediate ungraceful kernel reboot.
+    write /proc/sys/kernel/ctrl-alt-del 0
+
+on fs
+    # pc-init (the initrd) mounted the system and /data before Android started; there is nothing left
+    # for fs_mgr to mount. pc-crypto.sh says whether /data is encrypted (new data is, data from before
+    # file-based encryption stays as it is) and vold's fscrypt setup follows ro.crypto.type=file.
+    exec - root root -- /vendor/bin/pc-crypto.sh
+    setprop ro.crypto.state ${vendor.pc.crypto.state:-unsupported}
+    setprop ro.crypto.type ${vendor.pc.crypto.type:-none}
+    # What mount_all queues on /data, encrypted or not: init.rc starts class main and late_start on it.
+    trigger nonencrypted
+
+# The NMI watchdog wakes every CPU out of its idle state to check that none is stuck: nothing here reads
+# its report. 0 on the AMD test PC: about 0.05 W together with the next two, inside the noise.
+on boot
+    write /proc/sys/kernel/nmi_watchdog 0
+
+# Per-task scheduler statistics (Fedora turns them on) that nothing on the device reads: perfetto and
+# uid_sys_stats do not need them.
+on boot
+    write /proc/sys/kernel/sched_schedstats 0
+
+# Autogroup groups tasks by terminal session, for desktop Linux; Android groups apps with its own
+# cgroups (top-app, foreground, background), and a second grouping on top only gets in the way.
+on boot
+    write /proc/sys/kernel/sched_autogroup_enabled 0
+
+# Memory maps per process: the kernel's default of 65530 is too few for games that map memory in many small
+# pieces. Where Winds Meet (Mesa, Scudo) aborted with "internal map failure" at 65530 maps (#465, #479).
+# 1048576 as Fedora (SteamOS sets even more); it is only a limit and costs nothing until a process uses it.
+on boot
+    write /proc/sys/vm/max_map_count 1048576
+
+# The boot logs' folder keeps its label (pc_logs_file) from one boot to the next and on the live ISO's tmpfs, before
+# pc-bootlog.sh (init.pc.rc, post-fs-data) rotates it.
+on post-fs-data
+    restorecon_recursive /metadata/pc-logs
+
+# Debug (androidboot.pc.adb=1, the GRUB "adb over network" entry): adb on TCP 5555 from boot, for a PC
+# without serial port. Set before AdbService starts, so it reads adb as on; the person still approves
+# the computer's key on screen.
+on post-fs-data && property:ro.boot.pc.adb=1
+    setprop persist.sys.usb.config adb
+    setprop service.adb.tcp.port 5555
+
+# Wireless debugging (Developer options, which Shizuku pairs through) is served by adbd, which init.usb.rc
+# starts only for USB debugging and stops while the USB configuration is none, as it always is on a PC. With
+# only Wireless debugging on, adbd never ran after a reboot: the switch stayed on with no address or pairing
+# code, and AdbDebuggingManager retried the adbd socket every second (Dell Latitude 7490). AdbService starts
+# and stops adbd when the switch changes; this covers the boot and a USB configuration that drops to none.
+on property:sys.usb.config=none && property:persist.adb.tls_server.enable=1
+    start adbd
+
+# init.usb.configfs.rc (a PC with a USB device port) stops it after the action above: it starts
+# again once the boot completed.
+on property:sys.boot_completed=1 && property:persist.adb.tls_server.enable=1
+    start adbd
+
+
+# The Play Store out of the headless system user on installs made before it was left out (#123,
+# pc-headless-apps.sh).
+on property:sys.boot_completed=1 && property:ro.fw.mu.headless_system_user=true
+    exec_background - root root -- /system_ext/bin/pc-headless-apps.sh
+
+# Tablet settings and per-user defaults once the framework runs (pc-tablet.sh).
+on property:sys.boot_completed=1
+    exec_background - root root -- /system_ext/bin/pc-tablet.sh
+# Logs of every boot in the install folder (metadata/pc-logs, readable from the PC's other system): all
+# buffers, kernel included, from early on, so a boot that never reaches the screen is logged too. 4 MB a
+# file, 4 files a boot, the last three boots (pc-bootlog.sh, which also lets the Diagnostics app read them:
+# hence the umask).
+# The video decoders' own lines, apart (media.txt, 1 MB a file, 2 files a boot): an app that crashes over and
+# over fills the 16 MB of logcat.txt in a couple of minutes, and a video that failed before that was lost (#450).
+# logcat runs in pc_logcat (sepolicy/private/pc_logcat.te): AOSP's logpersist may only write /data/misc/logd. logcat
+# creates the files 0640, and pc-bootlog.sh's setgid folder gives them the system group.
+service pc_bootlog /system/bin/logcat -b all -v threadtime -f /metadata/pc-logs/boot-1/logcat.txt -r 4096 -n 3
+    user root
+    group root log
+    seclabel u:r:pc_logcat:s0
+    oneshot
+    disabled
+
+service pc_medialog /system/bin/logcat -b main -v threadtime -f /metadata/pc-logs/boot-1/media.txt -r 1024 -n 1 PcDecoder:V PcDecoderInterface:V PcComponentStore:V PcComponentBase:V PcProber:V PcOutputBlocks:V PcInputFrames:V PcEncoder:V PcEncoderInterface:V pc_vadec:V pc_vaenc:V android.hardware.media.c2-service.pc:V CCodec:V CCodecConfig:V CCodecBufferChannel:V Codec2Client:V MediaCodec:V MediaCodecList:V mpv:V *:S
+    user root
+    group root log
+    seclabel u:r:pc_logcat:s0
+    oneshot
+    disabled
+
+# Files the boot scripts lay over the image's (vendor.pc.bind.*): only init may mount on vendor files (domain.te
+# neverallow), so pc-drivers.sh, pc-wifi-features.sh, pc-audio-policy.sh and pc-camera.sh ask for them and init binds
+# them here, before the framework and the HALs read them. The image is read-only, so the bind is too.
+# No Vulkan on a GPU whose probe failed (pc-drivers.sh): apps would pick a Vulkan that does not start.
+on property:vendor.pc.bind.no_vulkan=1
+    mount none /vendor/etc/pc-no-vulkan.xml /vendor/etc/permissions/android.hardware.vulkan.level.xml bind
+    mount none /vendor/etc/pc-no-vulkan.xml /vendor/etc/permissions/android.hardware.vulkan.version.xml bind
+
+# Wi-Fi features the adapter lacks or the person did not turn on (pc-wifi-features.sh).
+on property:vendor.pc.bind.no_wifi_direct=1
+    mount none /vendor/etc/pc-no-wifi-direct.xml /vendor/etc/permissions/android.hardware.wifi.direct.xml bind
+
+on property:vendor.pc.bind.no_wifi_passpoint=1
+    mount none /vendor/etc/pc-no-wifi-passpoint.xml /vendor/etc/permissions/android.hardware.wifi.passpoint.xml bind
+
+on property:vendor.pc.bind.no_wifi_aware=1
+    mount none /vendor/etc/pc-no-wifi-aware.xml /vendor/etc/permissions/android.hardware.wifi.aware.xml bind
+
+# The 12-inch MacBook's speakers play 44.1 kHz only (pc-audio-policy.sh).
+on property:vendor.pc.bind.audio_policy_44k1=1
+    mount none /vendor/etc/primary_audio_policy_configuration_44k1.xml /vendor/etc/primary_audio_policy_configuration.xml bind
+
+# The webcam of laptops with a portrait-native panel (pc-camera.sh).
+on property:vendor.pc.bind.camera_portrait=1
+    mount none /vendor/etc/external_camera_config_portrait_panel.xml /vendor/etc/external_camera_config.xml bind

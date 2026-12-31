@@ -127,7 +127,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-gpu-clock.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-gpu-clock.sh \
     device/pc/pc_x86_64/rootdir/pc-opengles.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-opengles.sh \
     device/pc/pc_x86_64/rootdir/pc-slow-modules.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-slow-modules.sh \
-    device/pc/pc_x86_64/rootdir/pc-tablet.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-tablet.sh \
+    device/pc/pc_x86_64/rootdir/pc-tablet.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-tablet.sh \
     device/pc/pc_x86_64/rootdir/pc-camera.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-camera.sh \
     device/pc/pc_x86_64/rootdir/pc-audio-policy.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio-policy.sh \
     device/pc/pc_x86_64/rootdir/pc-crypto.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-crypto.sh \
@@ -136,14 +136,16 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/camera/facetimehd-firmware-README.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/facetimehd/README.txt \
     device/pc/pc_x86_64/rootdir/pc-wakeup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wakeup.sh \
     device/pc/pc_x86_64/rootdir/pc-audio.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio.sh \
-    device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-headless-apps.sh \
+    device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-headless-apps.sh \
     device/pc/pc_x86_64/rootdir/pc-clock-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-clock-data.sh \
     device/pc/pc_x86_64/rootdir/pc-google-services-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-google-services-data.sh \
     device/pc/pc_x86_64/rootdir/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
 
 # Settings > System > KernelSU: init keeps /metadata/pc-ksu.off for pc-init (a system rc file, its commands run as init).
+# pc-platform.rc: what only init may do for the PC (platform properties, /proc knobs, bind mounts over vendor files).
 PRODUCT_COPY_FILES += \
-    device/pc/pc_x86_64/rootdir/pc-ksu.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-ksu.rc
+    device/pc/pc_x86_64/rootdir/pc-ksu.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-ksu.rc \
+    device/pc/pc_x86_64/rootdir/pc-platform.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-platform.rc
 
 # Settings > System > Graphics, NVK for NVIDIA cards older than Turing, hasvk for Intel Gen7, Zink and the NVIDIA GPU in Linux apps: init keeps
 # /metadata/pc-nvk-older, /metadata/pc-hasvk-gen7, /metadata/pc-zink and /metadata/pc-dgpu-linux for pc-drivers.sh, which reads them before /data may be decrypted (a system rc file, as pc-ksu.rc).
@@ -349,8 +351,9 @@ PRODUCT_VENDOR_PROPERTIES += \
 
 # Shared memory through memfd: the kernel has no ashmem driver (gone from mainline Linux), and
 # Android only picks memfd by itself for vendor API 202604+ and apps targeting SDK 37+. Without it
-# older apps crash sharing a bitmap (the browser, F-Droid).
-PRODUCT_VENDOR_PROPERTIES += sys.use_memfd=true
+# older apps crash sharing a bitmap (the browser, F-Droid). A system_ext property: init refuses
+# sys.use_memfd from /vendor/build.prop under SELinux enforcing (vendor_init may not set it).
+PRODUCT_SYSTEM_EXT_PROPERTIES += sys.use_memfd=true
 
 # Brightness: the display's backlight, or the external monitors' over DDC/CI on a desktop (lights/).
 PRODUCT_PACKAGES += android.hardware.lights-service.pc

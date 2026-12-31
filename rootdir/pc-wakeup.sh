@@ -1,3 +1,4 @@
+#!/system/bin/sh
 # Only the power button, the lid, keyboards wake the PC from sleep (init.pc.rc,
 # once the boot completed and every driver bound). A touchpad, a touch screen or a sensor hub that sends
 # events while the PC goes to sleep wakes it again at once (a Dell Latitude 7490's touchpad did; a PC that

@@ -1,0 +1,25 @@
+# pc-gpu-power.sh, pc-gpu-clock.sh and pc-opengles.sh (rootdir/, init.pc.rc): which GPU drives the panel (its render node
+# for Mesa, gralloc and the codecs), the discrete GPU's runtime power, overlay planes on the panel, AMD and NVIDIA clocks,
+# and the OpenGL ES version pc-gles-probe finds.
+type pc_gpu_setup, domain;
+type pc_gpu_setup_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_gpu_setup pc_boot_script;
+init_daemon_domain(pc_gpu_setup)
+
+allow pc_gpu_setup vendor_file:file rx_file_perms;
+
+# PCI power/control of the GPUs, their audio functions and bridges; power_dpm_force_performance_level (amdgpu).
+allow pc_gpu_setup { sysfs sysfs_gpu }:file w_file_perms;
+
+# pc-gles-probe: the GPU's nodes and Mesa's EGL and GBM (same-process HALs).
+allow pc_gpu_setup gpu_device:dir r_dir_perms;
+allow pc_gpu_setup gpu_device:chr_file rw_file_perms;
+allow pc_gpu_setup same_process_hal_file:file rx_file_perms;
+
+set_prop(pc_gpu_setup, vendor_pc_gpu_prop)
+set_prop(pc_gpu_setup, vendor_pc_dgpu_prop)
+set_prop(pc_gpu_setup, vendor_pc_opengles_prop)
+# The Settings switches pc-gpu-clock.sh follows (persist.sys.pc.gpu.*).
+get_prop(pc_gpu_setup, pc_gpu_settings_prop)
+# vgaswitcheroo (MacBooks with two GPUs) and nouveau's pstate are in debugfs, which the platform keeps from vendor
+# domains: those two steps stay off under enforcing (the scripts skip what they cannot read).

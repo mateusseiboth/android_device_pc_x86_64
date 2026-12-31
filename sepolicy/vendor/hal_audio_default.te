@@ -1,0 +1,5 @@
+# The audio HAL's own memfds (its FMQs to audioserver) get their own type instead of plain tmpfs (public/file.te).
+type_transition hal_audio_default tmpfs:file pc_hal_audio_tmpfs;
+allow hal_audio_default pc_hal_audio_tmpfs:file { read write getattr map };
+# audioserver's memfds it is handed back.
+allow hal_audio_default audioserver_tmpfs:file { read write getattr map };

@@ -1,0 +1,23 @@
+# pc-tablet.sh and pc-headless-apps.sh (rootdir/, pc-platform.rc after the boot): settings for tablets and new defaults
+# for every user (settings), and the Play Store back in the headless system user on old installs (am, pm). They talk
+# to system_server through cmd, which a vendor domain may not, so they are installed in system_ext and run here. They
+# ran as init before, which init refuses under enforcing.
+type pc_framework_script, domain, coredomain;
+type pc_framework_script_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(pc_framework_script)
+
+allow pc_framework_script { shell_exec toolbox_exec system_file }:file rx_file_perms;
+allow pc_framework_script kmsg_device:chr_file w_file_perms;
+# settings, am and pm are cmd over binder: the settings, activity, package and user services.
+binder_use(pc_framework_script)
+binder_call(pc_framework_script, system_server)
+allow pc_framework_script { settings_service activity_service package_service user_service }:service_manager find;
+# The users (/data/system/users/N), the PC's model and chassis, the disk under /data (rotational).
+allow pc_framework_script system_data_file:dir r_dir_perms;
+r_dir_file(pc_framework_script, sysfs)
+r_dir_file(pc_framework_script, sysfs_devices_block)
+# The Surface Go's phantom PS/2 keyboard port released (bind_mode, drvctl).
+allow pc_framework_script sysfs:file w_file_perms;
+# cmd hands system_server its output pipe.
+allow system_server pc_framework_script:fifo_file { read write getattr };
+allow system_server pc_framework_script:fd use;

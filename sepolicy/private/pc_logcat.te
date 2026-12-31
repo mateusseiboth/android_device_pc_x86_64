@@ -1,0 +1,14 @@
+# pc_bootlog and pc_medialog (pc-platform.rc): logcat writing every buffer, and the media components' tags, into
+# /metadata/pc-logs/boot-1 for the whole boot. They ran as /system/bin/sh -c in init's domain, which init refuses under
+# enforcing; AOSP's logpersist may only write /data/misc/logd, so they get this domain (seclabel on logcat).
+type pc_logcat, domain, coredomain;
+
+allow init pc_logcat:process { transition rlimitinh siginh noatsecure };
+allow pc_logcat logcat_exec:file { entrypoint rx_file_perms };
+allow pc_logcat init:fd use;
+
+read_logd(pc_logcat)
+get_prop(pc_logcat, logd_prop)
+read_runtime_log_tags(pc_logcat)
+allow pc_logcat pc_logs_file:dir rw_dir_perms;
+allow pc_logcat pc_logs_file:file create_file_perms;

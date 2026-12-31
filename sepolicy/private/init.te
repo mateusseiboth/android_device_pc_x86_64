@@ -1,0 +1,10 @@
+# berberis.rc (the ARM translator) mounts binfmt_misc on /proc/sys/fs/binfmt_misc and registers the ARM executables'
+# interpreters when ro.enable.native.bridge.exec=1.
+allow init proc:dir mounton;
+allow init binfmt_miscfs:file w_file_perms;
+
+# pc-platform.rc lays files over the image's vendor files (vendor.pc.bind.*): only init may mount on them.
+allow init vendor_configs_file:file mounton;
+
+# The live ISO's /metadata is a tmpfs: restorecon gives pc-init's boot logs (and its other files there) their labels.
+allow init tmpfs:file relabelfrom;

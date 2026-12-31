@@ -1,0 +1,14 @@
+# pc-crypto.sh (rootdir/, pc-platform.rc on fs): whether /data is encrypted on this boot. It reads /proc/mounts, the
+# markers in /data and /metadata, and the "encrypt" feature of the file system: the ext4 superblock of the loop device
+# /data sits on (od, not /system/bin/tune2fs, which a vendor domain may not run) or f2fs's features in sysfs.
+type pc_crypto, domain;
+type pc_crypto_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_crypto pc_boot_script;
+init_daemon_domain(pc_crypto)
+
+allow pc_crypto { system_data_root_file system_data_file unlabeled }:dir getattr;
+allow pc_crypto metadata_file:dir search;
+allow pc_crypto metadata_file:file getattr;
+allow pc_crypto loop_device:blk_file r_file_perms;
+r_dir_file(pc_crypto, sysfs_fs_f2fs)
+set_prop(pc_crypto, vendor_pc_crypto_prop)

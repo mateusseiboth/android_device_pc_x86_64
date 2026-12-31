@@ -63,14 +63,18 @@ class TcpBbrTest(unittest.TestCase):
         self.assertIn("CONFIG_TCP_CONG_BBR=y\n", (DEVICE / "kernel/config.d/bbr.config").read_text())
 
 
+# vendor_init may not write these knobs: init does, from pc-platform.rc (system_ext).
+PLATFORM_RC = (ROOT / "pc-platform.rc").read_text()
+
+
 class SysctlTest(unittest.TestCase):
     def test_the_three_switches_are_off_at_boot(self):
         for knob in ("nmi_watchdog", "sched_schedstats", "sched_autogroup_enabled"):
-            self.assertIn("on boot\n    write /proc/sys/kernel/%s 0\n" % knob, RC)
+            self.assertIn("on boot\n    write /proc/sys/kernel/%s 0\n" % knob, PLATFORM_RC)
 
     def test_games_get_a_million_memory_maps(self):
         # Where Winds Meet ran out of the default 65530 maps (#465).
-        self.assertIn("on boot\n    write /proc/sys/vm/max_map_count 1048576\n", RC)
+        self.assertIn("on boot\n    write /proc/sys/vm/max_map_count 1048576\n", PLATFORM_RC)
 
 
 class InstallTest(unittest.TestCase):

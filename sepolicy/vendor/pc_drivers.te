@@ -1,0 +1,48 @@
+# pc-drivers.sh and pc-slow-modules.sh (rootdir/, init.pc.rc post-fs), with what they run (pc-wifi-features.sh,
+# pc-vulkan-probe, pc-keymap): modules for unbound devices, Wi-Fi's parts, rfkill unblock, the GPU's driver choices and
+# Vulkan features.
+type pc_drivers, domain;
+type pc_drivers_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_drivers pc_boot_script;
+init_daemon_domain(pc_drivers)
+
+# The helpers it runs from /vendor/bin.
+allow pc_drivers vendor_file:file rx_file_perms;
+
+# Modules (/system/bin/modprobe -d /vendor/lib/modules, rmmod).
+allow pc_drivers vendor_file:system module_load;
+allow pc_drivers self:capability sys_module;
+allow pc_drivers proc_modules:file r_file_perms;
+allow pc_drivers kernel:key search;
+
+# Driver bind/unbind, drivers_probe, power/control, rfkill soft, serio protocol, the disks' scheduler, module parameters.
+allow pc_drivers { sysfs sysfs_gpu }:file w_file_perms;
+
+# /dev/rfkill (unblock every radio) and the list of modules the kernel may ask for by name (pc_modprobe reads it).
+allow pc_drivers pc_rfkill_device:chr_file rw_file_perms;
+type_transition pc_drivers device:file pc_modules_dev_file "pc-modules.byname";
+allow pc_drivers device:dir rw_dir_perms;
+allow pc_drivers pc_modules_dev_file:file create_file_perms;
+
+# pc-vulkan-probe and pc-keymap: the GPU's nodes, Mesa's Vulkan drivers (same-process HALs) and the input devices.
+allow pc_drivers gpu_device:dir r_dir_perms;
+allow pc_drivers gpu_device:chr_file rw_file_perms;
+allow pc_drivers same_process_hal_file:file rx_file_perms;
+allow pc_drivers input_device:dir r_dir_perms;
+allow pc_drivers input_device:chr_file rw_file_perms;
+
+# Files it lays over /vendor/etc/permissions (no Vulkan; no Wi-Fi Direct, Aware or Passpoint): only init may mount on
+# vendor files (domain.te neverallow), so it sets vendor.pc.bind.* and pc-platform.rc binds them.
+set_prop(pc_drivers, vendor_pc_bind_prop)
+allow pc_drivers vendor_configs_file:file r_file_perms;
+
+# Opt-in markers in /metadata (pc-zink, pc-nvk-older, pc-wifi-direct...).
+allow pc_drivers metadata_file:dir r_dir_perms;
+allow pc_drivers metadata_file:file getattr;
+
+set_prop(pc_drivers, vendor_pc_gpu_prop)
+set_prop(pc_drivers, vendor_mesa_prop)
+set_prop(pc_drivers, vendor_pc_power_prop)
+set_prop(pc_drivers, vendor_pc_wifi_prop)
+# pc-wifi-features.sh asks the Wi-Fi adapter what it can do (iw_vendor phy info, nl80211).
+allow pc_drivers self:netlink_generic_socket create_socket_perms_no_ioctl;

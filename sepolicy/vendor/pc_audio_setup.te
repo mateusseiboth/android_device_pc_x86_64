@@ -1,0 +1,36 @@
+# pc-audio.sh (rootdir/, init.pc.rc post-fs, runs for the whole session) and pc-mixer, which it runs: rebinds the sound
+# card's driver when its codec came up late, sets the mixer and follows the jacks, reloads snd-usb-audio with quirks for
+# some USB microphones, and tells the audio HAL which PCM is the speaker, the microphone and the headset
+# (vendor.audio.*.alsa). pc-audio-policy.sh and pc-camera.sh (model-specific configuration files) run here too.
+type pc_audio_setup, domain;
+type pc_audio_setup_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_audio_setup pc_boot_script;
+init_daemon_domain(pc_audio_setup)
+
+allow pc_audio_setup vendor_file:file rx_file_perms;
+
+# /proc/asound (cards, codecs, PCMs) and the control nodes pc-mixer opens; /dev/snd is watched for USB microphones.
+r_dir_file(pc_audio_setup, proc_asound)
+allow pc_audio_setup audio_device:dir r_dir_perms;
+allow pc_audio_setup audio_device:dir watch;
+allow pc_audio_setup audio_device:chr_file rw_file_perms;
+
+# Driver bind/unbind, snd_hda_intel's power_save and snd_usb_audio's quirk_flags, a USB device's authorized.
+allow pc_audio_setup sysfs:file w_file_perms;
+
+# snd-usb-audio reloaded with its quirks.
+allow pc_audio_setup vendor_file:system module_load;
+allow pc_audio_setup self:capability sys_module;
+allow pc_audio_setup proc_modules:file r_file_perms;
+allow pc_audio_setup kernel:key search;
+
+# The PCMs (vendor.audio.*.alsa), the tinyalsa period settings of VMware and VirtualBox guests
+# (ro.hardware.audio.tinyalsa.*) and vendor.pc.audio.restart_hal: init.pc.rc restarts the audio HAL on it, as a vendor
+# domain may not send ctl.restart (system_internal).
+set_prop(pc_audio_setup, vendor_pc_audio_prop)
+# sys.boot_completed (levels after the boot) and init.svc.vendor.audio-hal-aidl.
+get_prop(pc_audio_setup, boot_status_prop)
+
+# The model-specific audio policy and webcam orientation are laid over by init (vendor.pc.bind.*, pc-platform.rc).
+set_prop(pc_audio_setup, vendor_pc_bind_prop)
+allow pc_audio_setup proc_uptime:file r_file_perms;

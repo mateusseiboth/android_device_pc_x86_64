@@ -1,0 +1,15 @@
+# pc-usb-lock.sh (usblock/, pc-usb-lock.rc): while the screen is locked, new USB devices stay unauthorized
+# (authorized_default of each root hub); unlocked, the ones plugged meanwhile are authorized. The hubs' previous
+# setting is kept in /dev/pc-usb-lock.
+type pc_usb_lock, domain;
+type pc_usb_lock_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_usb_lock pc_boot_script;
+init_daemon_domain(pc_usb_lock)
+
+r_dir_file(pc_usb_lock, sysfs_usb)
+allow pc_usb_lock { sysfs sysfs_usb }:file w_file_perms;
+type pc_usb_lock_dev_file, dev_type;
+type_transition pc_usb_lock device:dir pc_usb_lock_dev_file "pc-usb-lock";
+allow pc_usb_lock device:dir rw_dir_perms;
+allow pc_usb_lock pc_usb_lock_dev_file:dir create_dir_perms;
+allow pc_usb_lock pc_usb_lock_dev_file:file create_file_perms;

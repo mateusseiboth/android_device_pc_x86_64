@@ -1,0 +1,4 @@
+# The bandwidth controller's xt_quota2, ip6t/ipt modules and the netlink families netd opens are modules on this kernel:
+# netd asks the kernel to load them (module_request), which went to pc-modprobe.sh. Denied, data usage limits and
+# per-app restrictions failed to load their iptables rules.
+allow netd kernel:system module_request;

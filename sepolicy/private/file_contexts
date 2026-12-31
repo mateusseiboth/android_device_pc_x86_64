@@ -7,3 +7,13 @@
 # The CPU list ARM apps read as /proc/cpuinfo (rootdir/pc-arm-cpuinfo.sh, pc_arm_cpuinfo.te).
 /(system_ext|system/system_ext)/bin/pc-arm-cpuinfo\.sh    u:object_r:pc_arm_cpuinfo_exec:s0
 /dev/pc-arm-cpuinfo(/.*)?    u:object_r:pc_arm_cpuinfo_file:s0
+
+# AOSP's audio parameter parser (audio_vendor_parameter_parser.te).
+/(system_ext|system/system_ext)/bin/hw/android\.hardware\.audio\.parameter_parser\.example_service u:object_r:audio_vendor_parameter_parser_exec:s0
+
+# Scripts that talk to system_server (pc_framework_script.te).
+/(system_ext|system/system_ext)/bin/pc-tablet\.sh u:object_r:pc_framework_script_exec:s0
+/(system_ext|system/system_ext)/bin/pc-headless-apps\.sh u:object_r:pc_framework_script_exec:s0
+
+# The boot logs (public/file.te).
+/metadata/pc-logs(/.*)? u:object_r:pc_logs_file:s0

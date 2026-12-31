@@ -1,0 +1,3 @@
+# MediaProvider opens /dev/fuse again for each user's emulated storage ("emulated;10" thread) besides the descriptor vold
+# hands it; AOSP's policy grants it read, write and ioctl only.
+allow mediaprovider_app fuse_device:chr_file open;

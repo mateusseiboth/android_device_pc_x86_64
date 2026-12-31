@@ -2,3 +2,9 @@
 get_prop(hal_graphics_composer_default, pc_display_settings_prop)
 # The display HAL says whether the primary display is a monitor or the PC's own panel.
 set_prop(hal_graphics_composer_default, vendor_pc_display_prop)
+
+# drm_hwcomposer allocates its own buffers (the cursor, the writeback) through the allocator, maps them through the mapper
+# (minigbm_gbm_mesa), and follows DRM hotplug uevents.
+hal_client_domain(hal_graphics_composer_default, hal_graphics_allocator)
+allow hal_graphics_composer_default hal_graphics_mapper_service:service_manager find;
+allow hal_graphics_composer_default self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;

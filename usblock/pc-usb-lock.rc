@@ -1,7 +1,7 @@
 # USB protection while the screen is locked (usblock/, README "USB protection while locked"). Off unless
 # persist.sys.pc.usb_lock.enabled is true (Settings > Security). PcUsbLock publishes the lock screen's state in
 # sys.pc.usb_lock.locked; pc-usb-lock.sh keeps new USB devices off while locked and lets them in on unlock.
-service pc-usb-lock /system/bin/sh /vendor/bin/pc-usb-lock.sh lock
+service pc-usb-lock /vendor/bin/pc-usb-lock.sh lock
     user root
     group root
     disabled
@@ -12,9 +12,9 @@ on property:sys.pc.usb_lock.locked=1 && property:persist.sys.pc.usb_lock.enabled
 
 on property:sys.pc.usb_lock.locked=0
     stop pc-usb-lock
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-usb-lock.sh unlock
+    exec_background - root root -- /vendor/bin/pc-usb-lock.sh unlock
 
 # Turned off while locked: the devices kept off start working at once.
 on property:persist.sys.pc.usb_lock.enabled=false
     stop pc-usb-lock
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-usb-lock.sh unlock
+    exec_background - root root -- /vendor/bin/pc-usb-lock.sh unlock

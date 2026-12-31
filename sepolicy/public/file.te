@@ -1,0 +1,15 @@
+# Shared memory (memfd) the audio HAL makes for its message queues. This kernel has no ashmem, so every
+# ASharedMemory and FMQ is a memfd, labeled by its maker's tmpfs type; the default AIDL audio HAL had none, its queues
+# were plain tmpfs and both the HAL and audioserver were denied them (the HAL restarted in a loop under enforcing).
+# Public: the HAL (vendor) makes them, audioserver (platform) maps them.
+type pc_hal_audio_tmpfs, file_type;
+
+# The logs of the last three boots in the install folder (/metadata/pc-logs): pc-init writes the kernel's log there,
+# pc-bootlog.sh rotates them, pc_logcat writes logcat's, pc-wakeup.sh the sleep trace, and Diagnostics zips them.
+# Public: vendor scripts and platform domains share it. Plain metadata_file before.
+type pc_logs_file, file_type;
+
+# pc-modprobe.sh, the kernel's module loader (vendor/pc_modprobe.te): declared here, as the kernel's transition into it is
+# platform policy (private/kernel.te).
+type pc_modprobe, domain;
+type pc_modprobe_exec, exec_type, vendor_file_type, file_type;

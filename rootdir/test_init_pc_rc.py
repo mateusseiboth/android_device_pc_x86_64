@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-RC = (Path(__file__).parent / "init.pc.rc").read_text()
+RC = (Path(__file__).parent / "pc-platform.rc").read_text()
 
 
 class AdbOverNetworkTest(unittest.TestCase):

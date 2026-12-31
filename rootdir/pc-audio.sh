@@ -500,7 +500,8 @@ follow_sound_cards() {
         [ -n "$mic" ] || continue
         [ "$(getprop init.svc.vendor.audio-hal-aidl)" = running ] || continue
         log "new microphone: the audio HAL starts again"
-        setprop ctl.restart vendor.audio-hal-aidl
+        # init.pc.rc restarts the HAL on each new value (a vendor domain may not send ctl.restart itself).
+        setprop vendor.pc.audio.restart_hal "$(cut -d' ' -f1 /proc/uptime)"
     done
 }
 

@@ -1,0 +1,21 @@
+# pc-wakeup.sh (rootdir/, init.pc.rc after the boot): which devices may wake the PC (power/wakeup of I2C, IIO, USB and PCI
+# devices), the sleep mode (/sys/power/mem_sleep) and the sleep trace (pm_trace, its marker and report in /metadata/pc-logs).
+# Its "clock" mode (pc_pm_trace_clock) asks the framework for the network time, which a vendor domain cannot: that one
+# step stays off under enforcing.
+type pc_wakeup, domain;
+type pc_wakeup_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_wakeup pc_boot_script;
+init_daemon_domain(pc_wakeup)
+
+allow pc_wakeup { sysfs sysfs_wakeup }:file w_file_perms;
+r_dir_file(pc_wakeup, sysfs_wakeup)
+allow pc_wakeup sysfs_mem_sleep:file rw_file_perms;
+allow pc_wakeup sysfs_power:file rw_file_perms;
+allow pc_wakeup proc_uptime:file r_file_perms;
+# The RTC hash pm_trace leaves, read back from the kernel's log.
+allow pc_wakeup kmsg_device:chr_file r_file_perms;
+allow pc_wakeup self:capability2 syslog;
+allow pc_wakeup pc_logs_file:dir rw_dir_perms;
+allow pc_wakeup pc_logs_file:file create_file_perms;
+allow pc_wakeup self:capability chown;
+get_prop(pc_wakeup, pc_sleep_settings_prop)

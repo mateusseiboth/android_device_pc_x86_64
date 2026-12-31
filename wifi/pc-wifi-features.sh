@@ -81,7 +81,8 @@ keep_or_hide() {
     file=$permissions/android.hardware.wifi.$1.xml
     [ -e "$file" ] || return 0
     [ "$2" = true ] && return 0
-    mount -o bind,ro "/vendor/etc/pc-no-wifi-$1.xml" "$file"
+    # init lays it over (pc-platform.rc): only init may mount on vendor files.
+    setprop "vendor.pc.bind.no_wifi_$1" 1
 }
 keep_or_hide direct "$([ "$p2p" = true ] && [ "$direct_on" = true ] && echo true)"
 keep_or_hide passpoint "$passpoint"

@@ -194,9 +194,8 @@ opt_in=$(/system/bin/timeout 10 /vendor/bin/pc-vulkan-probe opt-in) && setprop v
 case $status in
 0 | 124) ;;
 *)
-    for feature in level version; do
-        mount -o bind,ro /vendor/etc/pc-no-vulkan.xml /vendor/etc/permissions/android.hardware.vulkan.$feature.xml
-    done
+    # init lays pc-no-vulkan.xml over the level and version features (pc-platform.rc): only init may mount on vendor files.
+    setprop vendor.pc.bind.no_vulkan 1
     ;;
 esac
 

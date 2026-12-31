@@ -1,0 +1,3 @@
+# mediametrics opens buffers through the mapper, which loads its vendor libraries (libbase, libutils of the vendor tree) as
+# same-process HALs.
+mapper_sphal_use(mediametrics)
