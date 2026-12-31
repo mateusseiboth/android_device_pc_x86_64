@@ -1,9 +1,19 @@
 # Boot animation
 
-`bootanimation.zip` is the boot animation of CapivaOS, the default from the 2026-12-29 OTA. `device.mk` copies it to
-`/product/media/capivaos-bootanimation.zip` and sets `ro.product.bootanim.file`, so pc-bootlog plays it (with the
-top line and the progress bar) while Settings > System > Boot log is off; the stock `/system/bin/bootanimation`
-plays it only when pc-bootlog cannot draw. Try a new zip on the PC with `bootlog/host_preview.sh` (ZIP=file).
+`bootanimation.zip` is the boot animation of CapivaOS. It was installed for a day on 2026-12-29, then held back
+(device.mk left it out from 9fd83d9 on, so 20261230-1648 shipped LineageOS's) and comes back as the default in the
+next stable OTA. `device.mk` copies it to `/product/media/capivaos-bootanimation.zip` and sets
+`ro.product.bootanim.file`, so pc-bootlog plays it (with the top line and the progress bar) while Settings > System >
+Boot log is off; the stock `/system/bin/bootanimation` plays it only when pc-bootlog cannot draw. Try a new zip on the
+PC with `bootlog/host_preview.sh` (ZIP=file).
+
+## LineageOS's animation instead
+
+Settings > System > Boot log > Use LineageOS boot animation sets `persist.sys.pc.bootanim=lineage` (`capivaos` or
+unset keeps CapivaOS's). From the next start pc-bootlog plays `/product/media/bootanimation.zip` (LineageOS's, from
+vendor/lineage), and `bootlog/pc-bootlog.rc` binds that file over `capivaos-bootanimation.zip` on `zygote-start`,
+before SurfaceFlinger starts, so the stock animation shows LineageOS's too. By hand, as root:
+`setprop persist.sys.pc.bootanim lineage` (back: `setprop persist.sys.pc.bootanim capivaos`).
 
 Source: the CapivaOS branding work, `~/android/branding/bootanimation/bootanimation.zip` on the owner's machine.
 Until that file landed, this was a copy of LineageOS's generated animation (`vendor/lineage/bootanimation`,

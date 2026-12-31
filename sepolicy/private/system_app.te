@@ -21,3 +21,5 @@ set_prop(system_app, pc_arm_settings_prop)
 set_prop(system_app, pc_wifi_settings_prop)
 # Settings > Security > USB protection while locked, and PcUsbLock's lock screen state (usblock/pc-usb-lock.rc).
 set_prop(system_app, pc_usb_lock_prop)
+# Settings > System > Boot log > Use LineageOS boot animation, from the next start (bootlog/pc-bootlog.rc).
+set_prop(system_app, pc_bootanim_settings_prop)

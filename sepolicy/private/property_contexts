@@ -94,3 +94,7 @@ persist.sys.pc.wifi_direct u:object_r:pc_wifi_settings_prop:s0 exact bool
 # PcUsbLock publishes.
 persist.sys.pc.usb_lock.enabled u:object_r:pc_usb_lock_prop:s0 exact bool
 sys.pc.usb_lock.locked u:object_r:pc_usb_lock_prop:s0 exact enum 0 1
+
+# Settings > System > Boot log > Use LineageOS boot animation: "lineage" plays LineageOS's boot animation in place of
+# CapivaOS's from the next start (bootlog/pc_bootlog.cpp, bootlog/pc-bootlog.rc), "capivaos" or unset keeps CapivaOS's.
+persist.sys.pc.bootanim u:object_r:pc_bootanim_settings_prop:s0 exact enum capivaos lineage

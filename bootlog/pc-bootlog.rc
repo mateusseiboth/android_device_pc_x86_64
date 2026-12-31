@@ -15,3 +15,13 @@ service bootanim /system_ext/bin/pc-bootlog
     oneshot
     ioprio rt 0
     task_profiles MaxPerformance
+
+# Settings > System > Boot log > Use LineageOS boot animation (persist.sys.pc.bootanim=lineage): LineageOS's zip goes
+# over CapivaOS's, so the stock /system/bin/bootanimation, which only reads the file ro.product.bootanim.file names,
+# plays it too (pc-bootlog reads the property itself). zygote-start, not post-fs-data: init checks the property when it
+# takes the event, and the persistent properties only load during post-fs-data. It comes before boot, where
+# class_start core starts SurfaceFlinger, which starts this service. post-fs-data already switched init to the default
+# mount namespace, so the bind reaches every service started after it. Without CapivaOS's zip in the image the mount
+# fails and LineageOS's animation plays anyway.
+on zygote-start && property:persist.sys.pc.bootanim=lineage
+    mount none /product/media/bootanimation.zip /product/media/capivaos-bootanimation.zip bind
