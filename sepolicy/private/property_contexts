@@ -49,6 +49,8 @@ ctl.start$pc-facetimehd-fw u:object_r:ctl_pc_facetimehd_fw_prop:s0
 persist.sys.pc.display.external_only u:object_r:pc_display_settings_prop:s0 exact bool
 # Settings > Display > Variable refresh rate (#351): off stops drm_hwcomposer from setting VRR_ENABLED.
 persist.sys.pc.display.vrr u:object_r:pc_display_settings_prop:s0 exact bool
+# Settings > Display > Colour depth (#754): bits per channel for the screen, 0 or unset is automatic. Read at the next mode set.
+persist.sys.pc.display.max_bpc u:object_r:pc_display_settings_prop:s0 exact int
 # SurfaceFlinger's layer caching and idle timer (rootdir/init.pc.tuning.rc), opt-in, at the next start.
 persist.sys.pc.display.layer_caching u:object_r:pc_display_settings_prop:s0 exact bool
 persist.sys.pc.display.idle_timer u:object_r:pc_display_settings_prop:s0 exact bool
