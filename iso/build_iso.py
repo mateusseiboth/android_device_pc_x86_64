@@ -83,11 +83,15 @@ BIOS_ELTORITO = 'boot/grub/i386-pc/eltorito.img'
 BIOS_HYBRID_MBR = BIOS_GRUB_LIB / 'boot_hybrid.img'
 SPARSE_MAGIC = bytes.fromhex('3aff26ed')
 
-# Arguments every boot needs; androidboot.selinux=permissive until the vendor policy is complete.
+# Arguments every boot needs. No androidboot.selinux: Android's init enforces the SELinux policy (sepolicy/).
 # printk.devkmsg=on: init and apexd log to the kernel before logd runs, and the rate limit dropped the
 # lines that said why a boot stopped.
-BASE_CMDLINE = ('androidboot.hardware=pc androidboot.selinux=permissive firmware_class.path=/vendor/firmware '
+BASE_CMDLINE = ('androidboot.hardware=pc firmware_class.path=/vendor/firmware '
                 'console=tty0 loglevel=4 printk.devkmsg=on')
+
+# SELinux logs and allows what the policy would refuse: a PC that does not start under enforcing still starts, and its
+# logs (Diagnostics > Logs) carry the denials to fix.
+SELINUX_DEBUG_ENTRY = 'LineageOS (debug: SELinux permissive)'
 
 # (title, extra kernel arguments)
 # pc.id=live: pc-init only accepts a folder holding install-live.id, so an installed system on the same
@@ -109,6 +113,7 @@ BOOT_ENTRIES = (
      f'pc.live=1 pc.id={LIVE_ID} loglevel=7 8250.nr_uarts=4 console=ttyS0,115200'),
     # A PC without serial port: adb over the network (TCP 5555) from boot, without Settings.
     ('LineageOS (debug: adb over network)', f'pc.live=1 pc.id={LIVE_ID} androidboot.pc.adb=1'),
+    (SELINUX_DEBUG_ENTRY, f'pc.live=1 pc.id={LIVE_ID} androidboot.selinux=permissive'),
 )
 HELP_ENTRY = 'Secure Boot: help (ajuda)'
 

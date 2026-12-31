@@ -5,7 +5,7 @@ from pathlib import Path
 
 from datetime import datetime
 
-from build_iso import (BASE_GRUB_MODULES, GRUB_FONT_SIZES, build_font_memdisk, grub_font_name, grub_mkfont_args, loopback_cfg, BIOS_GRUB_PREFIX, BOOT_ENTRIES, INSTALL_GRUB_MODULES, INSTALL_GRUB_PREFIX, ISO_GRUB_MODULES,
+from build_iso import (SELINUX_DEBUG_ENTRY, BASE_GRUB_MODULES, GRUB_FONT_SIZES, build_font_memdisk, grub_font_name, grub_mkfont_args, loopback_cfg, BIOS_GRUB_PREFIX, BOOT_ENTRIES, INSTALL_GRUB_MODULES, INSTALL_GRUB_PREFIX, ISO_GRUB_MODULES,
                        LIVE_ID, bios_early_cfg, bios_eltorito_args, esp_image_commands, grub_bios_mkimage_args,
                        grub_cfg, grub_mkimage_args, is_android_sparse, iso_grub_early_cfg, iso_grub_mkimage_args,
                        iso_uuid, kernel_cmdline, live_id_file, make_stamp, xorriso_args)
@@ -22,8 +22,16 @@ class KernelCmdlineTest(unittest.TestCase):
                     "pc.live=1"):
             self.assertIn(arg, cmdline.split())
 
-    def test_selinux_is_permissive_while_the_policy_is_brought_up(self):
-        self.assertIn("androidboot.selinux=permissive", kernel_cmdline("lineage", "").split())
+    def test_selinux_enforces_except_in_its_debug_entry(self):
+        # No androidboot.selinux argument: Android's init enforces the policy (sepolicy/). The debug entry lets
+        # someone whose PC breaks under it start anyway and send the denials.
+        for title, extra in BOOT_ENTRIES:
+            args = kernel_cmdline("lineage", extra).split()
+            if title == SELINUX_DEBUG_ENTRY:
+                self.assertIn("androidboot.selinux=permissive", args)
+            else:
+                self.assertNotIn("androidboot.selinux=permissive", args, title)
+        self.assertIn(SELINUX_DEBUG_ENTRY, [title for title, _ in BOOT_ENTRIES])
 
 
 class GrubCfgTest(unittest.TestCase):

@@ -11,6 +11,7 @@
 #   run_vm.sh --no-iso        boot only from the virtual disk (needs --disk)
 #   run_vm.sh --log FILE      saves the serial console (kernel and init messages) to FILE
 #   run_vm.sh --direct        skips the firmware and GRUB: QEMU loads the ISO's kernel and initrd itself
+#                             (SELinux enforces; VM_SELINUX=permissive run_vm.sh --direct logs denials instead)
 #   run_vm.sh --tablet        usb-tablet instead of the relative mouse: absolute coordinates, as a touch screen
 #   run_vm.sh --virtio-tablet virtio-tablet-pci instead of the relative mouse: absolute coordinates, as a touch screen
 set -euo pipefail
@@ -60,7 +61,7 @@ if [ "$DIRECT" = 1 ]; then
 		-extract /lineage/initrd.img "$DIR/initrd.img" >/dev/null 2>&1
 	chmod u+w "$DIR/kernel" "$DIR/initrd.img"
 	ARGS+=(-kernel "$DIR/kernel" -initrd "$DIR/initrd.img" -append "androidboot.hardware=pc \
-androidboot.selinux=permissive firmware_class.path=/vendor/firmware console=ttyS0,115200 console=tty0 \
+firmware_class.path=/vendor/firmware console=ttyS0,115200 console=tty0 ${VM_SELINUX:+androidboot.selinux=$VM_SELINUX} \
 pc.src=lineage pc.live=1 pc.id=live")
 	BIOS=1
 fi
