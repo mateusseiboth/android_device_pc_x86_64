@@ -40,7 +40,13 @@
              (Twelve) played silence. AudioFlinger decodes in software and mixes into the primary output. -->
         <!-- HDMI and DisplayPort (#250): no profile here, the display's ELD gives them once it is connected. -->
         <mixPort name="hdmi output" role="source"/>
-        <mixPort name="primary input" role="sink">
+        <!-- One capture stream at a time, shared by every recording (#749). Without maxOpenCount the policy took
+             it as unlimited (the AIDL HAL's default) and opened a second stream for each new recording, which then
+             could not start beside the one already running (maxActiveCount 1, startInput -38): while Google's
+             "Hey Google" detection held the microphone, the camera, the Sound panel and every other app recorded
+             nothing. With one stream the policy closes a lower priority capture (the hotword) for the new
+             recording, and the hotword then shares the stream. The card has one capture PCM anyway. -->
+        <mixPort name="primary input" role="sink" maxOpenCount="1" maxActiveCount="1">
             <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
                      samplingRates="48000"
                      channelMasks="AUDIO_CHANNEL_IN_STEREO"/>
