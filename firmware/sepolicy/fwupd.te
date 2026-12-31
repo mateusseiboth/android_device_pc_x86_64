@@ -34,7 +34,7 @@ allow fwupd vendor_file:file r_file_perms;
 r_dir_file(fwupd, sysfs)
 r_dir_file(fwupd, sysfs_gpu)
 r_dir_file(fwupd, sysfs_usb)
-r_dir_file(fwupd, sysfs_firmware_acpi_tables)
+typeattribute fwupd pc_acpi_tables_reader;
 r_dir_file(fwupd, sysfs_devices_system_cpu)
 allow fwupd { sysfs sysfs_usb }:file w_file_perms;
 allow fwupd proc_cmdline:file r_file_perms;

@@ -42,3 +42,8 @@ type pc_kfd_device, dev_type;
 # (domain.te keeps every coredomain from vendor_file) and the domain is system_executes_vendor_violators. Its GLib,
 # libintl, libpcre2 and libnl are same_process_hal_file (vendor/file_contexts) for the same reason.
 type pc_ksmbd_exec, vendor_file_type, file_type;
+
+# The ACPI tables (/sys/firmware/acpi/tables, sysfs_firmware_acpi_tables): a private platform type, so vendor policy
+# cannot name it. pc-bootlog.sh (pc_logs_setup) copies them for Diagnostics and fwupd reads them; both get this
+# attribute in vendor policy and the read rule is in private/file.te.
+attribute pc_acpi_tables_reader;

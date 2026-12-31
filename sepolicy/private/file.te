@@ -1,2 +1,5 @@
 # New EFI variables (a boot entry, MokNew) are created with the file system's own label.
 allow pc_efivarfs pc_efivarfs:filesystem associate;
+
+# The vendor domains that carry pc_acpi_tables_reader (public/file.te: pc_logs_setup, fwupd) read the ACPI tables.
+r_dir_file(pc_acpi_tables_reader, sysfs_firmware_acpi_tables)
