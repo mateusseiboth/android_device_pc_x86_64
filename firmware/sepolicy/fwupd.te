@@ -59,6 +59,9 @@ allow fwupd hidraw_device:chr_file rw_file_perms;
 allow fwupd pc_i2c_device:chr_file rw_file_perms;
 allow fwupd { pc_nvme_device pc_mei_device pc_tpm_device pc_msr_device }:chr_file rw_file_perms;
 allow fwupd pc_disk_block_device:blk_file rw_file_perms;
+# Block devices' ioctls are limited to the ones listed (domain.te allowxperm): the ATA and SCSI plugins' SG_IO, the
+# NVMe plugin's identify and admin commands on a namespace, sizes.
+allowxperm fwupd pc_disk_block_device:blk_file ioctl { SG_IO NVME_IOCTL_ID NVME_IOCTL_ADMIN_CMD BLKGETSIZE64 BLKSSZGET };
 allow fwupd self:capability sys_admin;
 # SCSI and ATA pass-through (SG_IO) for disk firmware; AOSP keeps sys_rawio to debug builds and a few daemons.
 userdebug_or_eng(`allow fwupd self:capability sys_rawio;')

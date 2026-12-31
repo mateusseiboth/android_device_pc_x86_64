@@ -32,3 +32,7 @@ type pc_efivarfs, fs_type;
 # a file without one on ext4 and the others (defcontext=): the install folder, the live source and the ESP, which fwupd
 # (vendor) writes capsules to. Public: both name it.
 type pc_install_file, file_type;
+
+# /dev/kfd, AMD's compute device (ROCm), given to Linux containers by pc-containerd (PcTerminal). Without a label of its
+# own it is "device", which no domain may open (domain.te neverallow).
+type pc_kfd_device, dev_type;

@@ -141,3 +141,4 @@
 /dev/mei[0-9]+                            u:object_r:pc_mei_device:s0
 /dev/tpm(rm)?[0-9]+                       u:object_r:pc_tpm_device:s0
 /dev/cpu/[0-9]+/msr                       u:object_r:pc_msr_device:s0
+/dev/kfd u:object_r:pc_kfd_device:s0
