@@ -28,13 +28,14 @@
  * opens the PCM and the frames advance, but the converter sends no audio to the display (on Linux alsactl
  * or the sound server turns the switch on). There is one switch for each display PCM, and every one goes on.
  * A Bay Trail or Cherry Trail SST card (#328) also gets the DSP's route switches and the levels of its ES8316, NAU88L24, RT5640, RT5645 or RT5650,
- * or the paths of a Xiaomi Mi Pad 2's RT5659 and its two TFA9890 speaker amplifiers (#579).
+ * or the paths of a Xiaomi Mi Pad 2's RT5659 and its two TFA9890 speaker amplifiers (#579), or the record paths of a
+ * Chromebook's MAX98090 (#749).
  * "pc-mixer CARD digital" sets only those switches, for the cards that have no analog output.
  * "pc-mixer CARD jacks" follows the microphone jacks of a codec whose capture has one source at a time (#342, #387),
  * and keeps such a codec on its internal microphone while no followed jack is in (#701),
  * the headphone jack of an RT5645 or RT5650, whose speaker goes off while headphones are in (#431), and the headset
- * jack of a Steam Deck, of an RT5645 or RT5650 or of a Mi Pad 2's RT5659, whose internal microphone goes off while a
- * headset is in (#548, #579).
+ * jack of a Steam Deck, of an RT5645 or RT5650, of a Mi Pad 2's RT5659 or of a MAX98090, whose internal microphone goes
+ * off while a headset is in (#548, #579, #749).
  * An HD Audio card whose internal microphone is a DMIC records at +12 dB instead of the top level (#517), and so does
  * the DMIC of a Chromebook's SOF card recorded through pipeline 4 (#514).
  * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555), and a
@@ -708,6 +709,44 @@ static int is_rt5645(struct mixer *mixer)
 }
 
 /*
+ * The MAX98090 of a Cherry Trail Chromebook (chtmax98090, #749) comes out of its reset with "DMIC Mux" on ADC: the
+ * record path reads the analog inputs, whose mixers are off, and the built-in microphone (a DMIC, "Int Mic" routed to
+ * DMICL by cht_bsw_max98090_ti) stayed off in DAPM, so the HAL read nothing from the capture PCM. The NAU88L24 table
+ * above also matches its "MIC2 Volume", which this sequence sets again. alsa-ucm-conf Intel/chtmax98090/HiFi.conf with
+ * codecs/max98090 EnableSeq, without the speaker and headphone levels (playback already worked with the reset ones).
+ */
+static const struct ctl_setting MAX98090_SEQUENCE[] = {
+	{ "Left Speaker Mixer Left DAC Switch", 1, NULL }, { "Right Speaker Mixer Right DAC Switch", 1, NULL },
+	{ "Digital EQ 3 Band Switch", 0, NULL }, { "Digital EQ 5 Band Switch", 0, NULL },
+	{ "Digital EQ 7 Band Switch", 0, NULL }, { "Biquad Switch", 0, NULL },
+	{ "Filter Mode", 0, "Music" }, { "ADC Oversampling Rate", 0, NULL },
+	{ "MIC2 Mux", 0, "IN34" }, { "MIC2 Volume", 10, NULL }, { "MIC2 Boost Volume", 0, NULL },
+	{ "ADCR Boost Volume", 4, NULL }, { "ADCL Boost Volume", 4, NULL },
+	{ "ADCR Volume", 11, NULL }, { "ADCL Volume", 11, NULL },
+	{ "Playback Path DC Blocking", 1, NULL },
+};
+
+/*
+ * The internal microphone and the headset's record one at a time, as the profile's Mic and Headset devices do
+ * (codecs/max98090 InternalMic.conf and HeadsetMic.conf, ConflictingDevice, JackControl "Headset Mic Jack"). The DMIC
+ * Mux picks the DMIC (1) or the ADC (0), and the headset microphone is IN34 through MIC2 into both ADC mixers.
+ */
+static const struct jack_output MAX98090_MIC_OUTPUTS[] = {
+	{ "Int Mic Switch", 0 }, { "DMIC Mux", 0 },
+	{ "Headset Mic Switch", 1 }, { "Record Path DC Blocking", 1 },
+	{ "Left ADC Mixer MIC2 Switch", 1 }, { "Right ADC Mixer MIC2 Switch", 1 },
+};
+
+static const struct jack_outputs MAX98090_MIC_JACK = {
+	"Headset Mic Jack", MAX98090_MIC_OUTPUTS, sizeof MAX98090_MIC_OUTPUTS / sizeof *MAX98090_MIC_OUTPUTS,
+};
+
+static int is_max98090(struct mixer *mixer)
+{
+	return has_sst(mixer) && has_ctl(mixer, "DMIC Mux") && has_ctl(mixer, "MIC2 Mux");
+}
+
+/*
  * The RT5650's speaker equalizer of the chtrt5650 UCM verb (Intel/chtrt5650/HiFi.conf, "Speaker HWEQ"): register and
  * value pairs, 16 bits each, big-endian, ending with EQ_CTRL2 (0x00b1). The codec keeps them and writes them to its
  * registers each time the speaker powers up (rt5645_spk_event). The rest of the control stays zero.
@@ -869,6 +908,11 @@ static void set_sst(struct mixer *mixer)
 		for (size_t i = 0; i < sizeof RT5659_SEQUENCE / sizeof *RT5659_SEQUENCE; i++)
 			set_setting(mixer, &RT5659_SEQUENCE[i]);
 		set_jack_outputs(mixer, &RT5659_MIC_JACK);
+	}
+	if (is_max98090(mixer)) {
+		for (size_t i = 0; i < sizeof MAX98090_SEQUENCE / sizeof *MAX98090_SEQUENCE; i++)
+			set_setting(mixer, &MAX98090_SEQUENCE[i]);
+		set_jack_outputs(mixer, &MAX98090_MIC_JACK);
 	}
 }
 
@@ -1181,6 +1225,7 @@ struct output_jacks {
 static const struct jack_outputs *const RT5645_JACKS[] = { &RT5645_JACK, &RT5645_MIC_JACK, NULL };
 static const struct jack_outputs *const ACP5X_JACKS[] = { &ACP5X_JACK, NULL };
 static const struct jack_outputs *const RT5659_JACKS[] = { &RT5659_MIC_JACK, NULL };
+static const struct jack_outputs *const MAX98090_JACKS[] = { &MAX98090_MIC_JACK, NULL };
 
 static const struct jack_outputs *const *jack_outputs_of(struct mixer *mixer)
 {
@@ -1188,6 +1233,8 @@ static const struct jack_outputs *const *jack_outputs_of(struct mixer *mixer)
 		return RT5645_JACKS;
 	if (is_rt5659(mixer))
 		return RT5659_JACKS;
+	if (is_max98090(mixer))
+		return MAX98090_JACKS;
 	return is_card(mixer, "acp5x") ? ACP5X_JACKS : NULL;
 }
 
