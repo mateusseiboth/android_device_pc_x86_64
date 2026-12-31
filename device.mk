@@ -594,10 +594,12 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0627_Product_0003.idc \
     device/pc/pc_x86_64/touch/idc/HyperV_Mouse.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Microsoft_Vmbus_HID-compliant_Mouse.idc
 
-# Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/).
+# Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/). CapivaConnect's virtual
+# keyboard (1209:c0c1) is not tied to the built-in display either.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001.idc \
-    device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001_Version_ab83.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001_Version_ab83.idc
+    device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001_Version_ab83.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001_Version_ab83.idc \
+    device/pc/pc_x86_64/keyboard/Vendor_1209_Product_c0c1.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_1209_Product_c0c1.idc
 # Its laptop keys (brightness, microphone mute) named from systemd's keyboard hwdb at boot (keyboard/pc-keymap.c).
 PRODUCT_PACKAGES += pc-keymap
 # Built-in controller of the Lenovo Legion Go 2 (xpad, 17ef:61eb): triggers and right stick on the axes
