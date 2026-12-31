@@ -46,10 +46,11 @@ allow fwupd pc_efivarfs:dir rw_dir_perms;
 allow fwupd pc_efivarfs:file create_file_perms;
 allowxperm fwupd pc_efivarfs:file ioctl { FS_IOC_GETFLAGS FS_IOC_SETFLAGS };
 
-# The ESP, vfat, mounted read-write on /mnt/vendor/pc-esp: capsules and fwupdx64.efi in EFI/LineageOS.
+# The ESP, mounted read-write on /mnt/vendor/pc-esp by pc-installd with context=pc_install_file (vfat when the label
+# could not be given): capsules and fwupdx64.efi in EFI/LineageOS.
 allow fwupd mnt_vendor_file:dir r_dir_perms;
-allow fwupd vfat:dir create_dir_perms;
-allow fwupd vfat:file create_file_perms;
+allow fwupd { pc_install_file vfat }:dir create_dir_perms;
+allow fwupd { pc_install_file vfat }:file create_file_perms;
 
 # The devices its plugins update.
 allow fwupd usb_device:dir r_dir_perms;

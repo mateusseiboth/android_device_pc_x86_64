@@ -27,3 +27,8 @@ type pc_disk_block_device, dev_type;
 # The EFI variables (efivarfs on /sys/firmware/efi/efivars, mounted by pc-init before Android starts): read and written by
 # pc-installd (boot entries, MokNew) and fwupd (capsule scheduling). No label of its own in AOSP.
 type pc_efivarfs, fs_type;
+
+# What pc-installd (PcInstaller) mounts without labels of its own (vfat, exfat, ntfs3, iso9660: context=) or shows for
+# a file without one on ext4 and the others (defcontext=): the install folder, the live source and the ESP, which fwupd
+# (vendor) writes capsules to. Public: both name it.
+type pc_install_file, file_type;
