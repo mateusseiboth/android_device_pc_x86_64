@@ -1,0 +1,89 @@
+From 62330c6713da5b8951c97808556e98826880030b Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Thu, 31 Dec 2026 11:13:46 -0400
+Subject: [PATCH] FuseDaemon: root may open another user's storage
+
+With the headless system user the person is user 10, but /storage/emulated
+in init's mount namespace is user 0's volume. is_user_accessible_path()
+refused /storage/emulated/10 to everyone there except an app clone's
+pair, so a root shell in the global namespace (su --mount-master,
+KernelSU's global namespace, a root daemon) got EACCES on the person's
+files: cat and cp failed, and pm install fed from them read nothing and
+failed with INSTALL_PARSE_FAILED_NOT_APK (#744).
+
+Root reads and writes /data/media/<user> anyway, so this daemon now lets
+root through to the other users' storage it carries below it. The kernel
+must not keep those dentries: a lookup kept after root's would let every
+process of this user walk in without asking, so another user's paths get
+an entry timeout of 0 and each lookup comes here again.
+
+Change-Id: I73c01cdf8012d82320f9cb32d6dd6278872334c4
+---
+ jni/FuseDaemon.cpp | 23 ++++++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/jni/FuseDaemon.cpp b/jni/FuseDaemon.cpp
+index 1530ca9..c1e63a5 100644
+--- a/jni/FuseDaemon.cpp
++++ b/jni/FuseDaemon.cpp
+@@ -102,6 +102,7 @@ const bool IS_OS_DEBUGABLE = android::base::GetIntProperty("ro.debuggable", 0);
+ #define FUSE_UNKNOWN_INO 0xffffffff
+ 
+ // Stolen from: android_filesystem_config.h
++#define AID_ROOT 0
+ #define AID_APP_START 10000
+ 
+ #define FUSE_MAX_MAX_PAGES 256
+@@ -123,6 +124,16 @@ const std::regex PATTERN_OWNED_PATH(
+         std::regex_constants::icase);
+ const std::regex PATTERN_BPF_BACKING_PATH("^/storage/[^/]+/[0-9]+/Android/(data|obb)$",
+                                           std::regex_constants::icase);
++// /storage/emulated/<user> and what is under it.
++const std::regex PATTERN_EMULATED_USER_PATH("^/storage/emulated/([0-9]+)(/.*)?$");
++
++// A path in the storage of another user than this daemon's. is_user_accessible_path() lets only
++// root and an app clone's pair through, and get_entry_timeout() keeps the kernel from caching it.
++static bool is_other_user_path(const std::string& path) {
++    std::smatch match;
++    return std::regex_match(path, match, PATTERN_EMULATED_USER_PATH) &&
++           match[1].str() != MY_USER_ID_STRING;
++}
+ const std::regex PATTERN_PRIVATE_PATH(
+         "^/storage/[^/]+/(?:[0-9]+/)?Android/(?:data|obb)(/.*)?$",
+         std::regex_constants::icase);
+@@ -526,7 +537,7 @@ static constexpr double kCacheTimeout = 1.0;
+ 
+ static double get_entry_timeout(const string& path, bool should_inval, struct fuse* fuse) {
+     if (fuse->disable_dentry_cache || should_inval || is_package_owned_path(path, fuse->path) ||
+-        fuse->ShouldNotCache(path)) {
++        fuse->ShouldNotCache(path) || is_other_user_path(path)) {
+         // We set dentry timeout to 0 for the following reasons:
+         // 1. The dentry cache was completely disabled for the entire volume.
+         // 2.1 Case-insensitive lookups need to invalidate other case-insensitive dentry matches
+@@ -536,6 +547,9 @@ static double get_entry_timeout(const string& path, bool should_inval, struct fu
+         // Android/{data,obb}/<package> paths, hence we prevent the kernel from caching that
+         // information.
+         // 4. The dentry cache was completely disabled for the given path.
++        // 5. Another user's storage is looked up for root only (is_user_accessible_path): a dentry
++        // the kernel kept after root's lookup would let any process of this user walk into it
++        // without asking us.
+         return 0;
+     }
+     return kCacheTimeout;
+@@ -979,6 +993,13 @@ static bool is_user_accessible_path(fuse_req_t req, const struct fuse* fuse, con
+     // Ensure the FuseDaemon user id matches the user id or cross-user lookups are allowed in
+     // requested path
+     if (match.size() == 2 && std::to_string(getuid() / PER_USER_RANGE) != match[1].str()) {
++        // Root reads and writes every user's files on the lower file system anyway
++        // (/data/media/<user>). With the headless system user, /storage/emulated in init's mount
++        // namespace is user 0's volume, and a root shell there (su --mount-master, KernelSU's global
++        // namespace, a root daemon) got EACCES on /storage/emulated/<the person's user>.
++        if (req->ctx.uid == AID_ROOT) {
++            return true;
++        }
+         // If user id mismatch, check cross-user lookups
+         long userId = strtol(match[1].str().c_str(), nullptr, 10);
+         if (userId < 0 || userId > MAX_USER_ID ||
+-- 
+2.56.1
+
