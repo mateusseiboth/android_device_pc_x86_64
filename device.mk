@@ -128,6 +128,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-opengles.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-opengles.sh \
     device/pc/pc_x86_64/rootdir/pc-slow-modules.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-slow-modules.sh \
     device/pc/pc_x86_64/rootdir/pc-tablet.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-tablet.sh \
+    device/pc/pc_x86_64/rootdir/pc-radio-switch.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-radio-switch.sh \
     device/pc/pc_x86_64/rootdir/pc-camera.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-camera.sh \
     device/pc/pc_x86_64/rootdir/pc-audio-policy.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio-policy.sh \
     device/pc/pc_x86_64/rootdir/pc-crypto.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-crypto.sh \

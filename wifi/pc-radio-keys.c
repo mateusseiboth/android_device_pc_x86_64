@@ -5,8 +5,9 @@
  * KEY_BLUETOOTH the Bluetooth ones. Android does not follow rfkill: after the wireless key of an HP ZBook Studio G5
  * (KEY_RFKILL, from HP's wireless hotkeys), Wi-Fi and Bluetooth stayed blocked and could not be turned on again
  * until a restart. As a Linux desktop does, this keeps /dev/rfkill open with RFKILL_IOCTL_NOINPUT, which stops
- * rfkill-input for as long as it is open, and hands each press to pc-radios.sh, which flips the switch Quick
- * Settings flips, so Android's state and the radios stay the same:
+ * rfkill-input for as long as it is open, and hands each press to pc-radios.sh, which has init run
+ * pc-radio-switch.sh (system_ext) to flip the switch Quick Settings flips, so Android's state and the radios stay the
+ * same:
  *   KEY_RFKILL: airplane mode on or off; KEY_WLAN: Wi-Fi; KEY_BLUETOOTH: Bluetooth;
  *   SW_RFKILL_ALL (a radio slider): airplane mode on when it turns the radios off, off when it turns them on.
  * A press that comes within a second of another is the same press: some laptops send one key from two devices

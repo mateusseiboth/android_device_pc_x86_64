@@ -172,6 +172,12 @@ service pc-radios /vendor/bin/pc-radios.sh
     group root
     disabled
 
+# Wi-Fi starting over (rootdir/pc-radio-switch.sh turned it off): a new wpa_supplicant without the old one's sockets,
+# then pc-radios.sh asks for Wi-Fi on again. As wifi, which owns /data/vendor/wifi/wpa/sockets.
+on property:sys.pc.wifi.reset_supplicant=1
+    stop wpa_supplicant
+    exec_background - wifi wifi -- /vendor/bin/pc-radios.sh reset-supplicant
+
 # Says whether this PC has Wi-Fi hardware (vendor.pc.wifi.present): the image declares Wi-Fi for every PC, and
 # SystemUI hides the Wi-Fi tile and icon, and shows an ethernet tile, on a PC without it (wifi/pc-radios.sh presence).
 service pc-wifi-presence /vendor/bin/pc-radios.sh presence
@@ -188,9 +194,10 @@ on property:sys.boot_completed=1
 # Linux's rfkill-input blocked radios on the laptop's wireless key behind Android's back (an HP ZBook's Wi-Fi and
 # Bluetooth stayed off until a restart): this holds it off and sends the airplane mode, Wi-Fi and Bluetooth keys to
 # Android's own switches through pc-radios.sh (wifi/pc-radio-keys.c).
+# /dev/rfkill is bluetooth's (ueventd.rc, 0660): the group opens it, as root alone needed dac_read_search.
 service pc-radio-keys /vendor/bin/pc-radio-keys
     user root
-    group root input
+    group root input bluetooth
     disabled
 
 # The OLED panel of the Samsung Galaxy Book 12 takes its brightness through DisplayPort AUX writes; other PCs

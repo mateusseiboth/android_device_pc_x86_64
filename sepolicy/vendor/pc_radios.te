@@ -1,5 +1,7 @@
-# pc-radios.sh (wifi/): watches the Wi-Fi radios' rfkill state and turns Wi-Fi back on through the
-# framework's own shell commands (settings, cmd wifi), which the policy still leaves to permissive mode.
+# pc-radios.sh (wifi/): watches the Wi-Fi radios' rfkill state and the radio keys, and says Wi-Fi is there
+# (vendor.pc.wifi.present). The switches it asks for are flipped by pc-radio-switch.sh (rootdir/, system_ext,
+# pc_radio_switch.te): this domain only names the action in vendor.pc.radios.action, since a vendor domain may not call
+# system_server.
 type pc_radios, domain;
 type pc_radios_exec, exec_type, vendor_file_type, file_type;
 
@@ -12,8 +14,17 @@ allow pc_radios vendor_toolbox_exec:file rx_file_perms;
 r_dir_file(pc_radios, sysfs)
 
 # pc-radio-keys (wifi/pc-radio-keys.c) runs in the same domain: it reads the radio keys from /dev/input (watched
-# for new devices) and runs pc-radios.sh for each press. /dev/rfkill has no type of its own (device), which the
-# policy does not let a vendor domain open: that part is still left to permissive mode.
+# for new devices) and runs pc-radios.sh for each press. /dev/rfkill (pc_rfkill_device, device.te) opens through the
+# group bluetooth (init.pc.rc), not dac_read_search.
 allow pc_radios input_device:dir r_dir_perms;
 allow pc_radios input_device:chr_file r_file_perms;
 allow pc_radios pc_radios_exec:file rx_file_perms;
+
+# Keys pressed before the boot completed are dropped (sys.boot_completed).
+get_prop(pc_radios, boot_status_prop)
+set_prop(pc_radios, vendor_pc_radios_prop)
+
+# Wi-Fi starting over (pc-radios.sh reset-supplicant, init.pc.rc, as wifi): the stopped supplicant's sockets go.
+allow pc_radios vendor_data_file:dir search;
+allow pc_radios wpa_data_file:dir rw_dir_perms;
+allow pc_radios wpa_data_file:{ sock_file file } { getattr unlink };

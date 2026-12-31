@@ -108,6 +108,30 @@ on property:persist.sys.pc.pm_trace=false
 on property:persist.sys.pc.pm_trace=0
     stop pc_pm_trace_clock
 
+# The laptop's radio keys, and Wi-Fi starting over when its key turned the radio back on: wifi/pc-radios.sh and
+# pc-radio-keys (vendor) name the action, pc-radio-switch.sh flips the switch in system_server, which a vendor domain may
+# not call. One trigger per action, so that nothing else reaches the script.
+on property:vendor.pc.radios.action=rfkill
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh rfkill
+
+on property:vendor.pc.radios.action=switch-off
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh switch-off
+
+on property:vendor.pc.radios.action=switch-on
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh switch-on
+
+on property:vendor.pc.radios.action=wlan
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh wlan
+
+on property:vendor.pc.radios.action=bluetooth
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh bluetooth
+
+on property:vendor.pc.radios.action=resume-wifi
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh resume-wifi
+
+on property:vendor.pc.radios.action=wifi-on
+    exec_background - root root -- /system_ext/bin/pc-radio-switch.sh wifi-on
+
 # Tablet settings and per-user defaults once the framework runs (pc-tablet.sh).
 on property:sys.boot_completed=1
     exec_background - root root -- /system_ext/bin/pc-tablet.sh

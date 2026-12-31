@@ -5,6 +5,9 @@
 # Android does not follow rfkill: Wi-Fi turned on while the radio was off fails, stays off, and nothing
 # tries again once the key turns the radio back on. A Wi-Fi radio's hard block that lifts while Wi-Fi is
 # meant to be on (wifi_on 1, or 2 for on in airplane mode) turns Wi-Fi on again. Checked every 2 seconds.
+# The switches themselves (settings, cmd) are system_server's, which a vendor domain may not call: this script only
+# names the action in vendor.pc.radios.action, and init (pc-platform.rc) runs pc-radio-switch.sh (rootdir/, system_ext),
+# which flips it.
 #   pc-radios.sh [SYSFS]   (default /sys)
 #   pc-radios.sh presence   says in vendor.pc.wifi.present whether this PC has Wi-Fi hardware (SystemUI hides the Wi-Fi
 #     tile and icon on a PC without it). Looks for /sys/class/ieee80211/phy*, which stays while Wi-Fi is off. It turns
@@ -13,42 +16,24 @@
 #   pc-radios.sh key KEY   a radio key or slider (pc-radio-keys), through the switches Quick Settings uses:
 #     rfkill: airplane mode on or off; wlan: Wi-Fi on or off; bluetooth: Bluetooth on or off;
 #     switch-off, switch-on: a radio slider turned the radios off or on: airplane mode on or off.
-
-# wifi_on and bluetooth_on are 1, or 2 for on in airplane mode, while they are on.
-is_on() {
-    case "$(/system/bin/settings get global "$1")" in
-        1|2) return 0 ;;
-    esac
-    return 1
-}
+#   pc-radios.sh reset-supplicant   the vendor half of Wi-Fi starting over (init.pc.rc, as wifi, once
+#     pc-radio-switch.sh turned Wi-Fi off and init stopped wpa_supplicant): the supplicant's sockets go, then Wi-Fi
+#     turns on again.
 
 if [ "$1" = key ]; then
     [ "$(getprop sys.boot_completed)" = 1 ] || exit 0
     case $2 in
-    rfkill)
-        if [ "$(/system/bin/cmd connectivity airplane-mode)" = enabled ]; then
-            /system/bin/cmd connectivity airplane-mode disable
-        else
-            /system/bin/cmd connectivity airplane-mode enable
-        fi
-        ;;
-    switch-off) /system/bin/cmd connectivity airplane-mode enable ;;
-    switch-on) /system/bin/cmd connectivity airplane-mode disable ;;
-    wlan)
-        if is_on wifi_on; then
-            /system/bin/cmd wifi set-wifi-enabled disabled
-        else
-            /system/bin/cmd wifi set-wifi-enabled enabled
-        fi
-        ;;
-    bluetooth)
-        if is_on bluetooth_on; then
-            /system/bin/cmd bluetooth_manager disable
-        else
-            /system/bin/cmd bluetooth_manager enable
-        fi
-        ;;
+        rfkill|switch-off|switch-on|wlan|bluetooth) setprop vendor.pc.radios.action "$2" ;;
     esac
+    exit 0
+fi
+
+# The try made while the radio was blocked leaves wlan0 added in wpa_supplicant ("ctrl_iface exists and
+# seems to be in use"), and every later try fails on it: Wi-Fi starts over with a new supplicant.
+if [ "$1" = reset-supplicant ]; then
+    sleep 1
+    rm -f /data/vendor/wifi/wpa/sockets/*
+    setprop vendor.pc.radios.action wifi-on
     exit 0
 fi
 
@@ -82,25 +67,10 @@ read_wlan_block() {
     echo 0
 }
 
-# The try made while the radio was blocked leaves wlan0 added in wpa_supplicant ("ctrl_iface exists and
-# seems to be in use"), and every later try fails on it: Wi-Fi starts over with a new supplicant.
-resume_wifi() {
-    case "$(/system/bin/settings get global wifi_on)" in
-        1|2) ;;
-        *) return ;;
-    esac
-    /system/bin/cmd wifi set-wifi-enabled disabled
-    sleep 2
-    setprop ctl.stop wpa_supplicant
-    sleep 1
-    pid=$(pidof wpa_supplicant) && kill $pid && sleep 1
-    rm -f /data/vendor/wifi/wpa/sockets/*
-    /system/bin/cmd wifi set-wifi-enabled enabled
-}
-
 previous=$(read_wlan_block 2>/dev/null)
 while sleep 2; do
     current=$(read_wlan_block 2>/dev/null)
-    [ "$previous$current" = 10 ] && resume_wifi
+    # pc-radio-switch.sh checks that Wi-Fi is meant to be on.
+    [ "$previous$current" = 10 ] && setprop vendor.pc.radios.action resume-wifi
     previous=$current
 done

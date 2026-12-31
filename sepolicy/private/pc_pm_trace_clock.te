@@ -13,6 +13,8 @@ allow pc_pm_trace_clock proc_uptime:file r_file_perms;
 
 binder_use(pc_pm_trace_clock)
 binder_call(pc_pm_trace_clock, system_server)
+# cmd waits for system_server to call its result receiver back, in this domain.
+binder_call(system_server, pc_pm_trace_clock)
 allow pc_pm_trace_clock network_time_update_service:service_manager find;
 allow system_server pc_pm_trace_clock:fd use;
 allow system_server pc_pm_trace_clock:fifo_file { write getattr };

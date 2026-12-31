@@ -122,6 +122,8 @@ vendor.pc.display.vrr_capable u:object_r:vendor_pc_display_prop:s0 exact bool
 
 # Set by pc-radios.sh presence (wifi/): true while a Wi-Fi adapter is there, false once none showed up.
 vendor.pc.wifi.present u:object_r:vendor_pc_wifi_prop:s0 exact bool
+# Set by pc-radios.sh (wifi/): the radio key pressed, or Wi-Fi to start over or turn on again (pc-platform.rc).
+vendor.pc.radios.action u:object_r:vendor_pc_radios_prop:s0 exact enum rfkill switch-off switch-on wlan bluetooth resume-wifi wifi-on
 
 # Physical battery readings and snapshot generation.
 vendor.pc.battery.count u:object_r:vendor_pc_battery_prop:s0 exact int

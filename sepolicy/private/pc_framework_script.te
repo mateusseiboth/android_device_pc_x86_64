@@ -11,6 +11,8 @@ allow pc_framework_script kmsg_device:chr_file w_file_perms;
 # settings, am and pm are cmd over binder: the settings, activity, package and user services.
 binder_use(pc_framework_script)
 binder_call(pc_framework_script, system_server)
+# cmd waits for system_server to call its result receiver back, in this domain.
+binder_call(system_server, pc_framework_script)
 allow pc_framework_script { settings_service activity_service package_service user_service }:service_manager find;
 # The users (/data/system/users/N), the PC's model and chassis, the disk under /data (rotational).
 allow pc_framework_script system_data_file:dir r_dir_perms;

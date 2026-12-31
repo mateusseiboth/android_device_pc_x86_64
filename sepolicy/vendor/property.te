@@ -68,6 +68,13 @@ vendor_public_prop(vendor_pc_wifi_prop)
 get_prop(domain, vendor_pc_wifi_prop)
 set_prop(pc_radios, vendor_pc_wifi_prop)
 
+# The radio key or rfkill change pc-radios.sh (wifi/) saw, vendor.pc.radios.action: init (pc-platform.rc) runs
+# pc-radio-switch.sh (rootdir/, system_ext) for it. Read by init only.
+vendor_internal_prop(vendor_pc_radios_prop)
+
+# Wi-Fi starting over (sys.pc.wifi.reset_supplicant, set by pc-radio-switch.sh): init.pc.rc stops wpa_supplicant on it.
+get_prop(vendor_init, pc_radio_switch_prop)
+
 # Individual internal battery readings published by the Health HAL.
 vendor_restricted_prop(vendor_pc_battery_prop)
 get_prop(system_app, vendor_pc_battery_prop)

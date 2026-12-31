@@ -1,0 +1,20 @@
+# pc-radio-switch.sh (rootdir/, system_ext, pc-platform.rc on vendor.pc.radios.action): flips airplane mode, Wi-Fi and
+# Bluetooth for the laptop's radio keys, and turns Wi-Fi off and on again when its key turned the radio back on, through
+# the switches Quick Settings uses (settings, cmd connectivity, cmd wifi, cmd bluetooth_manager). wifi/pc-radios.sh did
+# this in the vendor domain pc_radios, which may not call system_server; that one now only names the action.
+type pc_radio_switch, domain, coredomain;
+type pc_radio_switch_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(pc_radio_switch)
+
+allow pc_radio_switch { shell_exec toolbox_exec system_file }:file rx_file_perms;
+
+# settings and cmd over binder: the settings, connectivity, wifi and bluetooth_manager services. cmd waits for
+# system_server's answer on its result receiver (a call back into this domain) and hands it its output pipe.
+binder_use(pc_radio_switch)
+binder_call(pc_radio_switch, system_server)
+binder_call(system_server, pc_radio_switch)
+allow pc_radio_switch { settings_service connectivity_service wifi_service bluetooth_manager_service }:service_manager find;
+allow system_server pc_radio_switch:fifo_file { read write getattr };
+
+# Wi-Fi starting over: init.pc.rc stops wpa_supplicant on sys.pc.wifi.reset_supplicant.
+set_prop(pc_radio_switch, pc_radio_switch_prop)

@@ -15,6 +15,9 @@
 /(system_ext|system/system_ext)/bin/pc-tablet\.sh u:object_r:pc_framework_script_exec:s0
 /(system_ext|system/system_ext)/bin/pc-headless-apps\.sh u:object_r:pc_framework_script_exec:s0
 
+# The laptop's radio keys and Wi-Fi starting over, through system_server's switches (pc_radio_switch.te).
+/(system_ext|system/system_ext)/bin/pc-radio-switch\.sh u:object_r:pc_radio_switch_exec:s0
+
 # The boot logs (public/file.te).
 /metadata/pc-logs(/.*)? u:object_r:pc_logs_file:s0
 

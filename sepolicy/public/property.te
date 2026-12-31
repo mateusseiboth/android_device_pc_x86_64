@@ -38,3 +38,8 @@ system_restricted_prop(pc_usb_lock_prop)
 # vendor script again to bind them), and the FaceTime HD and Xbox adapter download states, which init.pc.rc copies to
 # vendor.pc.facetimehd.* and vendor.pc.xone.state. Set by pc_firmware_download, read by vendor_init.
 system_restricted_prop(pc_firmware_prop)
+
+# Wi-Fi starting over after the laptop's Wi-Fi key (sys.pc.wifi.reset_supplicant): set by pc-radio-switch.sh
+# (rootdir/, pc_radio_switch.te) once Wi-Fi is off, read by vendor_init (init.pc.rc stops wpa_supplicant and runs
+# pc-radios.sh reset-supplicant).
+system_restricted_prop(pc_radio_switch_prop)
