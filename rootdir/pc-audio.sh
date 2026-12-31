@@ -530,6 +530,28 @@ log_codec() {
     done
 }
 
+# The converters of a display's sound (HDMI, DisplayPort) send nothing until each PCM's IEC958 switch is on
+# (#283: the PCM opens and plays on a Steam Deck's USB-C monitor, in silence). Cards other than 0 get only
+# those switches: their other controls are not ours to move. "all" takes card 0 too, for a PC with no analog card.
+apply_digital() {
+    for card in /proc/asound/card[0-9]*; do
+        [ "$1" != all ] && [ "${card#/proc/asound/card}" = 0 ] && continue
+        grep -qiE '^Codec:.*(hdmi|displayport)' "$card"/codec#* 2>/dev/null || continue
+        /vendor/bin/pc-mixer "${card#/proc/asound/card}" digital 2>&1 | log_joined "${card##*/} is $(cat "$card/id"):"
+    done
+}
+
+# A PC with no analog card still plays on its displays (#665: an ASUS ROG Crosshair X870E, whose own sound is a USB
+# card, with an NVIDIA and an AMD GPU's HDMI cards). This script used to stop there, the IEC958 switches stayed off
+# and a DisplayPort monitor on USB-C played in silence while its PCM ran. They go on now and once more after the
+# boot, as a codec driver that binds late makes its controls again with every switch off.
+digital_only() {
+    apply_digital all
+    until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+    sleep 5
+    apply_digital all
+}
+
 widen_vm_buffer
 apply_usb_quirks
 wait_for_dsp_card
@@ -537,7 +559,7 @@ wait_for_cards
 keep_codecs_powered
 probe_again
 card=$(find_analog)
-[ -n "$card" ] || { restore_power_save; log "no analog sound card"; publish_mic; follow_usb_mic; exit 0; }
+[ -n "$card" ] || { restore_power_save; log "no analog sound card"; digital_only & publish_mic; follow_usb_mic; wait; exit 0; }
 if [ "$card" != 0 ]; then
     log "card $card ($(cat /proc/asound/card$card/id)) becomes card 0"
     move_to_card0 "$card"
@@ -551,16 +573,6 @@ follow_usb_mic &
 publish_speaker
 publish_headset
 log_codec
-# The converters of a display's sound (HDMI, DisplayPort) send nothing until each PCM's IEC958 switch is on
-# (#283: the PCM opens and plays on a Steam Deck's USB-C monitor, in silence). Cards other than 0 get only
-# those switches: their other controls are not ours to move.
-apply_digital() {
-    for card in /proc/asound/card[0-9]*; do
-        [ "${card#/proc/asound/card}" = 0 ] && continue
-        grep -qiE '^Codec:.*(hdmi|displayport)' "$card"/codec#* 2>/dev/null || continue
-        /vendor/bin/pc-mixer "${card#/proc/asound/card}" digital 2>&1 | log_joined "${card##*/} is $(cat "$card/id"):"
-    done
-}
 
 # A desktop codec that records from one jack at a time, picked by an "Input Source" enum (Rear Mic, Front Mic,
 # Line: a Realtek ALC897, #342), stayed on the rear microphone, and one in the front jack recorded silence.
