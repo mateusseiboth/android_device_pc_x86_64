@@ -2,7 +2,7 @@
 # The APKs are upstream's, never in git: a11y/fetch_a11y.sh puts them, with their Android.bp, in the local
 # vendor/pc-a11y-local. Without that folder the build has neither app (and no shortcut target to match).
 # The Google apps edition hides both (addons/make_addon.py GAPPS_HIDDEN) and keeps TalkBack and Google's
-# voice; its overlay-config.xml leaves PcBackTalkFrameworkOverlay off.
+# voice; its overlay-config-google.xml leaves PcBackTalkFrameworkOverlay off.
 #
 # eSpeak NG: its manifest asks Android to unpack the JNI library (extractNativeLibs=true) and android_app_import
 # never does, so fetch_a11y.sh pulls libttsespeak.so out of the APK and it is copied to where a system app's
@@ -32,5 +32,5 @@ PRODUCT_COPY_FILES += \
 endif
 endif
 
-# Always built: editions/overlay-config.xml names it, and every overlay it names must be in /system/overlay.
+# Always built: editions/overlay-config-microg.xml names it, and every overlay it names must be in /system/overlay.
 PRODUCT_PACKAGES += PcBackTalkFrameworkOverlay

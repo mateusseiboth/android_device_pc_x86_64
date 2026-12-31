@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- /system_ext/overlay/config/config.xml of the microG edition: PcViewer is the image editor and the quick viewer.
-     BackTalk is the accessibility shortcut's target. Smart pointer is the contextual search app.
-     The Google apps edition puts overlay-config-google.xml here instead (addons/make_addon.py).
-     This partition (system_ext) has a config, so an overlay in it is off unless listed here, static or not:
-     list android.overlay.lineage (Lineage's static overlay) and every overlay of the editions, in both files.
-     The editions' overlays are system_ext_specific, the partition of this file: a config only governs the
-     overlays of its own partition. -->
+<!-- /system_ext/overlay/config/config.xml of every edition. Lineage's static overlay here, the editions' overlays in
+     the file edition.xml merges:
+       edition.xml          the system's (overlay-edition.xml) merges edition-microg.xml (overlay-config-microg.xml);
+                            the google-apps add-on's (overlay-edition-google.xml) merges edition-google.xml
+                            (overlay-config-google.xml) instead
+       edition-microg.xml   PcViewer, BackTalk and Smart pointer on
+       edition-google.xml   Google's Viewer and TalkBack on, Smart pointer's pointer off
+     The add-on replaces only edition.xml, whose one line names a list this system ships: the lists always match the
+     overlays of the system they are in, whatever build the add-on was made for. Before, the add-on brought a whole
+     config.xml, and on another build it named an overlay that system did not have: zygote then died at every start
+     (#687, overlay org.lineageos.pc.overlay.smartpointer.framework not present in partition).
+     This partition (system_ext) has a config, so an overlay in it is off unless listed, static or not: every overlay
+     of the editions is in both lists, never here as well (an overlay listed twice in one partition stops zygote too).
+     The editions' overlays are system_ext_specific, the partition of this file: a config only governs the overlays of
+     its own partition. -->
 <config>
     <overlay package="android.overlay.lineage" enabled="true" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.viewer.framework" enabled="true" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.viewer.documentsui" enabled="true" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.googleviewer.framework" enabled="false" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.googleviewer.documentsui" enabled="false" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.backtalk.framework" enabled="true" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.talkback.framework" enabled="false" mutable="false" />
-    <overlay package="org.lineageos.pc.overlay.smartpointer.framework" enabled="true" mutable="false" />
+    <merge path="edition.xml" />
 </config>
