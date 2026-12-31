@@ -1,0 +1,58 @@
+# Diagnostics (packages/apps/PcDiagnostics, the system uid, platform signed, privileged): a domain of its own instead of
+# system_app, so that only it reads plain sysfs for its hardware pages and logs, and not every app of the system uid
+# (Settings, SetupWizard, PcInstaller and the others stay system_app). It has the app rules system_app is built on
+# (system_app.te) and what Diagnostics uses of system_app's own; nothing else of system_app.
+typeattribute pc_diagnostics_app coredomain, mlstrustedsubject;
+app_domain(pc_diagnostics_app)
+net_domain(pc_diagnostics_app)
+binder_service(pc_diagnostics_app)
+
+# Its data folder keeps the system uid apps' label (seapp_contexts).
+allow pc_diagnostics_app system_app_data_file:dir create_dir_perms;
+allow pc_diagnostics_app system_app_data_file:{ file lnk_file } create_file_perms;
+
+# The framework's services: the public and system APIs (the pages, the logs' dumpsys of wifi, power, window, input,
+# SurfaceFlinger and the others), the audio server (media.audio_flinger, the recorder), the camera server and the
+# media metrics (the camera page). No HAL, no native daemon.
+binder_use(pc_diagnostics_app)
+allow pc_diagnostics_app {
+  app_api_service
+  system_api_service
+  audioserver_service
+  cameraserver_service
+  mediametrics_service
+}:service_manager find;
+
+# Logs > Sleep trace (persist.sys.pc.pm_trace, pc-wakeup.sh) and Camera > FaceTime HD firmware (ctl.start
+# pc-facetimehd-fw; its state, vendor.pc.facetimehd.*, in vendor/property.te).
+set_prop(pc_diagnostics_app, pc_sleep_settings_prop)
+system_internal_prop(ctl_pc_facetimehd_fw_prop)
+set_prop(pc_diagnostics_app, ctl_pc_facetimehd_fw_prop)
+# getprop.txt of the logs: the PC's own settings, reading only (the vendor side's readings in vendor/property.te).
+get_prop(pc_diagnostics_app, {
+  pc_power_settings_prop
+  pc_modem_settings_prop
+  pc_display_settings_prop
+  pc_audio_settings_prop
+  pc_ksu_settings_prop
+  pc_gpu_settings_prop
+  pc_arm_settings_prop
+  pc_wifi_settings_prop
+  pc_usb_lock_prop
+})
+
+# CPU load (/proc/stat) and the kernel version of build.txt.
+allow pc_diagnostics_app { proc_stat proc_version }:file r_file_perms;
+# The batteries and chargers, GPUs, wakeup sources, zram's use, network interfaces, PCI and USB devices, CPUs, thermal
+# zones and sensors, all in sysfs. Plain sysfs is the system/sepolicy exception pc_hardware_sysfs_reader (Treble keeps
+# coredomains from it), reading only.
+typeattribute pc_diagnostics_app pc_hardware_sysfs_reader;
+r_dir_file(pc_diagnostics_app, { sysfs sysfs_gpu sysfs_wakeup sysfs_zram })
+allow pc_diagnostics_app sysfs_net:dir search;
+
+# The boot logs in /metadata/pc-logs (pc-bootlog.sh gives them to the system group).
+allow pc_diagnostics_app pc_logs_file:dir r_dir_perms;
+allow pc_diagnostics_app pc_logs_file:file r_file_perms;
+
+# The Linux containers' install logs: base_logs of pc-containerd (PcTerminal containerd/PROTOCOL.md).
+unix_socket_connect(pc_diagnostics_app, pc_containerd, pc_containerd)

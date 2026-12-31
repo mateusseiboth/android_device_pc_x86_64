@@ -2,17 +2,12 @@
 set_prop(system_app, pc_power_settings_prop)
 # Settings > Network & internet > Mobile data: the switch and the APN for pc-modemd.
 set_prop(system_app, pc_modem_settings_prop)
-# Diagnostics > Camera: start the FaceTime HD firmware download (init.pc.rc's pc-facetimehd-fw).
-system_internal_prop(ctl_pc_facetimehd_fw_prop)
-set_prop(system_app, ctl_pc_facetimehd_fw_prop)
 # Settings > Display: use only the external display, for drm_hwcomposer.
 set_prop(system_app, pc_display_settings_prop)
 # Settings > Sound: bit-perfect output to a USB DAC for the audio policy.
 set_prop(system_app, pc_audio_settings_prop)
 # Settings > System > KernelSU: whether pc-init loads KernelSU on the next start.
 set_prop(system_app, pc_ksu_settings_prop)
-# Diagnostics > Logs > Sleep trace: the kernel's pm_trace for pc-wakeup.sh (#326).
-set_prop(system_app, pc_sleep_settings_prop)
 # Settings > System > Graphics: NVIDIA reclocking, NVK for older NVIDIA cards and OpenGL through Zink.
 set_prop(system_app, pc_gpu_settings_prop)
 # Settings > System > ARM apps: the arm64 translator's optimized inter-region ABI from the next start (#700).
@@ -27,17 +22,17 @@ set_prop(system_app, pc_usb_lock_prop)
 # Install and no Install icon on the desktop.
 allow { system_app priv_app } proc_cmdline:file r_file_perms;
 
-# Diagnostics (system_app): CPU load (/proc/stat), the batteries and chargers, wakeup sources, zram's use, network
-# interfaces, and the device names of the hardware list, all in sysfs.
-allow system_app proc_stat:file r_file_perms;
-# Plain sysfs is the system/sepolicy exception pc_hardware_sysfs_reader (Treble keeps coredomains from it).
-typeattribute system_app pc_hardware_sysfs_reader;
-r_dir_file(system_app, sysfs)
-r_dir_file(system_app, sysfs_gpu)
-r_dir_file(system_app, sysfs_wakeup)
-r_dir_file(system_app, sysfs_zram)
-allow system_app sysfs_net:dir search;
+# Diagnostics (PcDiagnostics) has a domain of its own (pc_diagnostics_app.te): plain sysfs, /proc/stat, the boot logs,
+# the sleep trace and the FaceTime HD firmware download are its, not every system uid app's.
 
-# Diagnostics zips the boot logs in /metadata/pc-logs (pc-bootlog.sh gives them to the system group).
-allow system_app pc_logs_file:dir r_dir_perms;
-allow system_app pc_logs_file:file r_file_perms;
+# Settings' developer options (SettingsLib SystemPropPoker) send SYSPROPS_TRANSACTION to every service servicemanager
+# lists after a debug property changes, so that the processes read it again (hwui's debug.hwui.*). system_app may not
+# find system_suspend's and the tracing proxy's services, nor call the HAL processes (AOSP leaves them out of
+# system_app.te on purpose), and the poker skips each refused one. Nothing is allowed here: only those refusals are kept
+# out of the log (the 2026-12-30 VM's agg.txt).
+dontaudit system_app {
+  system_suspend_control_service
+  system_suspend_control_internal_service
+  tracingproxy_service
+}:service_manager find;
+dontaudit system_app { hal_audio_default hal_authsecret_default hal_camera_default }:binder call;

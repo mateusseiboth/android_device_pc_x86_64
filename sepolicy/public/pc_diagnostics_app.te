@@ -1,0 +1,3 @@
+# Diagnostics (packages/apps/PcDiagnostics), the system uid app with a domain of its own (private/pc_diagnostics_app.te).
+# Public: the vendor side's properties it reads are granted in vendor/property.te.
+type pc_diagnostics_app, domain;

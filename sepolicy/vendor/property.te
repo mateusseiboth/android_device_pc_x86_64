@@ -31,7 +31,7 @@ get_prop(system_app, vendor_pc_modem_prop)
 # The FaceTime HD camera's firmware download (rootdir/pc-facetimehd-firmware.sh): Diagnostics starts it with ctl.start, init's
 # service sets state (downloading, installed or failed), and reason when it failed, and Diagnostics reads them.
 vendor_restricted_prop(vendor_pc_facetimehd_prop)
-get_prop(system_app, vendor_pc_facetimehd_prop)
+get_prop(pc_diagnostics_app, vendor_pc_facetimehd_prop)
 
 # The Xbox Wireless Adapters' firmware (rootdir/pc-xone-firmware.sh, #704): pc-usb-modeswitch sets plugged when an adapter
 # is plugged in, init starts the download service on it, and the service sets state (downloading, installed or failed).
@@ -110,3 +110,6 @@ vendor_restricted_prop(vendor_pc_firmware_prop)
 get_prop(vendor_init, pc_firmware_prop)
 set_prop(vendor_init, vendor_pc_facetimehd_prop)
 set_prop(vendor_init, vendor_pc_xone_prop)
+
+# Diagnostics' logs (getprop.txt, private/pc_diagnostics_app.te): the vendor side's readings, reading only.
+get_prop(pc_diagnostics_app, { vendor_pc_battery_prop vendor_pc_display_prop vendor_pc_modem_prop vendor_pc_power_prop })
