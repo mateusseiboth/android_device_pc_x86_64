@@ -8,15 +8,22 @@
 # there (device.mk, PRODUCT_COPY_FILES) and the downloaded file is bound over it. The placeholder makes the kernel
 # refuse the patch, so a PC without the download behaves as before (the controller stays on its ROM code).
 #
-# Runs at post-fs (init.pc.rc: binds a file already downloaded, nothing else) and with "download" once the system is up
-# (service pc-bt-firmware, boot_completed). Does nothing on a PC without a controller of the table.
+# Two copies run, one in each half of SELinux's split (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te):
+# - /vendor/bin's at post-fs (init.pc.rc): binds a file already downloaded and re-enumerates the controller, and asks for
+#   the missing ones (vendor.pc.fw.bt.wanted, then vendor.pc.fw.bt.asked). Only init may mount on vendor files, so it asks
+#   init for each bind (vendor.pc.bind.fw_<path>, pc-platform.rc) and waits for it. It runs again, same mode, when a
+#   download stored files (sys.pc.fw.bt.ready, init.pc.rc).
+# - /system_ext/bin's with "download" once the system is up (service pc-bt-firmware, pc-platform.rc): downloads what was
+#   asked for into the store and sets sys.pc.fw.bt.ready. curl, unzip and dumpsys are platform programs, and
+#   /vendor/firmware is the vendor half's, so this copy never looks there.
+# Does nothing on a PC without a controller of the table.
 # The download waits for an unmetered network, retries with a growing delay (30 s up to 10 min, about 40 min in all) and
 # gives up until the next boot. A file on raw.githubusercontent.com, which some countries block (China: curl exit 35,
 # #579), is fetched from jsDelivr's mirror of the same commit when GitHub fails. persist.vendor.pc.btfw.download=0 turns
 # it off. The file is checked against its pinned SHA-256 before it is installed and again at every start. Every step
 # goes to logcat (logcat -s pc-bt-firmware).
 # After a download the controller is re-enumerated once so btusb asks for the patch again. Once per controller and boot
-# (marker in /dev, a tmpfs), so a patch the controller rejects cannot loop.
+# (marker in /dev/pc-firmware, a tmpfs), so a patch the controller rejects cannot loop.
 # A controller on a UART (hci_uart, a tablet's) has no id of its own: the kernel asks for the chip's plain name
 # (brcm/BCM4356A2.hcd), and the patch is the board's (its crystal and wiring). Its line names the board as brcmfmac does,
 # "dmi:" and the DMI vendor and product with an underscore for each space, and the controller is bound again to
@@ -87,7 +94,22 @@ rebind_uart() {
 }
 
 is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
-is_bound() { grep -qF " $target/$1 " /proc/mounts; }
+# /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here).
+is_bound() { grep -qF " $(readlink -f "$target/$1") " /proc/mounts; }
+
+# bind_through_init PATH: init binds the stored file over $target/PATH (pc-platform.rc's vendor.pc.bind.fw_<PATH, with
+# an underscore for each character but letters and digits>). Waits up to a minute for the mount.
+bind_through_init() {
+    setprop "vendor.pc.bind.fw_$(echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')" 1 || return 1
+    for _ in $(seq 120); do
+        is_bound "$1" && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+# is_wanted NAME: the boot half asked for NAME (download mode).
+is_wanted() { case " $(getprop vendor.pc.fw.bt.wanted) " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # The network is there and not metered (Wi-Fi or Ethernet the person did not mark as metered). Partial connectivity
 # counts: Android's check reaches Google over HTTPS, which China blocks, so a working network there never gets VALIDATED
@@ -153,12 +175,12 @@ unpack() {
 }
 
 # One try: $1 (name), $2 (URL), $3 (sha256), $4 (from, may be empty). 0 when the file is stored. A ZIP archive is
-# downloaded to /data/local/tmp (an MT7927 driver is 24 MB, more than /metadata should hold) and removed afterwards.
+# downloaded to /data/misc/pc-firmware (an MT7927 driver is 24 MB, more than /metadata should hold) and removed afterwards.
 fetch() {
     tmp=$(mktemp "$store/$1.XXXXXX") || { note "cannot write $store"; return 1; }
     download_to=$tmp
     if [ -n "$4" ]; then
-        download_to=$(mktemp /data/local/tmp/pc-bt-firmware.XXXXXX) || { note "cannot write /data/local/tmp"; rm -f "$tmp"; return 1; }
+        download_to=$(mktemp /data/misc/pc-firmware/pc-bt-firmware.XXXXXX) || { note "cannot write /data/misc/pc-firmware"; rm -f "$tmp"; return 1; }
     fi
     mirror=$(mirror_of "$2")
     got=
@@ -197,8 +219,8 @@ download() {
 # Binds the stored file $1 over the placeholder at $3 (path under /vendor/firmware), then re-enumerates the controller
 # $2 once per boot.
 install() {
-    is_bound "$3" || mount -o bind,ro "$store/$1" "$target/$3" || { note "$1: cannot bind it"; return 1; }
-    marker=/dev/pc-bt-firmware-$(echo "$2" | tr : -)
+    is_bound "$3" || bind_through_init "$3" || { note "$1: init did not bind it"; return 1; }
+    marker=/dev/pc-firmware/bt-$(echo "$2" | tr : -)
     [ -e "$marker" ] && return 0
     case "$2" in
         dmi:*)
@@ -219,20 +241,31 @@ install() {
 # (pc-ish-firmware.sh, #448).
 printf '%s\n' "$TABLE" | {
     status=0
+    wanted=
+    stored=
     while read -r ids path url hash from; do
         [ -n "$ids" ] || continue
         has_controller "$ids" || continue
+        name=${path##*/}
+        if [ "$mode" = download ]; then
+            is_wanted "$name" || continue
+            is_valid "$store/$name" "$hash" && continue
+            rm -f "$store/$name"
+            for tool in curl sha256sum mktemp cut unzip head tail stat od awk truncate; do command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }; done
+            download "$name" "$url" "$hash" "$from" && stored=1
+            continue
+        fi
         # Only over an empty placeholder: an image whose linux-firmware has the file loads it as it is.
         [ -f "$target/$path" ] || continue
         [ -s "$target/$path" ] && ! is_bound "$path" && continue
-        name=${path##*/}
-        is_valid "$store/$name" "$hash" || rm -f "$store/$name"
-        if [ ! -f "$store/$name" ]; then
-            [ "$mode" = download ] || continue
-            for tool in curl sha256sum mktemp cut unzip head tail stat od awk truncate; do command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }; done
-            download "$name" "$url" "$hash" "$from" || continue
+        if ! is_valid "$store/$name" "$hash"; then
+            case " $wanted " in *" $name "*) ;; *) wanted="$wanted $name" ;; esac
+            continue
         fi
         install "$name" "$ids" "$path" || status=1
     done
+    # The download half starts on asked (pc-platform.rc), a new value each time, and reads the names in wanted.
+    [ -n "$wanted" ] && setprop vendor.pc.fw.bt.wanted "${wanted# }" && setprop vendor.pc.fw.bt.asked "$(cut -d' ' -f1 /proc/uptime)"
+    [ -n "$stored" ] && setprop sys.pc.fw.bt.ready "$(cut -d' ' -f1 /proc/uptime)"
     exit "$status"
 }

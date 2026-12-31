@@ -1,0 +1,23 @@
+# pc-google-services-data.sh and pc-clock-data.sh (rootdir/, installed in system_ext, pc-platform.rc after the boot): when
+# the google-apps add-on came or went, the data Google Play services, the Services Framework, the Play Store or the
+# other Clock left is cleared through PackageManager (pm clear), as "Clear storage" would. Which Play services and which
+# Clock the last boot had is kept in /data/misc/pc-addons. Only installd and the apps may touch an app's folder
+# (domain.te neverallows), so nothing here reads or deletes app data itself. They ran as init before, from /vendor.
+type pc_addon_data, domain, coredomain;
+type pc_addon_data_exec, system_file_type, exec_type, file_type;
+type pc_addon_data_file, file_type, data_file_type, core_data_file_type;
+init_daemon_domain(pc_addon_data)
+
+allow pc_addon_data { shell_exec toolbox_exec system_file }:file rx_file_perms;
+allow pc_addon_data kmsg_device:chr_file w_file_perms;
+
+# pm list users and pm clear: cmd over binder to the package and user services; system_server writes into cmd's pipe.
+binder_use(pc_addon_data)
+binder_call(pc_addon_data, system_server)
+allow pc_addon_data { package_service user_service }:service_manager find;
+allow system_server pc_addon_data:fd use;
+allow system_server pc_addon_data:fifo_file { write getattr };
+
+allow pc_addon_data system_data_file:dir search;
+allow pc_addon_data pc_addon_data_file:dir rw_dir_perms;
+allow pc_addon_data pc_addon_data_file:file create_file_perms;

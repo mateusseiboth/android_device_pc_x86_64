@@ -147,3 +147,10 @@ vendor.pc.audio.restart_hal u:object_r:vendor_pc_audio_prop:s0 exact string
 # Files the boot scripts want laid over the image's (pc-platform.rc binds them, as only init may mount on vendor files):
 # no Vulkan, no Wi-Fi Direct, Aware or Passpoint, the 44.1 kHz audio policy, the portrait panel's webcam configuration.
 vendor.pc.bind. u:object_r:vendor_pc_bind_prop:s0 prefix bool
+# Firmware the boot half of the firmware scripts asks the download half for (pc_firmware.te), and the download switches.
+vendor.pc.fw. u:object_r:vendor_pc_firmware_prop:s0 prefix string
+persist.vendor.pc.btfw.download u:object_r:vendor_pc_firmware_prop:s0 exact string
+persist.vendor.pc.touchfw.download u:object_r:vendor_pc_firmware_prop:s0 exact string
+persist.vendor.pc.ishfw.download u:object_r:vendor_pc_firmware_prop:s0 exact string
+persist.vendor.pc.b43fw.download u:object_r:vendor_pc_firmware_prop:s0 exact string
+persist.vendor.pc.xonefw.download u:object_r:vendor_pc_firmware_prop:s0 exact string

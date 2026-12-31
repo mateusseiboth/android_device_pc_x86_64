@@ -125,3 +125,7 @@
 /dev/rfkill u:object_r:pc_rfkill_device:s0
 /dev/pc-modules\.byname u:object_r:pc_modules_dev_file:s0
 /dev/pc-usb-lock(/.*)? u:object_r:pc_usb_lock_dev_file:s0
+# The boot half of the firmware scripts (pc_firmware.te) and its markers.
+/(vendor|system/vendor)/bin/pc-(bt|touch|ish|b43|xone)-firmware\.sh u:object_r:pc_firmware_exec:s0
+/(vendor|system/vendor)/bin/pc-facetimehd\.sh u:object_r:pc_firmware_exec:s0
+/dev/pc-firmware(/.*)? u:object_r:pc_firmware_dev_file:s0

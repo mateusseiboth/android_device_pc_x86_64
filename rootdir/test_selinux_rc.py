@@ -78,3 +78,46 @@ class PlatformRcTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def firmware_paths():
+    """Every path under /vendor/firmware a firmware script's vendor half asks init to bind."""
+    root = DEVICE / "rootdir"
+
+    def table(script):
+        text = (root / script).read_text()
+        return [line.split() for line in text.split("TABLE='", 1)[1].split("'", 1)[0].splitlines() if line.strip()]
+
+    paths = {row[1] for row in table("pc-bt-firmware.sh")}
+    paths |= {"silead/" + name for name in re.findall(r"^\s*NAME=(\S+)$", (root / "pc-touch-firmware.sh").read_text(), re.M)}
+    paths |= {"intel/" + row[1] for row in table("pc-ish-firmware.sh")}
+    paths |= {"xone_dongle_%s.bin" % row[0] for row in table("pc-xone-firmware.sh")}
+    return paths | {"b43", "facetimehd"}
+
+
+class FirmwareTest(unittest.TestCase):
+    """The firmware scripts' two halves (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te)."""
+
+    def test_every_firmware_bind_has_a_mount(self):
+        rc = PLATFORM_RC.read_text()
+        for path in firmware_paths():
+            key = re.sub("[^a-z0-9]", "_", path.lower())
+            block = rc.split(f"on property:vendor.pc.bind.fw_{key}=1\n", 1)
+            self.assertEqual(len(block), 2, path)
+            self.assertIn(f" /vendor/firmware/{path} bind", block[1].split("\n\n", 1)[0])
+
+    def test_downloads_run_from_system_ext(self):
+        rc = PLATFORM_RC.read_text()
+        contexts = (DEVICE / "sepolicy/private/file_contexts").read_text()
+        for kind in ("bt", "touch", "ish", "b43", "xone", "facetimehd"):
+            self.assertIn(f" /system_ext/bin/pc-{kind}-firmware.sh", rc)
+            self.assertRegex(contexts, r"pc-\(bt\|touch\|ish\|b43\|xone\|facetimehd\)-firmware")
+
+    def test_no_download_tool_in_a_vendor_path(self):
+        # The download half may not run vendor programs, and no half may use /data/local/tmp.
+        for script in ("pc-bt-firmware.sh", "pc-touch-firmware.sh", "pc-ish-firmware.sh", "pc-b43-firmware.sh",
+                       "pc-xone-firmware.sh", "pc-facetimehd-firmware.sh"):
+            text = (DEVICE / "rootdir" / script).read_text()
+            self.assertNotIn("/vendor/bin/pc-", text, script)
+            self.assertNotIn("/data/local/tmp/", text.split("\n", 1)[1].replace("# sh's here-documents go to $TMPDIR, by default /data/local/tmp", ""), script)
+            self.assertNotIn("mount -o bind", text, script)

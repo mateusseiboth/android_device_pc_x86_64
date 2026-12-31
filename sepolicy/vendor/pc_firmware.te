@@ -1,0 +1,35 @@
+# The boot half of the firmware scripts (rootdir/pc-{bt,touch,ish,b43,xone}-firmware.sh and pc-facetimehd.sh, their
+# vendor copies): checks the files in /metadata/pc-firmware, asks init to bind them over /vendor/firmware (only init
+# may mount on vendor files: vendor.pc.bind.fw_*, pc-platform.rc), then binds the driver again, re-enumerates the
+# controller or loads the module (b43, xone_dongle, facetimehd). A file not there yet is asked for
+# (vendor.pc.fw.<kind>.wanted), which the platform half downloads (private/pc_firmware_download.te).
+type pc_firmware, domain;
+type pc_firmware_exec, exec_type, vendor_file_type, file_type;
+typeattribute pc_firmware pc_boot_script;
+init_daemon_domain(pc_firmware)
+
+# The placeholders and the module list (b43's aliases), and the stored files it checks.
+allow pc_firmware vendor_file:file r_file_perms;
+r_dir_file(pc_firmware, pc_firmware_file)
+
+# Driver unbind/bind, USB re-enumeration (authorized).
+r_dir_file(pc_firmware, sysfs_usb)
+allow pc_firmware { sysfs sysfs_usb }:file w_file_perms;
+
+# b43, xone_dongle and facetimehd.
+allow pc_firmware vendor_file:system module_load;
+allow pc_firmware self:capability sys_module;
+allow pc_firmware proc_modules:file r_file_perms;
+allow pc_firmware kernel:key search;
+
+# Once-per-boot markers (/dev/pc-firmware, made by pc-platform.rc).
+type pc_firmware_dev_file, dev_type;
+allow pc_firmware pc_firmware_dev_file:dir rw_dir_perms;
+allow pc_firmware pc_firmware_dev_file:file create_file_perms;
+
+set_prop(pc_firmware, vendor_pc_bind_prop)
+set_prop(pc_firmware, vendor_pc_firmware_prop)
+set_prop(pc_firmware, vendor_pc_facetimehd_prop)
+set_prop(pc_firmware, vendor_pc_xone_prop)
+# Unique values for the asked property (/proc/uptime).
+allow pc_firmware proc_uptime:file r_file_perms;

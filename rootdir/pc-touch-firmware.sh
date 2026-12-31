@@ -9,14 +9,19 @@
 # kept by updates). The kernel only looks in /vendor/firmware, which is read-only, so the name has an empty placeholder
 # there (device.mk, PRODUCT_COPY_FILES) and the stored file is bound over it.
 #
-# Runs at post-fs (init.pc.rc: binds a file already stored, nothing else) and with "download" once the system is up
-# (service pc-touch-firmware, boot_completed). Does nothing on a PC that is not in the table (DMI vendor / product).
+# Two copies run, one in each half of SELinux's split (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te):
+# - /vendor/bin's at post-fs (init.pc.rc): has init bind a file already stored (only init may mount on vendor files:
+#   vendor.pc.bind.fw_silead_<name>, pc-platform.rc) and binds silead_ts again, or asks for the file
+#   (vendor.pc.fw.touch.wanted and .asked). It runs again when a download stored it (sys.pc.fw.touch.ready, init.pc.rc).
+# - /system_ext/bin's with "download" once the system is up (service pc-touch-firmware, pc-platform.rc): downloads it into
+#   the store and sets sys.pc.fw.touch.ready (curl, unzip and dumpsys are platform programs).
+# Does nothing on a PC that is not in the table (DMI vendor / product).
 # The download waits for an unmetered network, retries with a growing delay (30 s up to 10 min) and gives up until the
 # next boot. A file on raw.githubusercontent.com, which some countries block (China, #579), is fetched from jsDelivr's
 # mirror of the same commit when GitHub fails. persist.vendor.pc.touchfw.download=0 turns it off. The zip, the file
 # inside it and the converted file are checked against pinned SHA-256 sums. Every step goes to logcat (logcat -s
 # pc-touch-firmware).
-# After the file is bound, silead_ts is bound to its device again, once per boot (marker in /dev, a tmpfs).
+# After the file is bound, silead_ts is bound to its device again, once per boot (marker in /dev/pc-firmware, a tmpfs).
 #
 # The Flex10A's conversion (what onitake/gsl-firmware tools/unscramble does): every byte of SileadTouch.fw XOR 0x88 is
 # C source, and the {address,value} pairs of GSL_TS_CFG in it are written as packed little-endian 32-bit pairs, the format of
@@ -57,7 +62,18 @@ DRIVER=/sys/bus/i2c/drivers/silead_ts
 note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/null; }
 
 is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
-is_bound() { grep -qF " $target/$NAME " /proc/mounts; }
+# /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here).
+is_bound() { grep -qF " $(readlink -f "$target/$NAME") " /proc/mounts; }
+
+# Asks init to bind the stored file over the placeholder (pc-platform.rc), and waits up to a minute for the mount.
+bind_through_init() {
+    setprop "vendor.pc.bind.fw_$(echo "silead/$NAME" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')" 1 || return 1
+    for _ in $(seq 120); do
+        is_bound && return 0
+        sleep 0.5
+    done
+    return 1
+}
 
 # The network is there and not metered (Wi-Fi or Ethernet the person did not mark as metered). Partial connectivity
 # counts: Android's check reaches Google over HTTPS, which China blocks, so a working network there never gets VALIDATED
@@ -160,8 +176,8 @@ download() {
 
 # Binds the stored file over the placeholder, then binds silead_ts to the touchscreen again, once per boot.
 install() {
-    is_bound || mount -o bind,ro "$store/$NAME" "$target/$NAME" || { note "cannot bind it"; return 1; }
-    marker=/dev/pc-touch-firmware-done
+    is_bound || bind_through_init || { note "init did not bind it"; return 1; }
+    marker=/dev/pc-firmware/touch-done
     [ -e "$marker" ] && return 0
     [ -d "/sys/bus/i2c/devices/$DEVICE" ] || return 0
     : > "$marker"
@@ -170,12 +186,20 @@ install() {
     echo "$DEVICE" > "$DRIVER/bind" || note "cannot bind silead_ts (is the module loaded?)"
 }
 
-is_valid "$store/$NAME" "$FW_SHA" || rm -f "$store/$NAME"
-if [ ! -f "$store/$NAME" ]; then
-    [ "$mode" = download ] || exit 0
+if [ "$mode" = download ]; then
+    [ "$(getprop vendor.pc.fw.touch.wanted)" = "$NAME" ] || exit 0
+    is_valid "$store/$NAME" "$FW_SHA" && exit 0
+    rm -f "$store/$NAME"
     for tool in curl sha256sum mktemp cut $TOOLS; do
         command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
     done
     download || exit 1
+    setprop sys.pc.fw.touch.ready "$(cut -d' ' -f1 /proc/uptime)"
+    exit 0
+fi
+if ! is_valid "$store/$NAME" "$FW_SHA"; then
+    # The download half starts on asked (pc-platform.rc), a new value each time.
+    setprop vendor.pc.fw.touch.wanted "$NAME" && setprop vendor.pc.fw.touch.asked "$(cut -d' ' -f1 /proc/uptime)"
+    exit 0
 fi
 install

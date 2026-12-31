@@ -94,3 +94,5 @@ persist.sys.pc.wifi_direct u:object_r:pc_wifi_settings_prop:s0 exact bool
 # PcUsbLock publishes.
 persist.sys.pc.usb_lock.enabled u:object_r:pc_usb_lock_prop:s0 exact bool
 sys.pc.usb_lock.locked u:object_r:pc_usb_lock_prop:s0 exact enum 0 1
+# Firmware downloads (pc_firmware_download.te): ready markers and the download states.
+sys.pc.fw. u:object_r:pc_firmware_prop:s0 prefix string

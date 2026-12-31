@@ -7,13 +7,16 @@
 # at every start (no such column external_uuid). Removing the add-on gives DeskClock Google's database the same way.
 # The old Google apps edition never had DeskClock running before Google's Clock.
 #
-# Runs in post-fs-data: init_user0 has loaded every user's device-encrypted keys and no app runs yet. A database
-# the other clock wrote is cleared for that user, as "Clear storage" in Settings would. Google's Clock keeps its
-# data in device-encrypted storage (user_de); the credential-encrypted folder is cleared too when it can be read
-# (an install without encryption).
+# When the clock in the system changed since the last boot (the state in /data/misc/pc-addons/clock), its data is
+# cleared for every user, as "Clear storage" in Settings would. Under SELinux only installd and the apps themselves may
+# touch an app's private folder, so this asks PackageManager (pm clear) once the system is up (pc-platform.rc), in the
+# platform's pc_addon_data domain (sepolicy/private/pc_addon_data.te). pm clear also stops a Clock that already started
+# on the other clock's database on this boot. An install with no state yet (the first boot with this script) only
+# records which clock it has.
 
 PKG=com.android.deskclock
 GOOGLE_CLOCK_DIRS=/system/product/priv-app/DesktopPrebuiltDeskClockGoogle_*
+STATE=${PC_ADDON_STATE_DIR:-/data/misc/pc-addons}/clock
 
 log() { echo "pc-clock-data: $*" > /dev/kmsg; }
 
@@ -24,38 +27,20 @@ is_google_clock_installed() {
     return 1
 }
 
-# Which clock wrote the database: "google" (its alarm_templates has external_uuid), "aosp" (alarm_templates
-# without it), or nothing when there is no database or its tables are not readable yet. SQLite keeps the
-# CREATE TABLE text in the file, or in the write-ahead log before a checkpoint.
-find_database_writer() {
-    db=$1/databases/alarms.db
-    [ -f "$db" ] || return 0
-    if cat "$db" "$db-wal" 2>/dev/null | grep -qF external_uuid; then
-        echo google
-    elif cat "$db" "$db-wal" 2>/dev/null | grep -qF alarm_templates; then
-        echo aosp
-    fi
-}
-
-clear_folder() {
-    [ -d "$1" ] || return 0
-    find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-    log "cleared $1"
-}
+list_users() { pm list users 2>/dev/null | sed -n 's/^.*UserInfo{\([0-9][0-9]*\):.*$/\1/p'; }
 
 if is_google_clock_installed; then
-    other=aosp
+    clock=google
 else
-    other=google
+    clock=aosp
 fi
+read -r last < "$STATE" 2>/dev/null
 
-for de in /data/user_de/*/$PKG; do
-    [ -d "$de" ] || continue
-    [ "$(find_database_writer "$de")" = "$other" ] || continue
-    user=${de#/data/user_de/}
-    user=${user%%/*}
-    log "user $user: alarms.db is the $other clock's"
-    clear_folder "$de"
-    clear_folder "/data/user/$user/$PKG"
-done
+if [ -n "$last" ] && [ "$last" != "$clock" ]; then
+    log "the $last clock's data is left under $PKG, now the $clock clock's: clearing it"
+    for user in $(list_users); do
+        log "user $user: $(pm clear --user "$user" "$PKG" 2>&1)"
+    done
+fi
+echo "$clock" > "$STATE"
 exit 0

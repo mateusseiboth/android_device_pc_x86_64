@@ -17,3 +17,13 @@
 
 # The boot logs (public/file.te).
 /metadata/pc-logs(/.*)? u:object_r:pc_logs_file:s0
+
+# Firmware downloads (pc_firmware_download.te): the scripts' system_ext copies, the store and the work folder.
+/(system_ext|system/system_ext)/bin/pc-(bt|touch|ish|b43|xone|facetimehd)-firmware\.sh u:object_r:pc_firmware_download_exec:s0
+/metadata/pc-firmware(/.*)? u:object_r:pc_firmware_file:s0
+/data/misc/pc-firmware(/.*)? u:object_r:pc_firmware_download_tmp_file:s0
+
+# What the add-ons leave (pc_addon_data.te): the scripts and their state.
+/(system_ext|system/system_ext)/bin/pc-google-services-data\.sh u:object_r:pc_addon_data_exec:s0
+/(system_ext|system/system_ext)/bin/pc-clock-data\.sh u:object_r:pc_addon_data_exec:s0
+/data/misc/pc-addons(/.*)? u:object_r:pc_addon_data_file:s0

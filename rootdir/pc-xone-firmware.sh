@@ -8,9 +8,14 @@
 # which is read-only, so each file of the table has an empty placeholder there (device.mk, PRODUCT_COPY_FILES) and the
 # stored file is bound over it.
 #
-# Runs at post-fs (init.pc.rc: binds the files already stored, nothing else) and as "plugged" (service pc-xone-firmware)
-# whenever an adapter is plugged in or is there at boot: pc-usb-modeswitch, which follows USB plugs, sets
-# vendor.pc.xone.plugged. Only the file of an adapter that is plugged in is downloaded, so any other PC is left alone.
+# Two copies run, one in each half of SELinux's split (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te).
+# /vendor/bin's runs at post-fs (init.pc.rc: has init bind the files already stored, nothing else) and as "plugged"
+# whenever an adapter is plugged in or is there at boot (pc-usb-modeswitch, which follows USB plugs, sets
+# vendor.pc.xone.plugged, and init.pc.rc runs it) and once a download stored files (sys.pc.fw.xone.ready): it has init bind
+# each stored file (only init may mount on vendor files: vendor.pc.bind.fw_<name>, pc-platform.rc), binds the adapter to
+# xone again, and asks for a missing file (vendor.pc.fw.xone.wanted and .asked). /system_ext/bin's runs as "download"
+# (service pc-xone-firmware, pc-platform.rc) and downloads what was asked for (curl and dumpsys are platform programs), then
+# sets sys.pc.fw.xone.ready. Only the file of an adapter that is plugged in is downloaded, so any other PC is left alone.
 # The download needs a working network (about 200 KB, metered or not: the person just plugged the adapter in to use it),
 # retries with a growing delay (30 s up to 10 min) and gives up until the next plug or boot.
 # persist.vendor.pc.xonefw.download=0 turns it off. The cabinet is checked against its pinned SHA-256 before it is
@@ -18,9 +23,10 @@
 # by pc-cabextract (external/libmspack: toybox cannot read cabinets; Microsoft compresses these with LZX).
 # xone asks for the file for 30 s after the adapter shows up and then gives up: after a download (or a first bind) the
 # adapter is bound to xone-dongle again, so it asks once more. Every step goes to logcat (logcat -s pc-xone-firmware);
-# vendor.pc.xone.state is downloading, installed or failed.
+# vendor.pc.xone.state is downloading, installed or failed (the download half sets sys.pc.fw.xone.state, which init.pc.rc
+# copies there).
 CACERTS=/system/etc/security/cacerts
-CABEXTRACT=/vendor/bin/pc-cabextract
+CABEXTRACT=/system_ext/bin/pc-cabextract
 store=/metadata/pc-firmware/xone
 target=/vendor/firmware
 DRIVER=/sys/bus/usb/drivers/xone-dongle
@@ -44,6 +50,17 @@ note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/nu
 is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
 # /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here), as in pc-ish-firmware.sh.
 is_bound() { grep -qF " $(readlink -f "$target/$1") " /proc/mounts; }
+
+# bind_through_init NAME: init binds the stored file over $target/NAME (pc-platform.rc's vendor.pc.bind.fw_<NAME, an
+# underscore for each character but letters and digits>). Waits up to a minute for the mount.
+bind_through_init() {
+    setprop "vendor.pc.bind.fw_$(echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')" 1 || return 1
+    for _ in $(seq 120); do
+        is_bound "$1" && return 0
+        sleep 0.5
+    done
+    return 1
+}
 
 # A default network the system has validated (Wi-Fi, Ethernet or mobile, metered or not).
 is_online() {
@@ -108,22 +125,31 @@ rebind() {
 # here-document to a file in /data/local (pc-ish-firmware.sh, #448).
 printf '%s\n' "$TABLE" | {
     status=0
+    wanted=
+    stored=
     while read -r pid member url cab_sha file_sha; do
         [ -n "$pid" ] || continue
         name=xone_dongle_$pid.bin
-        is_valid "$store/$name" "$file_sha" || rm -f "$store/$name"
-        fresh=0
-        if [ ! -f "$store/$name" ]; then
-            [ "$mode" = plugged ] && [ -n "$(adapters "$pid")" ] || continue
+        if [ "$mode" = download ]; then
+            case " $(getprop vendor.pc.fw.xone.wanted) " in *" $pid "*) ;; *) continue ;; esac
+            is_valid "$store/$name" "$file_sha" && continue
+            rm -f "$store/$name"
+            [ -n "$(adapters "$pid")" ] || continue
             for tool in curl sha256sum mktemp cut "$CABEXTRACT"; do
-                command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; setprop vendor.pc.xone.state failed; exit 1; }
+                command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; setprop sys.pc.fw.xone.state failed; exit 1; }
             done
-            setprop vendor.pc.xone.state downloading
-            download "$pid" "$member" "$url" "$cab_sha" "$file_sha" || { setprop vendor.pc.xone.state failed; status=1; continue; }
-            fresh=1
+            setprop sys.pc.fw.xone.state downloading
+            download "$pid" "$member" "$url" "$cab_sha" "$file_sha" || { setprop sys.pc.fw.xone.state failed; status=1; continue; }
+            stored=1
+            continue
+        fi
+        fresh=0
+        if ! is_valid "$store/$name" "$file_sha"; then
+            [ "$mode" = plugged ] && [ -n "$(adapters "$pid")" ] && wanted="$wanted $pid"
+            continue
         fi
         if ! is_bound "$name"; then
-            mount -o bind,ro "$store/$name" "$target/$name" || { note "cannot bind $name"; status=1; continue; }
+            bind_through_init "$name" || { note "init did not bind $name"; status=1; continue; }
             note "$name bound ($mode)"
             fresh=1
         fi
@@ -132,5 +158,8 @@ printf '%s\n' "$TABLE" | {
         setprop vendor.pc.xone.state installed
         [ "$fresh" = 1 ] && rebind "$pid"
     done
+    # The download half starts on asked (pc-platform.rc), a new value each time, and reads the product ids in wanted.
+    [ -n "$wanted" ] && setprop vendor.pc.fw.xone.wanted "${wanted# }" && setprop vendor.pc.fw.xone.asked "$(cut -d' ' -f1 /proc/uptime)"
+    [ -n "$stored" ] && setprop sys.pc.fw.xone.ready "$(cut -d' ' -f1 /proc/uptime)"
     exit "$status"
 }

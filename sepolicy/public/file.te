@@ -13,3 +13,8 @@ type pc_logs_file, file_type;
 # platform policy (private/kernel.te).
 type pc_modprobe, domain;
 type pc_modprobe_exec, exec_type, vendor_file_type, file_type;
+
+# Firmware the PC downloads because it is not ours to ship (Bluetooth patches, touchscreen, ISH, b43, Xbox adapters,
+# FaceTime HD): kept in the install folder (/metadata/pc-firmware). pc_firmware_download (platform) writes it,
+# pc_firmware (vendor) checks it, init binds it over /vendor/firmware and the kernel loads it from there.
+type pc_firmware_file, file_type;

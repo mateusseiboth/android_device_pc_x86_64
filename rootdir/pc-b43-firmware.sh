@@ -10,8 +10,12 @@
 # read-only: the store is bound over /vendor/firmware/b43, where the image has only the open OpenFWWF files (ucode5,
 # for the 802.11g cards of core revisions 5 to 10).
 #
-# Runs at post-fs (init.pc.rc: binds the store when it is complete and loads b43, nothing else) and with "download"
-# once the system is up (service pc-b43-firmware, boot_completed). b43 is kept out of ueventd
+# Two copies run, one in each half of SELinux's split (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te):
+# /vendor/bin's at post-fs (init.pc.rc) has init bind the store when it is complete (only init may mount on vendor files:
+# vendor.pc.bind.fw_b43, pc-platform.rc) and loads b43, or asks for the download (vendor.pc.fw.b43.wanted and .asked); with
+# "reload" (sys.pc.fw.b43.ready, init.pc.rc) it binds the new store and loads b43 again. /system_ext/bin's with "download"
+# once the system is up (service pc-b43-firmware, pc-platform.rc) downloads and cuts the firmware into the store (curl and
+# dumpsys are platform programs, and the module list is the vendor half's) and sets sys.pc.fw.b43.ready. b43 is kept out of ueventd
 # (kernel/modules.blocklist): it asks for its firmware as it probes, and at ueventd's time the store is not bound yet.
 # The cards are the cores on the bcma and ssb buses that b43's own aliases match (modules.alias) and that no other
 # driver took (brcmsmac also matches some). Only cores of revision 11 or newer need the download: OpenFWWF has no
@@ -237,7 +241,8 @@ needs_download() {
 }
 
 is_complete() { [ "$(cd "$1" 2> /dev/null && sha256sum $FILES 2> /dev/null | sha256sum | cut -d' ' -f1)" = "$FILES_SHA256" ]; }
-is_bound() { grep -qF " $target " /proc/mounts; }
+# /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here).
+is_bound() { grep -qF " $(readlink -f "$target") " /proc/mounts; }
 
 # The network is there and not metered (Wi-Fi or Ethernet the person did not mark as metered).
 is_unmetered() {
@@ -278,7 +283,7 @@ cut_file() {
 
 # One try. 0 when the complete set is in the store.
 fetch() {
-    work=$(mktemp -d /data/local/tmp/b43fw.XXXXXX) || { note "cannot make a work folder in /data/local/tmp"; return 1; }
+    work=$(mktemp -d /data/misc/pc-firmware/b43fw.XXXXXX) || { note "cannot make a work folder in /data/misc/pc-firmware"; return 1; }
     note "downloading $URL"
     curl -sSL --capath "$CACERTS" --connect-timeout 20 --max-time 900 -f -o "$work/firmware.tar.bz2" "$URL" 2> "$work/curl.err"
     code=$?
@@ -320,38 +325,55 @@ download() {
     return 1
 }
 
+# init binds the store over $target (pc-platform.rc, vendor.pc.bind.fw_b43); waits up to a minute for the mount.
 bind_store() {
     is_bound && return 0
     [ -d "$target" ] || { note "$target is missing from this image, nothing to bind over"; return 1; }
-    mount -o bind,ro "$store" "$target" || { note "cannot bind $store"; return 1; }
-    note "firmware bound over $target"
+    setprop vendor.pc.bind.fw_b43 1 || { note "cannot ask init to bind $store"; return 1; }
+    for _ in $(seq 120); do
+        is_bound && { note "firmware bound over $target"; return 0; }
+        sleep 0.5
+    done
+    note "init did not bind $store"
+    return 1
 }
 
 load_b43() { /system/bin/modprobe -d $modules b43 || note "cannot load b43"; }
+
+if [ "$mode" = download ]; then
+    # The vendor half found cores that need the download (it reads b43's aliases in /vendor/lib/modules).
+    [ "$(getprop vendor.pc.fw.b43.wanted)" = b43 ] || exit 0
+    is_complete "$store" && { note "already installed"; exit 0; }
+    is_bound && { note "$target is bound to an incomplete store, the next boot downloads again"; exit 1; }
+    rm -rf "$store"
+    for tool in curl sha512sum sha256sum bzcat tar xxd awk mktemp cut; do
+        command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
+    done
+    note "b43 needs Broadcom's firmware (date: $(date))"
+    download || exit 1
+    setprop sys.pc.fw.b43.ready "$(cut -d' ' -f1 /proc/uptime)"
+    exit 0
+fi
 
 cores=$(b43_cores)
 [ -n "$cores" ] || exit 0
 if ! needs_download "$cores"; then
     # Cards OpenFWWF runs (core revisions 5 to 10): the image's files are enough.
-    [ "$mode" = download ] || load_b43
+    [ "$mode" = reload ] || load_b43
     exit 0
 fi
-if [ "$mode" != download ]; then
-    is_complete "$store" && bind_store
-    # Without the firmware b43 stays up without a wlan0; with it, the card comes up now.
+if ! is_complete "$store"; then
+    note "b43 core revision(s) $(echo $cores) need Broadcom's firmware"
+    # The download half starts on asked (pc-platform.rc), a new value each time.
+    setprop vendor.pc.fw.b43.wanted b43 && setprop vendor.pc.fw.b43.asked "$(cut -d' ' -f1 /proc/uptime)"
+    # Without the firmware b43 stays up without a wlan0.
     load_b43
     exit 0
 fi
-is_complete "$store" && { note "already installed"; exit 0; }
-is_bound && { note "$target is bound to an incomplete store, the next boot downloads again"; exit 1; }
-rm -rf "$store"
-for tool in curl sha512sum sha256sum bzcat tar xxd awk mktemp cut; do
-    command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
-done
-note "b43 core revision(s) $(echo $cores) need Broadcom's firmware (date: $(date))"
-download || exit 1
 bind_store || exit 1
-# b43 asked for its firmware when it loaded at post-fs and has no wlan0: loaded again, it asks once more.
-note "loading b43 again"
-/system/bin/modprobe -r -d $modules b43
+if [ "$mode" = reload ]; then
+    # b43 asked for its firmware when it loaded at post-fs and has no wlan0: loaded again, it asks once more.
+    note "loading b43 again"
+    /system/bin/modprobe -r -d $modules b43
+fi
 load_b43

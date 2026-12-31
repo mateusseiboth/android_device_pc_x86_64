@@ -94,3 +94,12 @@ get_prop(vendor_init, vendor_pc_audio_prop)
 # The overlay planes switch (init.pc.rc writes vendor.hwc.drm.use_overlay_planes) and Mesa's options set from rc files.
 set_prop(vendor_init, vendor_pc_gpu_prop)
 set_prop(vendor_init, vendor_mesa_prop)
+
+# The firmware the vendor half of the firmware scripts asks to have downloaded (vendor.pc.fw.<kind>.wanted and .asked) and
+# the download switches (persist.vendor.pc.*fw.download, set by hand). Read by the platform half (pc_firmware_download).
+vendor_restricted_prop(vendor_pc_firmware_prop)
+# The download side's ready markers start the vendor half again, and init.pc.rc copies its states to the FaceTime HD and
+# Xbox adapter properties Diagnostics reads.
+get_prop(vendor_init, pc_firmware_prop)
+set_prop(vendor_init, vendor_pc_facetimehd_prop)
+set_prop(vendor_init, vendor_pc_xone_prop)

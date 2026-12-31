@@ -11,3 +11,9 @@ allow kernel self:system module_request;
 # the platform's exemption for it. Without both, Intel Wi-Fi's iwlmvm and HD Audio's codec drivers never load.
 typeattribute kernel system_executes_vendor_violators;
 domain_auto_trans(kernel, pc_modprobe_exec, pc_modprobe)
+
+# Firmware: this kernel checks firmware_load against the file it reads (security_kernel_read_file). /vendor/firmware is
+# vendor_file and the downloaded files bound over it are pc_firmware_file; denied, no GPU, Wi-Fi or Bluetooth firmware
+# loaded under enforcing (regulatory.db was the one the VM asked for).
+allow kernel { vendor_file pc_firmware_file }:system firmware_load;
+allow kernel pc_firmware_file:file r_file_perms;

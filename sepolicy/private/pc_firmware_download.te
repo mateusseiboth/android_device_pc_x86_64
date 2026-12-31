@@ -1,0 +1,46 @@
+# The download half of the firmware scripts (rootdir/pc-{bt,touch,ish,b43,xone,facetimehd}-firmware.sh, their system_ext
+# copies, pc-platform.rc): downloads what the vendor half asked for (vendor.pc.fw.<kind>.wanted) over HTTPS with curl,
+# waits for an unmetered network (dumpsys connectivity), unpacks it (unzip, pc-cabextract, pc-xzcat, bzcat, tar), checks
+# it and stores it in /metadata/pc-firmware, then sets sys.pc.fw.<kind>.ready for the vendor half to bind it. They ran as
+# init before, which init refuses under enforcing; and curl, unzip and dumpsys are platform programs a vendor domain may not
+# run, while /vendor/firmware and the modules stay with the vendor half (pc_firmware.te).
+type pc_firmware_download, domain, coredomain;
+type pc_firmware_download_exec, system_file_type, exec_type, file_type;
+init_daemon_domain(pc_firmware_download)
+
+allow pc_firmware_download { shell_exec toolbox_exec system_file }:file rx_file_perms;
+allow pc_firmware_download kmsg_device:chr_file w_file_perms;
+
+# HTTPS (the service's group is inet) and the system's CA certificates.
+net_domain(pc_firmware_download)
+allow pc_firmware_download system_security_cacerts_file:dir r_dir_perms;
+allow pc_firmware_download system_security_cacerts_file:file r_file_perms;
+
+# Waits for an unmetered network: dumpsys connectivity, whose output system_server writes into dumpsys' pipe.
+binder_use(pc_firmware_download)
+binder_call(pc_firmware_download, system_server)
+allow pc_firmware_download connectivity_service:service_manager find;
+allow system_server pc_firmware_download:fd use;
+allow system_server pc_firmware_download:fifo_file { write getattr };
+
+# Which PC and which devices: DMI, USB and PCI IDs, the ISH's clients.
+r_dir_file(pc_firmware_download, sysfs)
+r_dir_file(pc_firmware_download, sysfs_usb)
+r_dir_file(pc_firmware_download, sysfs_gpu)
+
+# The store in the install folder, made on the first download.
+allow pc_firmware_download metadata_file:dir rw_dir_perms;
+type_transition pc_firmware_download metadata_file:dir pc_firmware_file "pc-firmware";
+allow pc_firmware_download pc_firmware_file:dir create_dir_perms;
+allow pc_firmware_download pc_firmware_file:file create_file_perms;
+
+# A work folder for archives too big for /metadata (24 MB driver ZIPs, Apple's ranges, Broadcom's tarball).
+type pc_firmware_download_tmp_file, file_type, data_file_type, core_data_file_type;
+allow pc_firmware_download system_data_file:dir search;
+allow pc_firmware_download pc_firmware_download_tmp_file:dir create_dir_perms;
+allow pc_firmware_download pc_firmware_download_tmp_file:file create_file_perms;
+
+set_prop(pc_firmware_download, pc_firmware_prop)
+get_prop(pc_firmware_download, vendor_pc_firmware_prop)
+# Unique values for the ready and asked properties (/proc/uptime).
+allow pc_firmware_download proc_uptime:file r_file_perms;

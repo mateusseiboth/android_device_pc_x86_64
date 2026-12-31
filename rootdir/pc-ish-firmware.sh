@@ -9,8 +9,12 @@
 # read-only, so each file in the table has an empty placeholder there (device.mk, PRODUCT_COPY_FILES) and the stored
 # file is bound over it.
 #
-# Runs at post-fs (init.pc.rc: binds a file already stored, nothing else) and with "download" once the system is up
-# (service pc-ish-firmware, boot_completed). The file to get is the one of this board (its DMI board name, the same
+# Two copies run, one in each half of SELinux's split (sepolicy/vendor/pc_firmware.te, private/pc_firmware_download.te):
+# /vendor/bin's at post-fs (init.pc.rc) has init bind a stored file (only init may mount on vendor files:
+# vendor.pc.bind.fw_intel_<name>, pc-platform.rc) and binds the ISH again, or asks for the file (vendor.pc.fw.ish.wanted
+# and .asked), and runs again once it is stored (sys.pc.fw.ish.ready, init.pc.rc); /system_ext/bin's with "download" once
+# the system is up (service pc-ish-firmware, pc-platform.rc) downloads what was asked for (curl, unzip and dumpsys are
+# platform programs) and sets sys.pc.fw.ish.ready. The file to get is the one of this board (its DMI board name, the same
 # board the ACPI "firmware-name" is made for) when the PC has an ISH, so any other PC is left alone. A stored file is
 # bound for the board alone, before the ISH is on its driver if need be. The kernel's
 # "Direct firmware load for intel/..." line was the test before: by boot_completed the audit messages had pushed it
@@ -19,7 +23,7 @@
 # next boot. persist.vendor.pc.ishfw.download=0 turns it off. The zip and the file inside it are checked against pinned
 # SHA-256 sums, and the stored file again at every start. Every step goes to logcat (logcat -s pc-ish-firmware).
 # When the ISH runs no firmware once the file is in place (only the loader's client is on the ishtp bus), the ISH is
-# bound to its driver again, once per boot (marker in /dev, a tmpfs), so a file the hub rejects cannot loop.
+# bound to its driver again, once per boot (marker in /dev/pc-firmware, a tmpfs), so a file the hub rejects cannot loop.
 CACERTS=/system/etc/security/cacerts
 store=/metadata/pc-firmware/ish
 target=/vendor/firmware/intel
@@ -39,6 +43,17 @@ is_valid() { [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]; }
 # /proc/mounts names the mount point by its real path (/vendor is a link to /system/vendor here): looked up by the
 # /vendor path the bound file never showed as bound, and every run bound it once more over the last one.
 is_bound() { grep -qF " $(readlink -f "$target/$1") " /proc/mounts; }
+
+# bind_through_init NAME: init binds the stored file over $target/NAME (pc-platform.rc's vendor.pc.bind.fw_intel_<NAME,
+# an underscore for each character but letters and digits>). Waits up to a minute for the mount.
+bind_through_init() {
+    setprop "vendor.pc.bind.fw_$(echo "intel/$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')" 1 || return 1
+    for _ in $(seq 120); do
+        is_bound "$1" && return 0
+        sleep 0.5
+    done
+    return 1
+}
 
 # The network is there and not metered (Wi-Fi or Ethernet the person did not mark as metered).
 is_unmetered() {
@@ -104,10 +119,10 @@ download() {
 # firmware (its loader asked for the file before it was there). An ISH not on its driver yet is left to its own probe.
 install() {
     if ! is_bound "$1"; then
-        mount -o bind,ro "$store/$1" "$target/$1" || { note "cannot bind $1"; return 1; }
+        bind_through_init "$1" || { note "init did not bind $1"; return 1; }
         note "$1 bound ($mode)"
     fi
-    marker=/dev/pc-ish-firmware-done
+    marker=/dev/pc-firmware/ish-done
     [ -e "$marker" ] && return 0
     has_ish || { note "$1 in place, the ISH is not on its driver yet"; return 0; }
     is_running && return 0
@@ -128,18 +143,32 @@ install() {
 # boot_completed, too late for that list (#448).
 printf '%s\n' "$TABLE" | {
     status=0
+    wanted=
+    stored=
     while read -r board name url zip_sha file_sha; do
         [ -n "$name" ] || continue
         is_board "$board" || continue
-        is_valid "$store/$name" "$file_sha" || rm -f "$store/$name"
-        if [ ! -f "$store/$name" ]; then
-            [ "$mode" = download ] && has_ish || continue
+        if [ "$mode" = download ]; then
+            case " $(getprop vendor.pc.fw.ish.wanted) " in *" $name "*) ;; *) continue ;; esac
+            is_valid "$store/$name" "$file_sha" && continue
+            rm -f "$store/$name"
+            has_ish || continue
             for tool in curl sha256sum mktemp cut unzip; do
                 command -v "$tool" > /dev/null 2>&1 || { note "$tool is missing from this system"; exit 1; }
             done
             download "$name" "$url" "$zip_sha" "$file_sha" || exit 1
+            stored=1
+            continue
+        fi
+        if ! is_valid "$store/$name" "$file_sha"; then
+            # Asked for the board alone: the ISH may not be on its driver yet at post-fs; the download half checks it.
+            wanted="$wanted $name"
+            continue
         fi
         install "$name" || status=1
     done
+    # The download half starts on asked (pc-platform.rc), a new value each time, and reads the names in wanted.
+    [ -n "$wanted" ] && setprop vendor.pc.fw.ish.wanted "${wanted# }" && setprop vendor.pc.fw.ish.asked "$(cut -d' ' -f1 /proc/uptime)"
+    [ -n "$stored" ] && setprop sys.pc.fw.ish.ready "$(cut -d' ' -f1 /proc/uptime)"
     exit "$status"
 }

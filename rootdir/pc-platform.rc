@@ -9,6 +9,8 @@ on early-init
     write /proc/sys/kernel/modprobe /vendor/bin/pc-modprobe.sh
     # Prevent Ctrl+Alt+Delete from triggering an immediate ungraceful kernel reboot.
     write /proc/sys/kernel/ctrl-alt-del 0
+    # The firmware scripts' once-per-boot markers (sepolicy/vendor/pc_firmware.te).
+    mkdir /dev/pc-firmware 0700 root root
 
 on fs
     # pc-init (the initrd) mounted the system and /data before Android started; there is nothing left
@@ -41,10 +43,24 @@ on boot
 on boot
     write /proc/sys/vm/max_map_count 1048576
 
-# The boot logs' folder keeps its label (pc_logs_file) from one boot to the next and on the live ISO's tmpfs, before
-# pc-bootlog.sh (init.pc.rc, post-fs-data) rotates it.
-on post-fs-data
+# The boot logs (pc_logs_file) and the downloaded firmware (pc_firmware_file) in the install folder keep their labels from
+# one boot to the next, on installs made before they had them and on the live ISO's tmpfs: before pc-bootlog.sh
+# (post-fs-data) and the firmware scripts (post-fs, init.pc.rc) use them. The firmware downloads' work folder.
+on post-fs
     restorecon_recursive /metadata/pc-logs
+    restorecon_recursive /metadata/pc-firmware
+
+on post-fs-data
+    mkdir /data/misc/pc-firmware 0700 root root
+    # Which Play services and which Clock the system had at the last boot (pc-google-services-data.sh, pc-clock-data.sh).
+    # Until 2026-12 the Play services state was in /data/vendor/pc-addons, which a platform domain may not use: moved
+    # once, then the old folder goes, so a stale google-play-services file cannot come back at every boot.
+    mkdir /data/misc/pc-addons 0700 root root
+    copy /data/vendor/pc-addons/google-play-services /data/misc/pc-addons/google-play-services
+    copy /data/vendor/pc-addons/microg-checked /data/misc/pc-addons/microg-checked
+    rm /data/vendor/pc-addons/google-play-services
+    rm /data/vendor/pc-addons/microg-checked
+    rmdir /data/vendor/pc-addons
 
 # Debug (androidboot.pc.adb=1, the GRUB "adb over network" entry): adb on TCP 5555 from boot, for a PC
 # without serial port. Set before AdbService starts, so it reads adb as on; the person still approves
@@ -75,6 +91,13 @@ on property:sys.boot_completed=1 && property:ro.fw.mu.headless_system_user=true
 # Tablet settings and per-user defaults once the framework runs (pc-tablet.sh).
 on property:sys.boot_completed=1
     exec_background - root root -- /system_ext/bin/pc-tablet.sh
+
+# The data the add-ons leave, once PackageManager runs: microG back clean at the first boot after the google-apps add-on
+# went away (Google Play services', the Services Framework's and the Play Store's data cleared for every user), and the
+# Clock's data cleared when the add-on brought Google's Clock or took it away (#409).
+on property:sys.boot_completed=1
+    exec_background - root root -- /system_ext/bin/pc-google-services-data.sh
+    exec_background - root root -- /system_ext/bin/pc-clock-data.sh
 # Logs of every boot in the install folder (metadata/pc-logs, readable from the PC's other system): all
 # buffers, kernel included, from early on, so a boot that never reaches the screen is logged too. 4 MB a
 # file, 4 files a boot, the last three boots (pc-bootlog.sh, which also lets the Diagnostics app read them:
@@ -122,3 +145,107 @@ on property:vendor.pc.bind.audio_policy_44k1=1
 # The webcam of laptops with a portrait-native panel (pc-camera.sh).
 on property:vendor.pc.bind.camera_portrait=1
     mount none /vendor/etc/external_camera_config_portrait_panel.xml /vendor/etc/external_camera_config.xml bind
+
+# Firmware that is not ours to ship, downloaded by the PC that needs it (rootdir/pc-*-firmware.sh). The scripts' vendor half
+# (init.pc.rc) finds what is missing and asks for it (vendor.pc.fw.<kind>.wanted, then .asked); these services, the
+# scripts' system_ext copies, download it in the platform's pc_firmware_download domain (curl, unzip and dumpsys are
+# platform programs) and set sys.pc.fw.<kind>.ready, on which the vendor half binds it.
+# Bluetooth patches (Broadcom's license, MediaTek's MT7927), once the system is up and the network is not metered.
+service pc-bt-firmware /system_ext/bin/pc-bt-firmware.sh download
+    user root
+    group root inet
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1 && property:vendor.pc.fw.bt.asked=*
+    start pc-bt-firmware
+
+# The touchscreen firmware of the Mobile Demand Flex10A (#294) and the Gateway GWTC116-2, downloaded and converted.
+service pc-touch-firmware /system_ext/bin/pc-touch-firmware.sh download
+    user root
+    group root inet
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1 && property:vendor.pc.fw.touch.asked=*
+    start pc-touch-firmware
+
+# The firmware of a ChromeOS laptop's Integrated Sensor Hub (#448).
+service pc-ish-firmware /system_ext/bin/pc-ish-firmware.sh download
+    user root
+    group root inet
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1 && property:vendor.pc.fw.ish.asked=*
+    start pc-ish-firmware
+
+# Firmware for Broadcom Wi-Fi cards b43 drives (#367), cut out of Broadcom's driver as Debian's firmware-b43-installer does.
+service pc-b43-firmware /system_ext/bin/pc-b43-firmware.sh download
+    user root
+    group root inet
+    oneshot
+    disabled
+
+on property:sys.boot_completed=1 && property:vendor.pc.fw.b43.asked=*
+    start pc-b43-firmware
+
+# The firmware of the Xbox Wireless Adapters (#704), from Windows Update, when a plugged adapter lacks it.
+service pc-xone-firmware /system_ext/bin/pc-xone-firmware.sh download
+    user root
+    group root inet
+    oneshot
+    disabled
+
+on property:vendor.pc.fw.xone.asked=*
+    start pc-xone-firmware
+
+# The FaceTime HD camera's firmware, downloaded from Apple on the person's request (Diagnostics' camera page runs
+# ctl.start, sepolicy/private/system_app.te): Apple's files are not ours to ship.
+service pc-facetimehd-fw /system_ext/bin/pc-facetimehd-firmware.sh
+    user root
+    group root inet
+    oneshot
+    disabled
+
+# The downloaded firmware laid over its empty placeholder (or folder) in /vendor/firmware, where the kernel looks: only init
+# may mount on vendor files. The vendor half asks with vendor.pc.bind.fw_<path under /vendor/firmware, lower case, an
+# underscore for each character but letters and digits> and waits for the mount.
+on property:vendor.pc.bind.fw_brcm_bcm4356a2_0a5c_6420_hcd=1
+    mount none /metadata/pc-firmware/btfw/BCM4356A2-0a5c-6420.hcd /vendor/firmware/brcm/BCM4356A2-0a5c-6420.hcd bind
+
+on property:vendor.pc.bind.fw_brcm_bcm43142a0_0a5c_216d_hcd=1
+    mount none /metadata/pc-firmware/btfw/BCM43142A0-0a5c-216d.hcd /vendor/firmware/brcm/BCM43142A0-0a5c-216d.hcd bind
+
+on property:vendor.pc.bind.fw_brcm_bcm4356a2_hcd=1
+    mount none /metadata/pc-firmware/btfw/BCM4356A2.hcd /vendor/firmware/brcm/BCM4356A2.hcd bind
+
+on property:vendor.pc.bind.fw_mediatek_mt7927_bt_ram_code_mt6639_2_1_hdr_bin=1
+    mount none /metadata/pc-firmware/btfw/BT_RAM_CODE_MT6639_2_1_hdr.bin /vendor/firmware/mediatek/mt7927/BT_RAM_CODE_MT6639_2_1_hdr.bin bind
+
+on property:vendor.pc.bind.fw_silead_gsl3680_mobiledemand_flex10a_fw=1
+    mount none /metadata/pc-firmware/silead/gsl3680-mobiledemand-flex10a.fw /vendor/firmware/silead/gsl3680-mobiledemand-flex10a.fw bind
+
+on property:vendor.pc.bind.fw_silead_mssl1680_gateway_gwtc116_2_fw=1
+    mount none /metadata/pc-firmware/silead/mssl1680-gateway-gwtc116-2.fw /vendor/firmware/silead/mssl1680-gateway-gwtc116-2.fw bind
+
+on property:vendor.pc.bind.fw_intel_drallion_ish_bin=1
+    mount none /metadata/pc-firmware/ish/drallion_ish.bin /vendor/firmware/intel/drallion_ish.bin bind
+
+on property:vendor.pc.bind.fw_xone_dongle_02e6_bin=1
+    mount none /metadata/pc-firmware/xone/xone_dongle_02e6.bin /vendor/firmware/xone_dongle_02e6.bin bind
+
+on property:vendor.pc.bind.fw_xone_dongle_02fe_bin=1
+    mount none /metadata/pc-firmware/xone/xone_dongle_02fe.bin /vendor/firmware/xone_dongle_02fe.bin bind
+
+on property:vendor.pc.bind.fw_xone_dongle_02f9_bin=1
+    mount none /metadata/pc-firmware/xone/xone_dongle_02f9.bin /vendor/firmware/xone_dongle_02f9.bin bind
+
+on property:vendor.pc.bind.fw_xone_dongle_091e_bin=1
+    mount none /metadata/pc-firmware/xone/xone_dongle_091e.bin /vendor/firmware/xone_dongle_091e.bin bind
+
+on property:vendor.pc.bind.fw_b43=1
+    mount none /metadata/pc-firmware/b43 /vendor/firmware/b43 bind
+
+on property:vendor.pc.bind.fw_facetimehd=1
+    mount none /metadata/pc-firmware/facetimehd /vendor/firmware/facetimehd bind

@@ -8,3 +8,5 @@ allow init vendor_configs_file:file mounton;
 
 # The live ISO's /metadata is a tmpfs: restorecon gives pc-init's boot logs (and its other files there) their labels.
 allow init tmpfs:file relabelfrom;
+# Firmware downloaded to /metadata/pc-firmware laid over its placeholder or folder in /vendor/firmware (pc-platform.rc).
+allow init vendor_file:file mounton;

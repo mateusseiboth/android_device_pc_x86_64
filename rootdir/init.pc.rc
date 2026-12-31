@@ -33,19 +33,19 @@ on post-fs
     # audioserver and the audio HAL read it.
     exec - root root -- /vendor/bin/pc-audio-policy.sh
     # The FaceTime HD camera of MacBooks, when Apple's firmware is already on this PC (pc-facetimehd.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-facetimehd.sh
+    exec_background - root root -- /vendor/bin/pc-facetimehd.sh
     # Bluetooth patches downloaded on an earlier boot, bound where the kernel looks (pc-bt-firmware.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-bt-firmware.sh
+    exec_background - root root -- /vendor/bin/pc-bt-firmware.sh
     # The touchscreen firmware of the Flex10A or the GWTC116-2, downloaded on an earlier boot (pc-touch-firmware.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-touch-firmware.sh
+    exec_background - root root -- /vendor/bin/pc-touch-firmware.sh
     # The ISH firmware of ChromeOS laptops, downloaded on an earlier boot (pc-ish-firmware.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-ish-firmware.sh
+    exec_background - root root -- /vendor/bin/pc-ish-firmware.sh
     # Firmware of Broadcom Wi-Fi cards b43 drives, downloaded on an earlier boot, bound where the kernel looks, then
     # b43 itself, which ueventd does not load (pc-b43-firmware.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-b43-firmware.sh
+    exec_background - root root -- /vendor/bin/pc-b43-firmware.sh
     # The firmware of the Xbox Wireless Adapters, downloaded when one was plugged in before, bound where the kernel
     # looks (pc-xone-firmware.sh).
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-xone-firmware.sh
+    exec_background - root root -- /vendor/bin/pc-xone-firmware.sh
 
 # Linux terminal (AVF): non-protected VMs on KVM, when VT-x/AMD-V is enabled (pc-hypervisor.sh). An
 # androidboot.hypervisor.* argument on the kernel command line is set first and wins.
@@ -113,66 +113,49 @@ service pc-hypervisor /vendor/bin/pc-hypervisor.sh
     oneshot
     disabled
 
-# The FaceTime HD camera's firmware, downloaded from Apple on the person's request (Diagnostics' camera page runs
-# ctl.start): Apple's files are not ours to ship (rootdir/pc-facetimehd-firmware.sh).
-service pc-facetimehd-fw /system/bin/sh /vendor/bin/pc-facetimehd-firmware.sh
-    user root
-    group root inet
-    oneshot
-    disabled
+# The firmware scripts' vendor half (sepolicy/vendor/pc_firmware.te) binds what their download half stored once it is
+# there (sys.pc.fw.<kind>.ready). The downloads are services of pc-platform.rc: curl, unzip and dumpsys are platform
+# programs, so they run from the scripts' system_ext copies.
+on property:sys.pc.fw.bt.ready=*
+    exec_background - root root -- /vendor/bin/pc-bt-firmware.sh
 
-# Bluetooth patches that are not ours to ship (Broadcom's license): the PC downloads the one its controller needs, once
-# the system is up and the network is not metered (rootdir/pc-bt-firmware.sh).
-service pc-bt-firmware /system/bin/sh /vendor/bin/pc-bt-firmware.sh download
-    user root
-    group root inet
-    oneshot
-    disabled
+on property:sys.pc.fw.touch.ready=*
+    exec_background - root root -- /vendor/bin/pc-touch-firmware.sh
 
-on property:sys.boot_completed=1
-    start pc-bt-firmware
-    start pc-touch-firmware
-    start pc-ish-firmware
-    start pc-b43-firmware
+on property:sys.pc.fw.ish.ready=*
+    exec_background - root root -- /vendor/bin/pc-ish-firmware.sh
 
-# The touchscreen firmware of the Mobile Demand Flex10A (#294) and the Gateway GWTC116-2: downloaded (and converted),
-# once the system is up and the network is not metered (rootdir/pc-touch-firmware.sh). Does nothing on other PCs.
-service pc-touch-firmware /system/bin/sh /vendor/bin/pc-touch-firmware.sh download
-    user root
-    group root inet
-    oneshot
-    disabled
+# b43 asked for its firmware when it loaded at post-fs: loaded again with the new store bound, it asks once more.
+on property:sys.pc.fw.b43.ready=*
+    exec_background - root root -- /vendor/bin/pc-b43-firmware.sh reload
 
-# The firmware of a ChromeOS laptop's Integrated Sensor Hub (#448, Dell Latitude 7410 Chromebook Enterprise): it comes with
-# ChromeOS, not with linux-firmware, so the PC downloads the file its ISH asked for once the system is up and the network is
-# not metered (rootdir/pc-ish-firmware.sh). Does nothing on a PC whose ISH asks for no file of its table.
-service pc-ish-firmware /system/bin/sh /vendor/bin/pc-ish-firmware.sh download
-    user root
-    group root inet
-    oneshot
-    disabled
+on property:sys.pc.fw.facetimehd.ready=*
+    exec_background - root root -- /vendor/bin/pc-facetimehd.sh
 
-# Firmware for Broadcom Wi-Fi cards b43 drives (#367, such as the BCM43222): Broadcom's license does not let it be shipped,
-# so the PC downloads Broadcom's driver and cuts the firmware out of it, as Debian's firmware-b43-installer does, once
-# the system is up and the network is not metered (rootdir/pc-b43-firmware.sh). Does nothing on other PCs.
-service pc-b43-firmware /system/bin/sh /vendor/bin/pc-b43-firmware.sh download
+# The Xbox Wireless Adapters (#704): pc-usb-modeswitch sets vendor.pc.xone.plugged on every plug of an adapter and at boot
+# when one is there; the script sets it back to 0, binds the stored file, binds the adapter to xone again and asks the
+# download half for a missing file (pc-xone-firmware.sh). Does nothing on a PC without such an adapter.
+service pc-xone-plugged /vendor/bin/pc-xone-firmware.sh plugged
     user root
-    group root inet
-    oneshot
-    disabled
-
-# The firmware of the Xbox Wireless Adapters (#704) is Microsoft's: the PC downloads it from Windows Update when an
-# adapter is plugged in and the file is not there yet, then binds the adapter to xone again (rootdir/pc-xone-firmware.sh).
-# pc-usb-modeswitch sets vendor.pc.xone.plugged on every plug of an adapter and at boot when one is there; the script
-# sets it back to 0. Does nothing on a PC without such an adapter.
-service pc-xone-firmware /system/bin/sh /vendor/bin/pc-xone-firmware.sh plugged
-    user root
-    group root inet
+    group root
     oneshot
     disabled
 
 on property:vendor.pc.xone.plugged=1
-    start pc-xone-firmware
+    start pc-xone-plugged
+
+on property:sys.pc.fw.xone.ready=*
+    start pc-xone-plugged
+
+# The download half's states, for Diagnostics (FaceTime HD) and the logs (Xbox adapters): it may not set vendor properties.
+on property:sys.pc.fw.facetimehd.state=*
+    setprop vendor.pc.facetimehd.state ${sys.pc.fw.facetimehd.state}
+
+on property:sys.pc.fw.facetimehd.reason=*
+    setprop vendor.pc.facetimehd.reason "${sys.pc.fw.facetimehd.reason}"
+
+on property:sys.pc.fw.xone.state=*
+    setprop vendor.pc.xone.state ${sys.pc.fw.xone.state}
 
 # Wi-Fi without a vendor HAL: the framework starts the supplicant and adds wlan0 through its HAL, with
 # /data/vendor/wifi/wpa/wpa_supplicant.conf made from our template (wifi/wpa_supplicant.conf). The
@@ -230,19 +213,9 @@ on post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
-    # Which Play services the system had at the last boot (pc-google-services-data.sh).
-    mkdir /data/vendor/pc-addons 0700 root root
     exec - root root -- /vendor/bin/pc-bootlog.sh /metadata/pc-logs
     start pc_bootlog
     start pc_medialog
-    # The Clock never starts on the other clock's database when the google-apps add-on comes or goes (#409):
-    # after init.rc's init_user0 (every user's device-encrypted keys), before any app.
-    exec - root root -- /system/bin/sh /vendor/bin/pc-clock-data.sh
-
-# microG back clean at the first boot after the google-apps add-on went away: the data Google Play services, the
-# Services Framework and the Play Store left is cleared for every user (pc-google-services-data.sh).
-on property:sys.boot_completed=1
-    exec_background - root root -- /system/bin/sh /vendor/bin/pc-google-services-data.sh
 
 # A new USB microphone after the boot (pc-audio.sh): the audio HAL starts again on its PCM. pc-audio.sh runs in a vendor
 # domain, which may not send ctl.restart, so it sets vendor.pc.audio.restart_hal and init restarts the HAL here.

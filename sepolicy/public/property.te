@@ -33,3 +33,8 @@ system_restricted_prop(pc_wifi_settings_prop)
 # USB protection while locked (usblock/): persist.sys.pc.usb_lock.enabled set by Settings > Security,
 # sys.pc.usb_lock.locked set by PcUsbLock (system uid); both read by init (pc-usb-lock.rc).
 system_restricted_prop(pc_usb_lock_prop)
+
+# The firmware downloads' side (sys.pc.fw.*): sys.pc.fw.<kind>.ready when a download stored files (init.pc.rc runs the
+# vendor script again to bind them), and the FaceTime HD and Xbox adapter download states, which init.pc.rc copies to
+# vendor.pc.facetimehd.* and vendor.pc.xone.state. Set by pc_firmware_download, read by vendor_init.
+system_restricted_prop(pc_firmware_prop)

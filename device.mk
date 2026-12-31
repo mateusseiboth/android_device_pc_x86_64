@@ -132,13 +132,12 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-audio-policy.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio-policy.sh \
     device/pc/pc_x86_64/rootdir/pc-crypto.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-crypto.sh \
     device/pc/pc_x86_64/rootdir/pc-facetimehd.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-facetimehd.sh \
-    device/pc/pc_x86_64/rootdir/pc-facetimehd-firmware.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-facetimehd-firmware.sh \
     device/pc/pc_x86_64/camera/facetimehd-firmware-README.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/facetimehd/README.txt \
     device/pc/pc_x86_64/rootdir/pc-wakeup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wakeup.sh \
     device/pc/pc_x86_64/rootdir/pc-audio.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio.sh \
     device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-headless-apps.sh \
-    device/pc/pc_x86_64/rootdir/pc-clock-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-clock-data.sh \
-    device/pc/pc_x86_64/rootdir/pc-google-services-data.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-google-services-data.sh \
+    device/pc/pc_x86_64/rootdir/pc-clock-data.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-clock-data.sh \
+    device/pc/pc_x86_64/rootdir/pc-google-services-data.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-google-services-data.sh \
     device/pc/pc_x86_64/rootdir/excluded-input-devices.xml:$(TARGET_COPY_OUT_VENDOR)/etc/excluded-input-devices.xml
 
 # Settings > System > KernelSU: init keeps /metadata/pc-ksu.off for pc-init (a system rc file, its commands run as init).
@@ -268,6 +267,14 @@ PRODUCT_COPY_FILES += \
 # /vendor/firmware/b43 (the folder kernel/stage_firmware.sh fills with the open OpenFWWF files).
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-b43-firmware.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-b43-firmware.sh
+
+# The download half of the firmware scripts above (pc-platform.rc): curl, unzip and dumpsys are platform programs, so under
+# SELinux the downloads run from these system_ext copies (sepolicy/private/pc_firmware_download.te) and the vendor copies
+# only bind what is stored (sepolicy/vendor/pc_firmware.te). The FaceTime HD download has no vendor half of its own
+# (pc-facetimehd.sh is it).
+PRODUCT_COPY_FILES += \
+    $(foreach kind,bt touch ish b43 xone facetimehd, \
+        device/pc/pc_x86_64/rootdir/pc-$(kind)-firmware.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-$(kind)-firmware.sh)
 
 # Broadcom's wl (kernel/build_wl.sh) comes with a license that has to accompany every copy of it.
 PC_KERNEL_OUT ?= out/kernel-pc

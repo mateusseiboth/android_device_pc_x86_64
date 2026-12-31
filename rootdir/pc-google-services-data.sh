@@ -8,14 +8,16 @@
 # services' accounts, device ID and modules. This clears the data of the three packages for every user, as "Clear
 # storage" in Settings would, once, at the first boot without the add-on.
 #
-# Runs when the boot completed: PackageManager clears the credential-encrypted data of a user who has not signed in
+# Runs when the boot completed (pc-platform.rc), from system_ext in the platform's pc_addon_data domain
+# (sepolicy/private/pc_addon_data.te): PackageManager clears the credential-encrypted data of a user who has not signed in
 # yet too (it finds the folder by its inode), which a script cannot do in post-fs-data. On the login screen the
 # person's user has not started yet, so microG has not run on Google's data.
 
 PACKAGES="com.google.android.gms com.google.android.gsf com.android.vending"
 # Visible only while no add-on hides it: microG is the system's Play services.
 MICROG=/system/product/priv-app/GmsCore
-STATE_DIR=/data/vendor/pc-addons
+# /data/misc: a platform domain may not use /data/vendor (pc-platform.rc moved the old /data/vendor/pc-addons here once).
+STATE_DIR=${PC_ADDON_STATE_DIR:-/data/misc/pc-addons}
 # Written at every boot where Google Play services is the system's (the add-on is in).
 GOOGLE_STATE=$STATE_DIR/google-play-services
 # Written at the first boot with microG: installs whose add-on went away before this script existed are checked once.
@@ -25,19 +27,10 @@ log() { echo "pc-google-services-data: $*" > /dev/kmsg; }
 
 is_microg_in_system() { [ -d "$MICROG" ]; }
 
-# Google Play services keeps its modules (Chimera) in device-encrypted storage; microG never makes that folder.
-has_google_play_services_data() {
-    for dir in /data/user_de/*/com.google.android.gms/app_chimera; do
-        [ -d "$dir" ] && return 0
-    done
-    return 1
-}
-
-is_google_state_left() {
-    [ -e "$GOOGLE_STATE" ] && return 0
-    [ -e "$CHECKED_STATE" ] && return 1
-    has_google_play_services_data
-}
+# Only the state says it: under SELinux only installd and the apps may look into an app's folder, so Google Play
+# services' modules (Chimera, app_chimera in its device-encrypted storage) can no longer be the test for an install that
+# lost the add-on before this script existed (those have had microg-checked for a long time).
+is_google_state_left() { [ -e "$GOOGLE_STATE" ]; }
 
 list_users() { pm list users 2>/dev/null | sed -n 's/^.*UserInfo{\([0-9][0-9]*\):.*$/\1/p'; }
 
@@ -46,16 +39,6 @@ clear_packages() {
         for pkg in $PACKAGES; do
             log "user $user: $pkg $(pm clear --user "$user" "$pkg" 2>&1)"
         done
-    done
-}
-
-# A Play services module update the Play Store staged as an APEX: apexd no longer activates it (there is no
-# preinstalled one to match), so it only takes room.
-remove_google_apex_update() {
-    for apex in /data/apex/active/com.google.android.gmssystem@*.apex; do
-        [ -f "$apex" ] || continue
-        rm -f "$apex"
-        log "removed $apex"
     done
 }
 
@@ -69,7 +52,8 @@ fi
 if is_google_state_left; then
     log "Google Play services is gone: clearing the data it left"
     clear_packages
-    remove_google_apex_update
+    # A Play services module update the Play Store staged as an APEX is not activated any more (no preinstalled one to
+    # match): apexd deletes it itself once the boot completed (BootCompletedCleanup, RemoveInactiveDataApex).
 fi
 rm -f "$GOOGLE_STATE"
 touch "$CHECKED_STATE"

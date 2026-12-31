@@ -1,7 +1,8 @@
-// xz decompression for pc-facetimehd-firmware.sh: toybox has no xz/xzcat. Built on liblzma (external/lzma).
+// xz decompression for pc-facetimehd-firmware.sh: toybox has no xz/xzcat. Built on liblzma (external/lzma). In system_ext:
+// the download runs in a platform domain (sepolicy/private/pc_firmware_download.te), which may not run vendor programs.
 cc_binary {
     name: "pc-xzcat",
-    vendor: true,
+    system_ext_specific: true,
     srcs: ["pc_xzcat.c"],
     shared_libs: ["liblzma"],
     cflags: [

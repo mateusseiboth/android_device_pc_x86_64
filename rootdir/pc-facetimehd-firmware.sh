@@ -1,15 +1,19 @@
 #!/system/bin/sh
 # Downloads the FaceTime HD camera's firmware and sensor calibration files from Apple and installs them in
 # /metadata/pc-firmware/facetimehd. Apple's files cannot be redistributed, so they are taken from Apple's own server, on the
-# PC of the person who owns the Mac (init.pc.rc: service pc-facetimehd-fw, started by Diagnostics with ctl.start).
+# PC of the person who owns the Mac (pc-platform.rc: service pc-facetimehd-fw, started by Diagnostics with ctl.start).
+# Installed in system_ext and run in the platform's pc_firmware_download domain (sepolicy/private/pc_firmware_download.te):
+# curl is a platform program. Binding the folder and loading the driver stay with pc-facetimehd.sh, the vendor half, which
+# init.pc.rc runs again once this sets sys.pc.fw.facetimehd.ready.
 #
 # The offsets, sizes and SHA-256 sums are those of patjak's facetimehd-firmware (GPL-2.0, facetimehd-firmware-install.sh,
 # firmware 5.60.0 of macOS Sierra 10.12.6, which every FaceTime HD Mac supports). Instead of the 1.9 GB update only the
 # xz chunks that hold the camera's driver (AppleCameraInterface) and helper (AppleCameraAssistant) are fetched with HTTP
 # range requests, about 18 MB. Everything extracted is checked against its pinned SHA-256 before it is installed, so the
 # connection does not have to be trusted for the content.
-# Progress is in vendor.pc.facetimehd.state: downloading, installed or failed. A failure also sets
-# vendor.pc.facetimehd.reason (network, clock, apple, damaged, tools or storage) for Diagnostics, and every step and the
+# Progress is in sys.pc.fw.facetimehd.state: downloading, installed or failed. A failure also sets
+# sys.pc.fw.facetimehd.reason (network, clock, apple, damaged, tools or storage). init.pc.rc copies both to
+# vendor.pc.facetimehd.state and .reason, which Diagnostics reads, and every step and the
 # exact error go to logcat (logcat -s pc-facetimehd-fw). Toybox has no xz, so the chunks are unpacked by pc-xzcat (xzcat/).
 URL=https://updates.cdn-apple.com/2019/cert/041-90765-20191011-837e856d-b522-4865-b64c-641048ed77c4/macOSUpdCombo10.12.6.dmg
 CACERTS=/system/etc/security/cacerts
@@ -45,16 +49,18 @@ SETFILES='
 '
 
 store=/metadata/pc-firmware/facetimehd
-XZCAT=/vendor/bin/pc-xzcat
+XZCAT=/system_ext/bin/pc-xzcat
 TAG=pc-facetimehd-fw
 work=
 # Not named log: that would hide the log command (/system/bin/log) this calls.
 note() { log -t "$TAG" "$*" 2> /dev/null; echo "$TAG: $*" > /dev/kmsg 2> /dev/null; }
-state() { setprop vendor.pc.facetimehd.state "$1"; }
+state() { setprop sys.pc.fw.facetimehd.state "$1"; }
+# pc-facetimehd.sh (the vendor half) binds the folder and starts the camera, run by init.pc.rc on this property.
+ready() { setprop sys.pc.fw.facetimehd.ready "$(cut -d' ' -f1 /proc/uptime)"; exit 0; }
 # fail REASON MESSAGE: REASON is the short code Diagnostics turns into a sentence, MESSAGE is for the log.
 fail() {
     note "failed ($1): $2"
-    setprop vendor.pc.facetimehd.reason "$1"
+    setprop sys.pc.fw.facetimehd.reason "$1"
     state failed
     cd /
     rm -rf "$work"
@@ -94,13 +100,15 @@ for tool in curl "$XZCAT" sha256sum gzip head tail mktemp cut wc; do
     command -v "$tool" > /dev/null 2>&1 || fail tools "$tool is missing from this system"
 done
 
-[ -f "$store/firmware.bin" ] && [ -f "$store/1675_01XX.dat" ] && { note "already installed"; state installed; exec /system/bin/sh /vendor/bin/pc-facetimehd.sh; }
+[ -f "$store/firmware.bin" ] && [ -f "$store/1675_01XX.dat" ] && { note "already installed"; state installed; ready; }
 
-setprop vendor.pc.facetimehd.reason ""
+setprop sys.pc.fw.facetimehd.reason ""
 state downloading
 note "started (date: $(date))"
-work=$(mktemp -d /data/local/tmp/facetimehd.XXXXXX) || fail storage "cannot make a work folder in /data/local/tmp"
+work=$(mktemp -d /data/misc/pc-firmware/facetimehd.XXXXXX) || fail storage "cannot make a work folder in /data/misc/pc-firmware"
 cd "$work" || fail storage "cannot enter $work"
+# sh's here-documents go to $TMPDIR, by default /data/local/tmp, which this domain may not write.
+export TMPDIR="$work"
 
 fetch_chunk $DRV_RANGE1 chunk1
 fetch_chunk $DRV_RANGE2 chunk2
@@ -116,7 +124,8 @@ fetch_chunk $ASST_RANGE chunk
 slice chunk $ASST_SKIP $ASST_SIZE > assistant
 rm -f chunk
 check assistant $ASST_HASH
-# A here-document, not a pipe: a failed check has to end this script, not a subshell.
+# A here-document, not a pipe: a failed check has to end this script, not a subshell. sh writes it to a file in
+# $TMPDIR, the work folder (see above).
 while read -r name offset size hash; do
     [ -n "$name" ] || continue
     slice assistant "$offset" "$size" > "${name}_01XX.dat"
@@ -137,4 +146,4 @@ cd /
 rm -rf "$work"
 note "firmware installed"
 state installed
-exec /system/bin/sh /vendor/bin/pc-facetimehd.sh
+ready
