@@ -13,6 +13,9 @@ UEFI boots shim (signed by Microsoft) from the EFI system partition image efi.im
 which, like the kernel, is signed with the builder's key ($PC_SECUREBOOT_KEYS, secureboot/make_keys.sh).
 Until that key is enrolled, shim opens MokManager, where the user enrolls the .der from efi.img once.
 BIOS boots GRUB's El Torito image, also from a USB stick through GRUB's hybrid MBR.
+32-bit UEFI on a 64-bit PC (Bay Trail tablets) boots EFI/BOOT/BOOTIA32.EFI, a GRUB for i386-efi that starts the same
+64-bit kernel; it is not signed, so these PCs boot with Secure Boot off. The live folder carries grubia32.efi, the
+installed system's GRUB for them.
 
 Defaults come from the Lineage tree: out/kernel-pc (kernel/build_kernel.sh), out/target/product/pc_x86_64/
 system.img and out/secureboot/shim ($PC_SHIM_DIR, secureboot/fetch_shim.sh).
@@ -81,6 +84,15 @@ BIOS_CORE_MODULES = ('biosdisk', 'part_msdos', 'part_gpt', 'fat', 'exfat', 'ntfs
 # /boot/grub/i386-pc, and GRUB's hybrid MBR so a USB stick boots it too.
 BIOS_ELTORITO = 'boot/grub/i386-pc/eltorito.img'
 BIOS_HYBRID_MBR = BIOS_GRUB_LIB / 'boot_hybrid.img'
+
+# 32-bit UEFI on a 64-bit PC (Bay Trail tablets such as the Linx 1020, #762): the firmware only starts 32-bit loaders,
+# EFI/BOOT/BOOTIA32.EFI. GRUB built for i386-efi starts the same 64-bit kernel through the kernel's 32-bit EFI handover
+# (CONFIG_EFI_HANDOVER_PROTOCOL and CONFIG_EFI_MIXED). We have no 32-bit shim: these GRUBs are not signed, have no
+# SBAT and start with Secure Boot off. Same modules, menus and fonts as the 64-bit ones, so pc-installd writes one
+# grub.cfg for both (it reads what each GRUB can do, installd/src/bootfiles.c).
+IA32_TARGET = 'i386-efi'
+IA32_GRUB_LIB = Path('/usr/lib/grub/i386-efi')
+IA32_GRUB_NAME = 'grubia32.efi'
 SPARSE_MAGIC = bytes.fromhex('3aff26ed')
 
 # Arguments every boot needs; androidboot.selinux=permissive until the vendor policy is complete.
@@ -151,10 +163,15 @@ def write_install_early_cfg(work):
     return early
 
 
-def grub_mkimage_args(out, sbat, memdisk=None, early=None):
+def sbat_args(sbat):
+    """--sbat for a GRUB shim starts; the unsigned 32-bit one has none."""
+    return ['--sbat', str(sbat)] if sbat else []
+
+
+def grub_mkimage_args(out, sbat, memdisk=None, early=None, target='x86_64-efi'):
     memory = ['-m', str(memdisk)] if memdisk else []
     config = ['-c', str(early)] if early else []
-    return ['grub2-mkimage', '-O', 'x86_64-efi', '--sbat', str(sbat), '-p', INSTALL_GRUB_PREFIX, *memory, *config,
+    return ['grub2-mkimage', '-O', target, *sbat_args(sbat), '-p', INSTALL_GRUB_PREFIX, *memory, *config,
             '-o', str(out), *INSTALL_GRUB_MODULES]
 
 
@@ -211,8 +228,8 @@ def iso_grub_early_cfg(uuid):
             f'set prefix=($root){ISO_GRUB_PREFIX}\n')
 
 
-def iso_grub_mkimage_args(out, sbat, early_cfg):
-    return ['grub2-mkimage', '-O', 'x86_64-efi', '--sbat', str(sbat), '-p', ISO_GRUB_PREFIX, '-c', str(early_cfg),
+def iso_grub_mkimage_args(out, sbat, early_cfg, target='x86_64-efi'):
+    return ['grub2-mkimage', '-O', target, *sbat_args(sbat), '-p', ISO_GRUB_PREFIX, '-c', str(early_cfg),
             '-o', str(out), *ISO_GRUB_MODULES]
 
 
@@ -318,6 +335,28 @@ def build_signed_grubs(keys, shim, tree, work, uuid):
     return work / 'iso-grubx64.efi'
 
 
+# ---- 32-bit UEFI ------------------------------------------------------------------------------------
+
+def require_ia32_grub(lib=IA32_GRUB_LIB):
+    """Checked before anything is built, so a builder without the modules stops in the first second."""
+    if not (lib / 'linux.mod').is_file():
+        raise SystemExit(f'missing {lib}: the GRUB for 32-bit UEFI needs it (dnf install grub2-efi-ia32-modules)')
+
+
+def build_ia32_grubs(tree, work, uuid):
+    """The ISO's GRUB for 32-bit UEFI (returned, for EFI/BOOT/BOOTIA32.EFI) and the installed system's one in the
+    live folder (grubia32.efi, with the menu's fonts), neither signed."""
+    own = work / 'ia32'
+    own.mkdir()
+    early = own / 'iso-early.cfg'
+    early.write_text(iso_grub_early_cfg(uuid))
+    iso_grub = own / 'iso-grubia32.efi'
+    subprocess.run(iso_grub_mkimage_args(iso_grub, None, early, IA32_TARGET), check=True)
+    subprocess.run(grub_mkimage_args(tree / FOLDER / IA32_GRUB_NAME, None, build_font_memdisk(own),
+                                     write_install_early_cfg(own), IA32_TARGET), check=True)
+    return iso_grub
+
+
 def build_esp_image(sources, image):
     files = [(dest, sources[role]) for dest, role in ISO_ESP_FILES]
     size = esp_image_bytes([src.stat().st_size for _, src in files])
@@ -334,9 +373,10 @@ def copy_esp_files(sources, tree):
 
 def build_secure_boot(keys, shim, tree, work, uuid):
     """Signed GRUBs, shim, MokManager, the builder's key and its help in the live folder, in efi.img and in
-    the ISO's own EFI folder."""
+    the ISO's own EFI folder, and beside them the unsigned GRUBs for 32-bit UEFI."""
     sources = {**shim, 'der': keys['der'], 'help': work / HELP_NAME,
-               'iso_grub': build_signed_grubs(keys, shim['shim'], tree, work, uuid)}
+               'iso_grub': build_signed_grubs(keys, shim['shim'], tree, work, uuid),
+               'iso_grub_ia32': build_ia32_grubs(tree, work, uuid)}
     sources['help'].write_text(HELP_TEXT)
     for name, role in LIVE_FOLDER_FILES:
         shutil.copy(sources[role], tree / FOLDER / name)
@@ -505,6 +545,7 @@ def main():
     a = ap.parse_args()
     keys = require_keys(os.environ, TOP)
     shim = require_shim(os.environ, TOP)
+    require_ia32_grub()
     for need in (a.kernel, a.system):
         if not need.exists():
             raise SystemExit(f'missing {need}')
