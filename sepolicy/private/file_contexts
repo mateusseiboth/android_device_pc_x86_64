@@ -27,3 +27,6 @@
 /(system_ext|system/system_ext)/bin/pc-google-services-data\.sh u:object_r:pc_addon_data_exec:s0
 /(system_ext|system/system_ext)/bin/pc-clock-data\.sh u:object_r:pc_addon_data_exec:s0
 /data/misc/pc-addons(/.*)? u:object_r:pc_addon_data_file:s0
+
+# The clock while the sleep trace is on (pc_pm_trace_clock.te).
+/(system_ext|system/system_ext)/bin/pc-pm-trace-clock\.sh u:object_r:pc_pm_trace_clock_exec:s0

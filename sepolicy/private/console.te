@@ -1,0 +1,7 @@
+# The serial console (androidboot.console=ttyS0: test VMs and serial debugging; init starts the console service only when
+# ro.debuggable=1). init opens /dev/ttyS0, which is serial_device, for the service and its shell uses it; under enforcing
+# init could not start it ("Couldn't open console '/dev/ttyS0': Permission denied").
+userdebug_or_eng(`
+  allow init serial_device:chr_file rw_file_perms;
+  allow shell serial_device:chr_file rw_file_perms;
+')

@@ -134,6 +134,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-facetimehd.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-facetimehd.sh \
     device/pc/pc_x86_64/camera/facetimehd-firmware-README.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/facetimehd/README.txt \
     device/pc/pc_x86_64/rootdir/pc-wakeup.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wakeup.sh \
+    device/pc/pc_x86_64/rootdir/pc-pm-trace-clock.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-pm-trace-clock.sh \
     device/pc/pc_x86_64/rootdir/pc-audio.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-audio.sh \
     device/pc/pc_x86_64/rootdir/pc-headless-apps.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-headless-apps.sh \
     device/pc/pc_x86_64/rootdir/pc-clock-data.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-clock-data.sh \

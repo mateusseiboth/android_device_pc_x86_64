@@ -40,47 +40,17 @@ PM_TRACE_MARK=pm-trace.on  # in the boot's log folder while the trace is on
 
 share_file() { chgrp system "$1"; chmod 0640 "$1"; } 2>/dev/null
 
+# pc-platform.rc starts and stops pc_pm_trace_clock (pc-pm-trace-clock.sh) on the same property: it asks the framework
+# for the time, which this script's vendor domain may not.
 set_pm_trace() {
-    case $(getprop persist.sys.pc.pm_trace) in 1|true) on=1 clock=start ;; *) on=0 clock=stop ;; esac
+    case $(getprop persist.sys.pc.pm_trace) in 1|true) on=1 ;; *) on=0 ;; esac
     echo $on > /sys/power/pm_trace || return 0
     mark=$LOGS/boot-1/$PM_TRACE_MARK
     rm -f "$mark"
     [ $on = 1 ] && echo "pm_trace on since $(date) (uptime $(cut -d' ' -f1 /proc/uptime) s)" > "$mark" &&
         share_file "$mark"
-    setprop ctl.$clock pc_pm_trace_clock
 }
 [ "$1" = pm_trace ] && { set_pm_trace; exit 0; }
-
-# pc_pm_trace_clock (init.pc.rc): after each wake with the trace on the kernel logs "Possible incorrect RTC due to
-# pm_trace". The time is then asked from the network (NetworkTimeUpdateService's force_refresh, every 30 s for
-# 10 minutes while there is no network); the time detector sets the clock from it and Android writes it into the RTC.
-# One request at a time: a PC that wakes for a few seconds every few minutes would start one per wake.
-fix_clock() {
-    tries=20
-    while [ $tries -gt 0 ]; do
-        [ "$(cmd network_time_update_service force_refresh 2>/dev/null)" = true ] && return 0
-        tries=$((tries - 1))
-        sleep 30
-    done
-    log -p w -t pc-pm-trace "no network time after the wake: the clock stays behind by the time spent asleep"
-}
-# /dev/kmsg starts with the messages already logged; the line each watcher run writes marks where the new ones begin.
-watch_clock() {
-    mark="pc-pm-trace: clock watcher $$ started at $(cut -d' ' -f1 /proc/uptime)"
-    echo "$mark" > /dev/kmsg
-    started=0 fixer=
-    cat /dev/kmsg | while IFS= read -r line; do
-        case $line in
-            *"$mark"*) started=1 ;;
-            *"incorrect RTC due to pm_trace"*)
-                [ $started = 1 ] || continue
-                [ -n "$fixer" ] && kill -0 "$fixer" 2>/dev/null && continue
-                fix_clock & fixer=$!
-                ;;
-        esac
-    done
-}
-[ "$1" = clock ] && { while :; do watch_clock; sleep 5; done; }
 
 # The boot before this one slept with the trace on: what this boot's kernel read from the RTC goes into that boot's
 # folder (pm-trace.txt, in the Diagnostics zip) and into the log. That boot hung in a sleep or wake when its last
