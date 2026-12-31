@@ -1,0 +1,3 @@
+# Task Manager reads every process's /proc in a domain of its own (pc_taskmanager_app.te), with the platform apps'
+# rules; any other platform app stays platform_app. Same form as device/lineage's updater_app (privileged, platform signed).
+user=_app isPrivApp=true seinfo=platform name=org.lineageos.pctaskmanager domain=pc_taskmanager_app type=app_data_file levelFrom=user

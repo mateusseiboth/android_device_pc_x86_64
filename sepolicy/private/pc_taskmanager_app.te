@@ -1,0 +1,23 @@
+# Task Manager (packages/apps/PcTaskManager, platform signed, not the system uid): a domain of its own instead of
+# platform_app, so that only it reads every process's /proc. It has every platform app's rules (platform_app_domain,
+# as platform_app.te) and, on top:
+type pc_taskmanager_app, domain;
+typeattribute pc_taskmanager_app coredomain;
+app_domain(pc_taskmanager_app)
+net_domain(pc_taskmanager_app)
+bluetooth_domain(pc_taskmanager_app)
+platform_app_domain(pc_taskmanager_app)
+# AOSP keeps every app from other processes' /proc: system/sepolicy's exception for this domain, reading only.
+typeattribute pc_taskmanager_app pc_process_reader_app;
+
+# The process list: /proc/<pid> of every process of every user (stat, status, cmdline; /proc is hidepid=2 and the app
+# is in the readproc group, pctaskmanager-readproc.xml). Each /proc/<pid> carries its process's domain. Reading only.
+allow pc_taskmanager_app domain:dir { search getattr open read };
+allow pc_taskmanager_app domain:file { open read getattr };
+# The totals: CPU times, uptime, memory, disks, network interfaces, CPU speeds.
+allow pc_taskmanager_app { proc_stat proc_uptime proc_meminfo proc_diskstats proc_cpuinfo }:file r_file_perms;
+allow pc_taskmanager_app proc_net:file r_file_perms;
+# The Performance page's GPUs (/sys/class/drm/card*) and sensors (/sys/class/hwmon): plain sysfs on PCs, the
+# system/sepolicy exception pc_hardware_sysfs_reader, reading only.
+typeattribute pc_taskmanager_app pc_hardware_sysfs_reader;
+r_dir_file(pc_taskmanager_app, { sysfs sysfs_gpu })
