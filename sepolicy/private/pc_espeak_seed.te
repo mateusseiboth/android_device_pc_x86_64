@@ -1,0 +1,36 @@
+# pc-espeak-voices.sh (a11y/, system_ext, pc-espeak-voices.rc at post-fs-data): copies eSpeak NG's voice data from
+# /product/etc/pc-espeak into /data/user_de/<user>/com.reecedunn.espeak/app_voices for every user, user 0 (the login
+# screen) included, and gives the copy the app's owner, label and modes. It stays running, watching /data/user_de for a
+# new person or a new app folder.
+#
+# owner decision 2026-12-31, eSpeak voice seed for user 0; app_data_file is shared by all apps, so this domain can write
+# any app's data; keep the domain tiny. The type is declared in the system/sepolicy fork (private/pc_espeak_seed.te),
+# where the app data neverallows except it by name and new neverallows bound it: app_data_file only, never run or map
+# app data, no capability but chown and dac_override. Nothing else may be added here.
+type pc_espeak_seed_lock_file, dev_type;
+
+init_daemon_domain(pc_espeak_seed)
+
+allow pc_espeak_seed { shell_exec toolbox_exec }:file rx_file_perms;
+
+# The tar and its version (system_file).
+allow pc_espeak_seed system_file:dir r_dir_perms;
+allow pc_espeak_seed system_file:file r_file_perms;
+
+# /data/user_de and each user's folder in it: listed and watched (inotifyd).
+allow pc_espeak_seed system_userdir_file:dir r_dir_perms;
+allow pc_espeak_seed system_data_file:dir r_dir_perms;
+
+# The app's folder: app_voices made in it, the voice data unpacked into a staging folder, given the app's label (with
+# its categories, hence mlstrustedsubject in the fork's declaration) and moved in place of an older copy.
+allow pc_espeak_seed app_data_file:dir { create open read search getattr setattr write add_name remove_name rmdir rename reparent relabelfrom relabelto };
+allow pc_espeak_seed app_data_file:file { create open read write getattr setattr unlink relabelfrom relabelto };
+
+# chown: the copy given to the app's uid. dac_override: the app's folders are 0700 and its own. Reading a folder tries
+# dac_read_search first and then dac_override, which is enough.
+allow pc_espeak_seed self:global_capability_class_set { chown dac_override };
+dontaudit pc_espeak_seed self:global_capability_class_set dac_read_search;
+
+# One lock per user (/dev/pc-espeak-voices/<user>); init makes the folder.
+allow pc_espeak_seed pc_espeak_seed_lock_file:dir create_dir_perms;
+allow init pc_espeak_seed_lock_file:dir { create search getattr setattr relabelto };

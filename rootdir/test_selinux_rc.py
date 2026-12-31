@@ -76,6 +76,34 @@ class PlatformRcTest(unittest.TestCase):
             self.assertIn("seclabel u:r:pc_logcat:s0", block)
 
 
+class EspeakSeedTest(unittest.TestCase):
+    """eSpeak NG's voice data copy runs in its own domain (sepolicy/private/pc_espeak_seed.te)."""
+
+    A11Y = DEVICE / "a11y"
+
+    def test_rc_runs_the_labeled_script_directly(self):
+        rc = (self.A11Y / "pc-espeak-voices.rc").read_text()
+        self.assertIn("exec_background - root root -- /system_ext/bin/pc-espeak-voices.sh\n", rc)
+        self.assertNotIn("/system/bin/sh", rc)
+        self.assertIn("mkdir /dev/pc-espeak-voices 0700 root root", rc)
+        contexts = (DEVICE / "sepolicy/private/file_contexts").read_text()
+        self.assertIn("/(system_ext|system/system_ext)/bin/pc-espeak-voices\\.sh u:object_r:pc_espeak_seed_exec:s0", contexts)
+        self.assertIn("/dev/pc-espeak-voices(/.*)? u:object_r:pc_espeak_seed_lock_file:s0", contexts)
+
+    def test_installed_in_system_ext(self):
+        mk = (self.A11Y / "a11y.mk").read_text()
+        self.assertIn("a11y/pc-espeak-voices.sh:$(TARGET_COPY_OUT_SYSTEM_EXT)/bin/pc-espeak-voices.sh", mk)
+
+    def test_owner_given_last(self):
+        # The domain has chown and dac_override but no fowner: mode and label while the files are still root's.
+        script = (self.A11Y / "pc-espeak-voices.sh").read_text()
+        self.assertTrue(script.startswith("#!/system/bin/sh\n"))
+        body = script.split("giveToApp() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(body.index("chmod 700"), body.index("chcon -R"))
+        self.assertLess(body.index("chcon -R"), body.index("chown -R"))
+        self.assertNotIn('rm -rf "$LOCKS"\n', script)
+
+
 if __name__ == "__main__":
     unittest.main()
 

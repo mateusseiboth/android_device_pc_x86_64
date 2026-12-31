@@ -33,3 +33,7 @@
 
 # The clock while the sleep trace is on (pc_pm_trace_clock.te).
 /(system_ext|system/system_ext)/bin/pc-pm-trace-clock\.sh u:object_r:pc_pm_trace_clock_exec:s0
+
+# eSpeak NG's voice data copied into each user's app folder (a11y/pc-espeak-voices.sh, pc_espeak_seed.te).
+/(system_ext|system/system_ext)/bin/pc-espeak-voices\.sh u:object_r:pc_espeak_seed_exec:s0
+/dev/pc-espeak-voices(/.*)? u:object_r:pc_espeak_seed_lock_file:s0

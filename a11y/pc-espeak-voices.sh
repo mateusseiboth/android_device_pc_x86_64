@@ -2,6 +2,8 @@
 # eSpeak NG's voice data for every person, user 0 (the login screen) included. Started by init (pc-espeak-voices.rc)
 # as root, so it needs no activity: the engine's own unpacking is its DownloadVoiceData screen, and Android does not
 # start activities in the headless system user (its TtsService asked for the screen there and crashed at every boot).
+# It runs in its own SELinux domain, pc_espeak_seed (sepolicy/private/pc_espeak_seed.te), which may write any app's
+# data (app_data_file is one type for every app): keep this script small and doing only the copy.
 #
 # The engine reads <its device protected storage>/app_voices/espeak-ng-data and wants the version file in it to equal
 # its data version (what fetch_a11y.sh put in espeak-ng-data.version). This copies the folder from
@@ -42,13 +44,15 @@ hasCurrentData() {
     done
 }
 
-# Ownership, label and mode of what init made inside the app's folder: the app's, as if it had made it.
+# Ownership, label and mode of what this made inside the app's folder: the app's, as if it had made it. Modes and
+# label first, while the files are still root's (on the app's files that would take CAP_FOWNER, which the domain does
+# not have), the owner last.
 giveToApp() { # app folder, path
     local uid gid ctx
     uid=$(stat -c %u "$1") && gid=$(stat -c %g "$1") && ctx=$(stat -c %C "$1") || return 1
-    chown -R "$uid:$gid" "$2" || return 1
+    find "$2" -type d -exec chmod 700 {} + && find "$2" -type f -exec chmod 600 {} + || return 1
     hasLabels && { chcon -R "$ctx" "$2" || return 1; }
-    find "$2" -type d -exec chmod 700 {} + && find "$2" -type f -exec chmod 600 {} +
+    chown -R "$uid:$gid" "$2"
 }
 
 unpack() { # app folder
@@ -94,7 +98,8 @@ waitFor() { # path, seconds
 main() {
     [ -s "$ASSETS/espeak-ng-data.tar" ] && [ -s "$ASSETS/espeak-ng-data.version" ] || exit 0
     waitFor "$USER_DE" 120 || exit 0
-    rm -rf "$LOCKS"
+    # The folder is init's (pc-espeak-voices.rc); only what is in it is this run's.
+    rm -rf "$LOCKS"/*
     # Each user's folder that is already there: its app folder is ready now or soon. One that appears later (a first
     # boot, a new person) is seen by the watches.
     local watches="$USER_DE:n" dir
