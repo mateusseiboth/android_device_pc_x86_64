@@ -753,8 +753,9 @@ PRODUCT_PACKAGES += Recorder
 
 # What differs between the editions in one system image (editions/): the image editor and the file manager's
 # quick viewer are PcViewer on microG and Google's Viewer on the Google apps edition, through two pairs of
-# overlays in /system/overlay switched by its config.xml (the Google apps edition puts
-# overlay-config-google.xml there, addons/make_addon.py). pc-google-apps.xml adds the defaults
+# overlays in /system/overlay switched by its config.xml: config.xml merges edition.xml, which names the list of one
+# edition, edition-microg.xml or edition-google.xml; the google-apps add-on lays its own edition.xml over the system's
+# (addons/make_addon.py), so the lists stay the system's on any build (#687). pc-google-apps.xml adds the defaults
 # Googlebook's own preferred-apps file leaves to a choice; it sets nothing where Google's apps are missing.
 # PcPreferredApps applies the preferred-apps files to people set up before an update brought them, where
 # Android would otherwise ask which app to use.
@@ -768,6 +769,9 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/editions/overlay-config.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/config.xml \
+    device/pc/pc_x86_64/editions/overlay-edition.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition.xml \
+    device/pc/pc_x86_64/editions/overlay-config-microg.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition-microg.xml \
+    device/pc/pc_x86_64/editions/overlay-config-google.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition-google.xml \
     device/pc/pc_x86_64/editions/preferred-apps-pc-google.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/preferred-apps/pc-google-apps.xml
 
 # Ad blocking (packages/apps/PcAdBlock: block lists the person adds, hosts file bound over /system/etc/hosts)
@@ -786,9 +790,10 @@ PRODUCT_PACKAGES += \
 # Smart pointer (packages/apps/PcSmartPointer): shake the pointer or press Meta+G and act on what is under it (copy,
 # search, translate, share, save, an optional assistant). Off until switched on in the Mouse and the Touchpad
 # settings. The pointer is microG edition only: its overlay makes it the contextual search app
-# (editions/overlay-config.xml); in the Google apps edition the app hides its pointer settings for Google's Magic
+# (editions/overlay-config-microg.xml); in the Google apps edition the app hides its pointer settings for Google's Magic
 # Pointer. Its area tool (Meta+Shift+S or a Quick Settings tile, #732) works in both editions.
-# Both overlay-config files name the overlay, so it is built for both editions.
+# Both edition lists (overlay-config-microg.xml, overlay-config-google.xml) name the overlay, so it is built for both
+# editions.
 PRODUCT_PACKAGES += \
     PcSmartPointer \
     PcSmartPointerFrameworkOverlay

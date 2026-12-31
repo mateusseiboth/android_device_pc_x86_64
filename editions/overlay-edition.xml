@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system_ext/overlay/config/edition.xml of the system: the microG edition's overlays (overlay-config.xml). The
+     google-apps add-on lays overlay-edition-google.xml over this file. -->
+<config>
+    <merge path="edition-microg.xml" />
+</config>

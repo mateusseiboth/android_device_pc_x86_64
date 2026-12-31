@@ -157,16 +157,24 @@ GOOGLEBOOK_APPS = {
 # applies them when a person is set up, PcPreferredApps (editions/) to the people set up before.
 GOOGLEBOOK_DEFAULTS = _same_path("product/etc/preferred-apps/google-desktop.xml")
 
-# Files of this tree that the Google apps edition puts in place of the microG edition's: (path in the device
-# tree, path in the add-on). The overlay config turns Google's Viewer on as the image editor and the quick
-# viewer instead of PcViewer (editions/).
+# Files of this tree that the Google apps edition adds: (path in the device tree, path in the add-on). edition.xml
+# makes the system's overlay config merge the system's own list of the Google apps edition (edition-google.xml: Google's
+# Viewer as the image editor and the quick viewer instead of PcViewer, TalkBack, editions/overlay-config.xml). It names
+# no overlay itself. The add-on once carried the whole config.xml of the build it was made for, and over another build
+# that file named an overlay the system did not have, which stopped zygote at every start (#687). No file here may
+# replace one the system has, except edition.xml (SYSTEM_FILES_REPLACED).
 EDITION_FILES = [
-    ("editions/overlay-config-google.xml", "system/system_ext/overlay/config/config.xml"),
+    ("editions/overlay-edition-google.xml", "system/system_ext/overlay/config/edition.xml"),
     ("editions/privapp-permissions-pc-deskclock.xml",
      "system/product/etc/permissions/privapp-permissions-pc-deskclock.xml"),
     ("editions/privapp-permissions-pc-gboard.xml",
      "system/product/etc/permissions/privapp-permissions-pc-gboard.xml"),
 ]
+
+# The only files of the system an add-on lays its own over, whatever build it was made for: their text in the add-on
+# names nothing that changes from one build to the next. pc-init leaves out an installed add-on that replaces any other
+# file of a system it was not made for (initrd/pc_init.c is_foreign_layer).
+SYSTEM_FILES_REPLACED = ("system/system_ext/overlay/config/edition.xml",)
 
 # Google's Android System WebView (com.google.android.webview, #584), as on a Googlebook: one APK with its x86_64
 # libraries, signed by Google (the Play Store or the Aurora Store update it). The Googlebook's is the standalone

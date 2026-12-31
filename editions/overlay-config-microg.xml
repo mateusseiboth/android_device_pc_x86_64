@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system_ext/overlay/config/edition-microg.xml: the microG edition's overlays (overlay-config.xml). PcViewer is the
+     image editor and the quick viewer. BackTalk is the accessibility shortcut's target. Smart pointer is the
+     contextual search app. Same overlays as overlay-config-google.xml, with the other ones on. -->
+<config>
+    <overlay package="org.lineageos.pc.overlay.viewer.framework" enabled="true" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.viewer.documentsui" enabled="true" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.googleviewer.framework" enabled="false" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.googleviewer.documentsui" enabled="false" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.backtalk.framework" enabled="true" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.talkback.framework" enabled="false" mutable="false" />
+    <overlay package="org.lineageos.pc.overlay.smartpointer.framework" enabled="true" mutable="false" />
+</config>
