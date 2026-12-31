@@ -1,2 +1,11 @@
 # The EFI variables (public/file.te).
 genfscon efivarfs / u:object_r:pc_efivarfs:s0
+# The i8042 ports' bind_mode and drvctl, which pc-tablet.sh writes on a Surface Go (pc_framework_script.te).
+genfscon sysfs /devices/platform/i8042/serio0/bind_mode u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio0/drvctl u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio1/bind_mode u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio1/drvctl u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio2/bind_mode u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio2/drvctl u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio3/bind_mode u:object_r:pc_sysfs_serio_control:s0
+genfscon sysfs /devices/platform/i8042/serio3/drvctl u:object_r:pc_sysfs_serio_control:s0

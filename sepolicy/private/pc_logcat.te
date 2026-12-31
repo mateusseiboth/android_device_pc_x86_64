@@ -3,12 +3,14 @@
 # enforcing; AOSP's logpersist may only write /data/misc/logd, so they get this domain (seclabel on logcat).
 type pc_logcat, domain, coredomain;
 
-allow init pc_logcat:process { transition rlimitinh siginh noatsecure };
+# No noatsecure: init may not pass a program LD_PRELOAD and the like (init.te neverallow).
+allow init pc_logcat:process { transition rlimitinh siginh };
 allow pc_logcat logcat_exec:file { entrypoint rx_file_perms };
 allow pc_logcat init:fd use;
 
 read_logd(pc_logcat)
 get_prop(pc_logcat, logd_prop)
-read_runtime_log_tags(pc_logcat)
+# The events buffer's tag names come from /system/etc/event-log-tags (every domain reads it); /dev/event-log-tags, the
+# tags added at run time, is logd's and a few AOSP domains' alone (logd.te neverallow).
 allow pc_logcat pc_logs_file:dir rw_dir_perms;
 allow pc_logcat pc_logs_file:file create_file_perms;

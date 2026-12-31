@@ -36,3 +36,9 @@ type pc_install_file, file_type;
 # /dev/kfd, AMD's compute device (ROCm), given to Linux containers by pc-containerd (PcTerminal). Without a label of its
 # own it is "device", which no domain may open (domain.te neverallow).
 type pc_kfd_device, dev_type;
+
+# ksmbd-tools (/vendor/bin/ksmbd.tools, built by aospext), the SMB file server's user space, which pc-sharesd (PcFiles,
+# platform) runs in its own domain: a vendor file a coredomain may not run unless it has a type of its own
+# (domain.te keeps every coredomain from vendor_file) and the domain is system_executes_vendor_violators. Its GLib,
+# libintl, libpcre2 and libnl are same_process_hal_file (vendor/file_contexts) for the same reason.
+type pc_ksmbd_exec, vendor_file_type, file_type;

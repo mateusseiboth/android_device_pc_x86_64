@@ -24,6 +24,8 @@ allow system_server pc_firmware_download:fd use;
 allow system_server pc_firmware_download:fifo_file { write getattr };
 
 # Which PC and which devices: DMI, USB and PCI IDs, the ISH's clients.
+# Plain sysfs is the system/sepolicy exception pc_hardware_sysfs_reader (Treble keeps coredomains from it).
+typeattribute pc_firmware_download pc_hardware_sysfs_reader;
 r_dir_file(pc_firmware_download, sysfs)
 r_dir_file(pc_firmware_download, sysfs_usb)
 r_dir_file(pc_firmware_download, sysfs_gpu)

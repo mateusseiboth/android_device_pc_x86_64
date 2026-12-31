@@ -1,0 +1,3 @@
+# Our boot scripts' shared rules (pc_boot_script.te). Declared here because the build reads every folder's
+# attributes file before any .te file, and pc_audio_setup.te sorts before pc_boot_script.te.
+attribute pc_boot_script;

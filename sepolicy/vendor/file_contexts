@@ -142,3 +142,10 @@
 /dev/tpm(rm)?[0-9]+                       u:object_r:pc_tpm_device:s0
 /dev/cpu/[0-9]+/msr                       u:object_r:pc_msr_device:s0
 /dev/kfd u:object_r:pc_kfd_device:s0
+
+# ksmbd-tools and its libraries, run by pc-sharesd (PcFiles, platform; public/file.te).
+/(vendor|system/vendor)/bin/ksmbd\.tools u:object_r:pc_ksmbd_exec:s0
+/(vendor|system/vendor)/lib(64)?/libglib-2\.0\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libintl\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libpcre2\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libnl\.so u:object_r:same_process_hal_file:s0

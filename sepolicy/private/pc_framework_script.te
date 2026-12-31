@@ -14,10 +14,14 @@ binder_call(pc_framework_script, system_server)
 allow pc_framework_script { settings_service activity_service package_service user_service }:service_manager find;
 # The users (/data/system/users/N), the PC's model and chassis, the disk under /data (rotational).
 allow pc_framework_script system_data_file:dir r_dir_perms;
+# Plain sysfs is the system/sepolicy exception pc_hardware_sysfs_reader (Treble keeps coredomains from it), reading only.
+typeattribute pc_framework_script pc_hardware_sysfs_reader;
 r_dir_file(pc_framework_script, sysfs)
 r_dir_file(pc_framework_script, sysfs_devices_block)
-# The Surface Go's phantom PS/2 keyboard port released (bind_mode, drvctl).
-allow pc_framework_script sysfs:file w_file_perms;
+# The Surface Go's phantom PS/2 keyboard port released: bind_mode and drvctl of the i8042 ports, labeled in
+# genfs_contexts so that nothing else in sysfs is written.
+type pc_sysfs_serio_control, fs_type, sysfs_type;
+allow pc_framework_script pc_sysfs_serio_control:file rw_file_perms;
 # cmd hands system_server its output pipe.
 allow system_server pc_framework_script:fifo_file { read write getattr };
 allow system_server pc_framework_script:fd use;
