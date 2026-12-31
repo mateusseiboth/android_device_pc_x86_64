@@ -337,10 +337,14 @@ def build_signed_grubs(keys, shim, tree, work, uuid):
 
 # ---- 32-bit UEFI ------------------------------------------------------------------------------------
 
-def require_ia32_grub(lib=IA32_GRUB_LIB):
-    """Checked before anything is built, so a builder without the modules stops in the first second."""
-    if not (lib / 'linux.mod').is_file():
-        raise SystemExit(f'missing {lib}: the GRUB for 32-bit UEFI needs it (dnf install grub2-efi-ia32-modules)')
+def has_ia32_grub(lib=IA32_GRUB_LIB):
+    """A builder without the i386-efi modules still makes the ISO, without BOOTIA32.EFI and grubia32.efi, and says so
+    loudly: 32-bit UEFI tablets then don't see the stick, every other PC is unchanged."""
+    if (lib / 'linux.mod').is_file():
+        return True
+    print(f'WARNING: missing {lib}, this ISO has no GRUB for 32-bit UEFI (dnf install grub2-efi-ia32-modules)',
+          file=sys.stderr)
+    return False
 
 
 def build_ia32_grubs(tree, work, uuid):
@@ -358,7 +362,7 @@ def build_ia32_grubs(tree, work, uuid):
 
 
 def build_esp_image(sources, image):
-    files = [(dest, sources[role]) for dest, role in ISO_ESP_FILES]
+    files = [(dest, sources[role]) for dest, role in ISO_ESP_FILES if role in sources]
     size = esp_image_bytes([src.stat().st_size for _, src in files])
     for command in esp_image_commands(image, size, files):
         subprocess.run(command, check=True, capture_output=True)
@@ -367,16 +371,18 @@ def build_esp_image(sources, image):
 def copy_esp_files(sources, tree):
     """The EFI partition's files in the ISO itself too: Rufus's ISO mode copies files, not efi.img."""
     for dest, role in ISO_ESP_FILES:
+        if role not in sources:
+            continue
         (tree / dest).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(sources[role], tree / dest)
 
 
-def build_secure_boot(keys, shim, tree, work, uuid):
+def build_secure_boot(keys, shim, tree, work, uuid, ia32=True):
     """Signed GRUBs, shim, MokManager, the builder's key and its help in the live folder, in efi.img and in
     the ISO's own EFI folder, and beside them the unsigned GRUBs for 32-bit UEFI."""
     sources = {**shim, 'der': keys['der'], 'help': work / HELP_NAME,
                'iso_grub': build_signed_grubs(keys, shim['shim'], tree, work, uuid),
-               'iso_grub_ia32': build_ia32_grubs(tree, work, uuid)}
+               **({'iso_grub_ia32': build_ia32_grubs(tree, work, uuid)} if ia32 else {})}
     sources['help'].write_text(HELP_TEXT)
     for name, role in LIVE_FOLDER_FILES:
         shutil.copy(sources[role], tree / FOLDER / name)
@@ -545,7 +551,7 @@ def main():
     a = ap.parse_args()
     keys = require_keys(os.environ, TOP)
     shim = require_shim(os.environ, TOP)
-    require_ia32_grub()
+    ia32 = has_ia32_grub()
     for need in (a.kernel, a.system):
         if not need.exists():
             raise SystemExit(f'missing {need}')
@@ -564,7 +570,7 @@ def main():
         build_initrd(tree / FOLDER / 'initrd.img', work)
         os.link(a.system, tree / FOLDER / 'system.img')
         (tree / live_id_file(FOLDER)).write_text(LIVE_ID + '\n')
-        build_secure_boot(keys, shim, tree, work, iso_uuid(stamp))
+        build_secure_boot(keys, shim, tree, work, iso_uuid(stamp), ia32)
         build_bios_grub(tree / FOLDER / BIOS_GRUB_DIR, work)
         build_bios_eltorito(tree)
         (tree / 'boot/grub/grub.cfg').write_text(grub_cfg(FOLDER))
