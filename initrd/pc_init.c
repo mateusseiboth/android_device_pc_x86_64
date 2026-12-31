@@ -1365,6 +1365,106 @@ static void drop_foreign_stick_addons(struct plan *p)
 	}
 }
 
+/* An installed add-on (addons/) made for another build that replaces files of this system is left out too. Its files
+ * belong to the build it was made for: the google-apps add-on of 20261230-1648 brought that build's
+ * /system_ext/overlay/config/config.xml, which names an overlay the 20261228-1403 system does not have, and zygote
+ * died at every start (#687); an update that kept the add-on of the build before can stop the system the same way
+ * (#735). An add-on that only adds files (gemini, chrome, webview, and google-apps since it carries its own overlay
+ * config fragment) goes in over any build, and so does one that names no build. The add-on's build is in the
+ * manifest it leaves in the system (make_addon.py MARKS). */
+#define ADDON_MARKS "/system/product/etc/pc-addons"
+
+/* The "build" the add-on mounted at layer names in its mark; empty when it has no mark or names none. */
+static void read_layer_build(const char *layer, char *out, size_t len)
+{
+	static char json[4096];
+	char dir[PATH_MAX];
+	out[0] = 0;
+	snprintf(dir, sizeof dir, "%s" ADDON_MARKS, layer);
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && !out[0] && (e = readdir(d));) {
+		char path[PATH_MAX * 2];
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof path, "%s/%s/addon.json", dir, e->d_name);
+		read_file(path, json, sizeof json);
+		find_json_build(json, out, len);
+	}
+	if (d)
+		closedir(d);
+}
+
+/* The files of the system an add-on may lay its own over on any build (make_addon.py SYSTEM_FILES_REPLACED): the
+ * google-apps add-on's edition.xml only merges edition-google.xml, the list each system ships for itself. */
+static const char *const REPLACEABLE_FILES[] = { "/system/system_ext/overlay/config/edition.xml" };
+
+static int is_replaceable(const char *file)
+{
+	for (size_t i = 0; i < sizeof REPLACEABLE_FILES / sizeof *REPLACEABLE_FILES; i++)
+		if (!strcmp(file, REPLACEABLE_FILES[i]))
+			return 1;
+	return 0;
+}
+
+/* nftw takes no context: the layer being walked, and the first of its files the system also has. */
+static const char *walked_layer;
+static char replaced_file[PATH_MAX];
+
+static int find_replaced_entry(const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	char in_system[PATH_MAX * 2];
+	const char *file = path + strlen(walked_layer);
+	(void)ftw;
+	/* Folders merge and whiteouts (character devices 0:0) only hide: neither replaces a file of the system. */
+	if (flag != FTW_F || !S_ISREG(st->st_mode) || is_replaceable(file))
+		return 0;
+	snprintf(in_system, sizeof in_system, "%s%s", SYSTEM_MOUNT, file);
+	if (!is_file(in_system))
+		return 0;
+	snprintf(replaced_file, sizeof replaced_file, "%s", file);
+	return 1;
+}
+
+static int has_replaced_files(const char *layer)
+{
+	walked_layer = layer;
+	replaced_file[0] = 0;
+	return nftw(layer, find_replaced_entry, 16, FTW_PHYS) == 1;
+}
+
+/* The add-ons left out at this start for being made for another build, by name, comma separated: Android reads them
+ * as ro.pc.addons.left_out (write_ramdisk_props) and the System updates app offers the ones made for this build. */
+static char left_out_addons[256];
+
+static void note_left_out(const char *layer)
+{
+	char name[NAME_MAX + 1] = "";
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof dir, "%s" ADDON_MARKS, layer);
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && !name[0] && (e = readdir(d));)
+		if (e->d_name[0] != '.')
+			snprintf(name, sizeof name, "%s", e->d_name);
+	if (d)
+		closedir(d);
+	size_t used = strlen(left_out_addons);
+	if (name[0] && used + strlen(name) + 2 < sizeof left_out_addons)
+		snprintf(left_out_addons + used, sizeof left_out_addons - used, "%s%s", used ? "," : "", name);
+}
+
+/* True when the installed add-on file, mounted at layer, must stay out of this system (see ADDON_MARKS). */
+static int is_foreign_layer(const char *file, const char *layer, const char *system_build)
+{
+	char build[32];
+	read_layer_build(layer, build, sizeof build);
+	if (!system_build[0] || !build[0] || !strcmp(build, system_build) || !has_replaced_files(layer))
+		return 0;
+	say("%s left out: made for build %s, this system is %s, and it replaces %s", file, build, system_build,
+	    replaced_file);
+	note_left_out(layer);
+	return 1;
+}
+
 /* A layer's file: relative to the plan's root, or an absolute path (the live stick's add-on zips). */
 static void build_layer_path(const struct plan *p, int i, char *out, size_t len)
 {
@@ -1402,6 +1502,8 @@ static int mount_root(struct plan *p)
 		return -1;
 	drop_foreign_patches(p);
 	drop_foreign_stick_addons(p);
+	char system_build[32];
+	read_mounted_system_build(system_build, sizeof system_build);
 	/* The patches go in all together or not at all; an add-on that does not mount is left out alone. */
 	int mounted = 0;
 	for (int i = 0; i < p->addon_count; i++) {
@@ -1416,6 +1518,12 @@ static int mount_root(struct plan *p)
 				mounted = 0;
 				i = p->patch_count - 1;
 			}
+			continue;
+		}
+		/* An installed add-on (a whole image after the patches) made for another build; the stick's were checked
+		 * above, by their addon.json. */
+		if (i >= p->patch_count && !p->slices[i].size && is_foreign_layer(p->addons[i], target, system_build)) {
+			umount(target);
 			continue;
 		}
 		if (i != mounted) {
@@ -1452,6 +1560,8 @@ static int mount_root(struct plan *p)
 /* In the same file, ro.pc.ksu=1 when KernelSU was loaded: Settings then hides the Root access of pc_rootd, as the
  * KernelSU manager grants root on that start. */
 #define KSU_PROP_KEY "ro.pc.ksu"
+/* And the installed add-ons left out for being made for another build (left_out_addons, is_foreign_layer). */
+#define LEFT_OUT_PROP_KEY "ro.pc.addons.left_out"
 
 /* "pc-layers/<count>/<hash of each layer's path, size and time>", empty without layers. */
 static void describe_layers(const struct plan *p, char *out, size_t len)
@@ -1474,14 +1584,15 @@ static void describe_layers(const struct plan *p, char *out, size_t len)
 /* Run inside the Android root, after the first stage mounted /second_stage_resources. */
 static void write_ramdisk_props(const char *layers, int ksu)
 {
-	if (!layers[0] && !ksu)
+	if (!layers[0] && !ksu && !left_out_addons[0])
 		return;
 	mkdir("/second_stage_resources/system", 0755);
 	mkdir("/second_stage_resources/system/etc", 0755);
 	mkdir(LAYERS_PROP_DIR, 0755);
 	int fd = open(LAYERS_PROP_DIR "/build.prop", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0 || (layers[0] && dprintf(fd, "%s=%s\n", LAYERS_PROP_KEY, layers) < 0) ||
-	    (ksu && dprintf(fd, "%s=1\n", KSU_PROP_KEY) < 0))
+	    (ksu && dprintf(fd, "%s=1\n", KSU_PROP_KEY) < 0) ||
+	    (left_out_addons[0] && dprintf(fd, "%s=%s\n", LEFT_OUT_PROP_KEY, left_out_addons) < 0))
 		say("cannot write %s/build.prop: %s", LAYERS_PROP_DIR, strerror(errno));
 	if (fd >= 0)
 		close(fd);
