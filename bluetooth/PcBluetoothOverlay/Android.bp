@@ -1,0 +1,8 @@
+// Bluetooth speaker mode (#612): the A2DP sink takes audio focus by itself when the phone starts playing.
+// AOSP leaves a2dp_sink_automatically_request_audio_focus off (only cars and TVs take it), and then
+// AvrcpControllerStateMachine answers every "playing" from the phone with an AVRCP pause, and the native
+// sink drops the audio it receives because focus was never granted: music paused by itself and was silent.
+runtime_resource_overlay {
+    name: "PcBluetoothOverlay",
+    vendor: true,
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bluetooth speaker mode (#612): request audio focus when the source starts a stream or reports
+         playing, so the sound plays on the PC instead of AVRCP Controller pausing the phone. Only the A2DP
+         sink and AVRCP Controller read it, and they run only while the mode is on. -->
+    <bool name="a2dp_sink_automatically_request_audio_focus">true</bool>
+</resources>
