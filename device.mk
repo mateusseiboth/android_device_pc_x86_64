@@ -50,6 +50,15 @@ PRODUCT_PACKAGES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.egl=mesa
 
+# The compiled shaders an app keeps between runs: Mesa (radeonsi, iris, ANGLE) stores them through Android's EGL
+# blob cache, which without these is one file of 2 MB with 64 KB at most per shader. A game's shaders outgrow it
+# at once, so they were compiled again on every run, and Call of Duty Mobile stuttered in its lobby and menus each
+# time a new effect showed (#665; ANGLE logs "EGL blobcache multifile is not enabled"). The multifile cache keeps
+# one file per shader, up to 8 MB each, here up to 128 MB per app in its code_cache folder.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.egl.blobcache.multifile=true \
+    ro.egl.blobcache.multifile_limit=134217728
+
 # Without a 3D GPU every process that draws runs llvmpipe, which compiles shaders to code in memory and
 # executes it (execmem). Apps and zygote may already; this lets system_server do it too, and
 # sepolicy/private/surfaceflinger.te and bootanim.te let SurfaceFlinger and the boot animation (#358).
