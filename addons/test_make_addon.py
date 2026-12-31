@@ -6,8 +6,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from make_addon import (GOOGLE_FILES, GAPPS_HIDDEN, MICROG_PATHS, addon_manifest, build_image, google_entries,
-                        none_entries)
+import xml.etree.ElementTree as ET
+
+from make_addon import (DEVICE, EDITION_FILES, GOOGLE_FILES, GAPPS_HIDDEN, MICROG_PATHS, addon_manifest, build_image,
+                        google_apps_entries, google_entries, none_entries)
 
 TOOLS = all(shutil.which(tool) for tool in ("mke2fs", "debugfs"))
 
@@ -53,6 +55,26 @@ class EntriesTest(unittest.TestCase):
     def test_google_needs_every_file_of_the_reference(self):
         with self.assertRaises(FileNotFoundError):
             google_entries(Path(tempfile.mkdtemp()))
+
+    def test_google_apps_declares_the_recorder_feature_without_a_pixel_claim(self):
+        # Google's Recorder starts only on a device with com.google.android.desktop.recorder (or a Pixel) (#777). The
+        # add-on declares it, not the system, so the microG edition claims no Google feature.
+        reference = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, reference)
+        for source, _ in GOOGLE_FILES:
+            (reference / source).parent.mkdir(parents=True, exist_ok=True)
+            (reference / source).write_bytes(b"x")
+        files, _ = google_apps_entries(reference)
+        sources = {dest: src for src, dest in files}
+        self.assertIn("system/product/etc/sysconfig/pc-google-apps.xml", sources)
+        features = [e.get("name") for e in ET.parse(sources["system/product/etc/sysconfig/pc-google-apps.xml"])
+                    .getroot().iter("feature")]
+        self.assertIn("com.google.android.desktop.recorder", features)
+        self.assertFalse([name for name in features if "PIXEL" in name])
+
+    def test_edition_files_are_new_files_of_this_tree(self):
+        for source, _ in EDITION_FILES:
+            self.assertTrue((DEVICE / source).is_file(), source)
 
     def test_microg_packages_are_all_hidden(self):
         # The same package names as Google's: GmsCore, the Play Store stub and GSF's proxy.

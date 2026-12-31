@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /product/etc/sysconfig/pc-google-apps.xml of the google-apps add-on (addons/make_addon.py EDITION_FILES): the
+     features the Googlebook's own apps look for that its features.xml declares and the system does not. Only the
+     add-on brings this file, so the microG edition declares none of them. The Googlebook's PIXEL_*_EXPERIENCE
+     features stay out: they are Pixel claims that turn on Pixel phone paths in other Google apps.
+     com.google.desktop.gms is in every system (rootdir/pc-desktop-gms.xml) and the Gemini features come with the
+     gemini add-on (editions/pc-gemini.xml). -->
+<config>
+    <!-- Google's Recorder (com.google.android.apps.recorder) refuses to start without this or
+         PIXEL_2017_EXPERIENCE (#777). On a Googlebook it also turns on Recorder's desktop behaviour. -->
+    <feature name="com.google.android.desktop.recorder" />
+</config>

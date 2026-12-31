@@ -169,6 +169,8 @@ EDITION_FILES = [
      "system/product/etc/permissions/privapp-permissions-pc-deskclock.xml"),
     ("editions/privapp-permissions-pc-gboard.xml",
      "system/product/etc/permissions/privapp-permissions-pc-gboard.xml"),
+    # The Googlebook app features the system leaves to the add-on: Recorder's (#777).
+    ("editions/pc-google-apps.xml", "system/product/etc/sysconfig/pc-google-apps.xml"),
 ]
 
 # The only files of the system an add-on lays its own over, whatever build it was made for: their text in the add-on
