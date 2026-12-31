@@ -35,4 +35,5 @@ dontaudit system_app {
   system_suspend_control_internal_service
   tracingproxy_service
 }:service_manager find;
-dontaudit system_app { hal_audio_default hal_authsecret_default hal_camera_default }:binder call;
+# The HAL processes by their public attributes: their own types are vendor policy.
+dontaudit system_app { hal_audio_server hal_authsecret_server hal_camera_server }:binder call;

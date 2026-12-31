@@ -43,6 +43,7 @@ allow pc_firmware_download pc_firmware_download_tmp_file:dir create_dir_perms;
 allow pc_firmware_download pc_firmware_download_tmp_file:file create_file_perms;
 
 set_prop(pc_firmware_download, pc_firmware_prop)
-get_prop(pc_firmware_download, vendor_pc_firmware_prop)
+# vendor.pc.fw.* of the vendor half (pc_firmware): a vendor type, granted in vendor/pc_firmware.te to this attribute.
+typeattribute pc_firmware_download pc_vendor_firmware_prop_reader;
 # Unique values for the ready and asked properties (/proc/uptime).
 allow pc_firmware_download proc_uptime:file r_file_perms;

@@ -29,6 +29,7 @@ allow pc_firmware pc_firmware_dev_file:file create_file_perms;
 
 set_prop(pc_firmware, vendor_pc_bind_prop)
 set_prop(pc_firmware, vendor_pc_firmware_prop)
+get_prop(pc_vendor_firmware_prop_reader, vendor_pc_firmware_prop)
 set_prop(pc_firmware, vendor_pc_facetimehd_prop)
 set_prop(pc_firmware, vendor_pc_xone_prop)
 # Unique values for the asked property (/proc/uptime).

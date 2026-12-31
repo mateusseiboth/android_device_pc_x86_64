@@ -43,3 +43,7 @@ system_restricted_prop(pc_firmware_prop)
 # (rootdir/, pc_radio_switch.te) once Wi-Fi is off, read by vendor_init (init.pc.rc stops wpa_supplicant and runs
 # pc-radios.sh reset-supplicant).
 system_restricted_prop(pc_radio_switch_prop)
+
+# pc_firmware_download (platform) reads vendor_pc_firmware_prop (vendor.pc.fw.*, set by the vendor half pc_firmware):
+# vendor policy grants it to this attribute, as platform policy cannot name a vendor type.
+attribute pc_vendor_firmware_prop_reader;
