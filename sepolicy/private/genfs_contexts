@@ -9,3 +9,6 @@ genfscon sysfs /devices/platform/i8042/serio2/bind_mode u:object_r:pc_sysfs_seri
 genfscon sysfs /devices/platform/i8042/serio2/drvctl u:object_r:pc_sysfs_serio_control:s0
 genfscon sysfs /devices/platform/i8042/serio3/bind_mode u:object_r:pc_sysfs_serio_control:s0
 genfscon sysfs /devices/platform/i8042/serio3/drvctl u:object_r:pc_sysfs_serio_control:s0
+# Kernel knobs pc-platform.rc writes from init: types init may write (AOSP has no label for them).
+genfscon proc /sys/kernel/sched_autogroup_enabled u:object_r:proc_sched:s0
+genfscon proc /sys/kernel/nmi_watchdog u:object_r:proc_panic:s0

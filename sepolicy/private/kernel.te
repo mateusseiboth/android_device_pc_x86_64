@@ -44,3 +44,19 @@ allow kernel gpu_device:chr_file { create setattr unlink };
 # their kernel stacks need ptrace, which AOSP forbids on ueventd, so the SysRq w and l dumps after them carry those).
 allow kernel domain:dir r_dir_perms;
 allow kernel domain:file { open read getattr };
+
+# The relabel above was refused (enforcing VM, 2026-12-31): the initramfs' devtmpfs is "device" as a file system, and a
+# node may take a type only where that type may live. Without it pc-prepare kept reading /dev/kmsg, refused, in a loop
+# that filled the audit log until the rate limit dropped every other denial.
+allow { kmsg_device console_device tty_device gpu_device } device:filesystem associate;
+# pc-init's /dev/console from the initramfs itself (rootfs), written before devtmpfs is there.
+allow kernel rootfs:chr_file { getattr write append };
+
+# pc-modprobe.sh's interpreter: the kernel opens it with its own credentials (binfmt_script), before the transition to
+# pc_modprobe takes effect. It was /vendor/bin/sh, refused (a core domain may not execute the vendor shell), and no
+# driver could ask for a module (iwlmvm, HD Audio codecs); the script now starts with #!/system/bin/sh.
+allow kernel shell_exec:file { getattr open read execute map };
+# Firmware files are read with the kernel's credentials too (request_firmware): /vendor/firmware is vendor_file
+# (regulatory.db was refused in the VM; on a PC every GPU, Wi-Fi and Bluetooth firmware).
+allow kernel vendor_file:dir search;
+allow kernel vendor_file:file { getattr open read };

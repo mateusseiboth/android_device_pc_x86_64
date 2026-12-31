@@ -111,6 +111,10 @@ vendor.pc.gpu.nvidia_3d u:object_r:vendor_pc_gpu_prop:s0 exact bool
 # Mesa's NOUVEAU_USE_ZINK: false in device.mk, true when pc-drivers.sh applies Settings > System > Graphics > OpenGL through
 # Zink (/metadata/pc-zink) on a GPU that runs NVK.
 vendor.mesa.nouveau.use.zink u:object_r:vendor_mesa_prop:s0 exact bool
+# Every other Mesa option (os_get_option reads vendor.mesa.<name> for each debug variable it looks at) and minigbm's
+# debug switch: unset on our builds, read by every process that loads Mesa; without a label each read was a denial.
+vendor.mesa. u:object_r:vendor_mesa_prop:s0 prefix string
+vendor.minigbm. u:object_r:vendor_mesa_prop:s0 prefix string
 
 # Set by pc-opengles.sh (rootdir/): the OpenGL ES version of the GPU apps draw on (196608 for 3.0), for ro.opengles.version.
 vendor.pc.opengles.version u:object_r:vendor_pc_opengles_prop:s0 exact int

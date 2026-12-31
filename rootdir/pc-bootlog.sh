@@ -24,7 +24,10 @@ save_pstore() {
 	crashed="$dir/boot-2"
 	[ -d "$crashed" ] || crashed="$dir/boot-1"
 	mkdir -p "$crashed/pstore"
-	cp /sys/fs/pstore/* "$crashed/pstore/" && rm -f /sys/fs/pstore/*
+	# /sys/fs/pstore is 0550 system:log (init.rc): the log group (this script's, init.pc.rc) gets write while the
+	# saved records are deleted.
+	cp /sys/fs/pstore/* "$crashed/pstore/" && chmod g+w /sys/fs/pstore && rm -f /sys/fs/pstore/*
+	chmod g-w /sys/fs/pstore
 }
 
 # The firmware's ACPI tables that describe the devices, the DSDT and every SSDT (dynamic ones too, loaded at boot),

@@ -38,3 +38,5 @@ get_prop(hal_power_pc, pc_power_settings_prop)
 # battery_tuned and the originals are read back after a restart.
 get_prop(hal_power_pc, vendor_pc_power_prop)
 set_prop(hal_power_pc, vendor_pc_power_prop)
+# The GPUs' frequencies and classes (/sys/class/drm, PCI class files: sysfs_gpu), for the GPU part of the hints.
+r_dir_file(hal_power_pc, sysfs_gpu)

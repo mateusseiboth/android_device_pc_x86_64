@@ -8,7 +8,9 @@
 # The types and the kernel's transition are in public/file.te and private/kernel.te (rules on the platform's kernel domain).
 allow pc_modprobe kernel:fd use;
 
-allow pc_modprobe { vendor_shell_exec toolbox_exec }:file rx_file_perms;
+# The interpreter is /system/bin/sh: the kernel opens it with its own credentials before the transition, and a core
+# domain may not execute the vendor shell (domain.te neverallow).
+allow pc_modprobe { shell_exec vendor_shell_exec toolbox_exec }:file rx_file_perms;
 allow pc_modprobe { system_file vendor_file }:dir r_dir_perms;
 allow pc_modprobe { system_file vendor_file }:lnk_file r_file_perms;
 # modprobe: modules.dep/alias and the .ko files, /proc/modules, the module signing keyring.

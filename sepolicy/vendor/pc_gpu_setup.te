@@ -23,3 +23,5 @@ set_prop(pc_gpu_setup, vendor_pc_opengles_prop)
 get_prop(pc_gpu_setup, pc_gpu_settings_prop)
 # vgaswitcheroo (MacBooks with two GPUs) and nouveau's pstate are in debugfs, which the platform keeps from vendor
 # domains: those two steps stay off under enforcing (the scripts skip what they cannot read).
+# pc-gles-probe: the driver tries to become DRM master (CAP_SYS_ADMIN) and goes on without it, as pc-vulkan-probe.
+dontaudit pc_gpu_setup self:capability sys_admin;

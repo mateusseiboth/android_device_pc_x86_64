@@ -1,6 +1,8 @@
 # The software codecs' message queues: without ashmem they are memfds, which were plain tmpfs, and mediaswcodec, the app
 # and system_server were denied them. Their own type, as audioserver_tmpfs and system_server_tmpfs, for whoever plays.
-type mediaswcodec_tmpfs, file_type;
+# mlstrustedobject, as AOSP's audioserver_tmpfs: the apps that write them have their user's categories, the memfds have
+# none, and MLS refused the writes (".vorbis.decoder" in platform_app, enforcing VM).
+type mediaswcodec_tmpfs, file_type, mlstrustedobject;
 tmpfs_domain(mediaswcodec)
 allow { appdomain -isolated_app_all -sdk_sandbox_all system_server } mediaswcodec_tmpfs:file { read write getattr map };
 # The memfds the app and system_server hand to the codec.

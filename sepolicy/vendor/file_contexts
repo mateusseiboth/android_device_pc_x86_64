@@ -149,3 +149,5 @@
 /(vendor|system/vendor)/lib(64)?/libintl\.so u:object_r:same_process_hal_file:s0
 /(vendor|system/vendor)/lib(64)?/libpcre2\.so u:object_r:same_process_hal_file:s0
 /(vendor|system/vendor)/lib(64)?/libnl\.so u:object_r:same_process_hal_file:s0
+# The vendor's awk (one-true-awk, /vendor/bin/awk): the boot scripts run it like the vendor's toybox.
+/(vendor|system/vendor)/bin/awk u:object_r:vendor_toolbox_exec:s0

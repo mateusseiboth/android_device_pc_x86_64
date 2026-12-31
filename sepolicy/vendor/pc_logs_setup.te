@@ -9,10 +9,13 @@ allow pc_logs_setup metadata_file:dir rw_dir_perms;
 type_transition pc_logs_setup metadata_file:dir pc_logs_file "pc-logs";
 allow pc_logs_setup pc_logs_file:dir create_dir_perms;
 allow pc_logs_setup pc_logs_file:file create_file_perms;
-allow pc_logs_setup self:capability { chown fowner };
+allow pc_logs_setup self:capability { chown fowner fsetid };
+# fsetid: the setgid bit on folders of the system group, which root is not in (share_with_system).
 allow pc_logs_setup proc_random:dir search;
 allow pc_logs_setup proc_random:file r_file_perms;
 # /sys/fs/pstore (emptied once saved: that frees the EFI variables) and /sys/firmware/acpi/tables.
-allow pc_logs_setup pstorefs:dir rw_dir_perms;
+allow pc_logs_setup pstorefs:dir { rw_dir_perms setattr };
+# setattr: /sys/fs/pstore is 0550 system:log (init.rc); the script gives the log group write while it deletes what it
+# saved, and takes it back (the service runs with group log, init.pc.rc).
 allow pc_logs_setup pstorefs:file { r_file_perms unlink };
 typeattribute pc_logs_setup pc_acpi_tables_reader;

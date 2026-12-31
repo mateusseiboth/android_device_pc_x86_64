@@ -50,7 +50,8 @@ hasCurrentData() {
 giveToApp() { # app folder, path
     local uid gid ctx
     uid=$(stat -c %u "$1") && gid=$(stat -c %g "$1") && ctx=$(stat -c %C "$1") || return 1
-    find "$2" -type d -exec chmod 700 {} + && find "$2" -type f -exec chmod 600 {} + || return 1
+    # From inside the folder: toybox find opens the current directory, and the domain may not read / (init's cwd).
+    (cd "$2" && find . -type d -exec chmod 700 {} + && find . -type f -exec chmod 600 {} +) || return 1
     hasLabels && { chcon -R "$ctx" "$2" || return 1; }
     chown -R "$uid:$gid" "$2"
 }

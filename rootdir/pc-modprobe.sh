@@ -1,4 +1,4 @@
-#!/vendor/bin/sh
+#!/system/bin/sh
 # The kernel's helper (CONFIG_STATIC_USERMODEHELPER_PATH, CONFIG_MODPROBE_PATH). Android has no
 # /sbin/modprobe and loads drivers through ueventd; only modules that drivers or the kernel load by
 # name, which no uevent asks for, come here: Intel Wi-Fi's op modes (iwlmvm makes wlan0), Broadcom

@@ -15,3 +15,6 @@ allow pc_boot_script proc_cmdline:file r_file_perms;
 # The PC's model (/sys/class/dmi/id/*) and the devices' attributes, plain sysfs; PCI IDs are sysfs_gpu.
 r_dir_file(pc_boot_script, sysfs)
 r_dir_file(pc_boot_script, sysfs_gpu)
+# A program looked up on PATH that is a regular file in /system/bin (awk, before /vendor/bin's): the shell stats it and
+# goes on to the next folder. Treble keeps system files from vendor domains, so not granted, not logged.
+dontaudit pc_boot_script system_file:file getattr;
