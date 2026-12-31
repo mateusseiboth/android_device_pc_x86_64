@@ -35,6 +35,9 @@
   <!-- SELinux: narrow neverallow exceptions for our own service domains (containers, disks, installer) under enforcing. -->
   <remove-project name="LineageOS/android_system_sepolicy" />
   <project path="system/sepolicy" name="android_system_sepolicy" remote="pc" revision="lineage-24.0" />
+  <!-- webrtc: AVX2 only in the modules webrtc picks at run time; call recordings crashed the effect HAL on PCs without AVX2 (#749). -->
+  <remove-project name="platform/external/webrtc" />
+  <project path="external/webrtc" name="android_external_webrtc" remote="pc" revision="lineage-24.0" />
   <!-- ART: on x86_64 the heap and the low 4GB maps go above 2GB, leaving the MAP_32BIT range to the ARM translator (#119, #664). -->
   <remove-project name="LineageOS/android_art" />
   <project path="art" name="android_art" remote="pc" revision="lineage-24.0" groups="pdk" />
