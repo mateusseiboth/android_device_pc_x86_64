@@ -27,7 +27,8 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
 1. **Create a bootable USB**: write the ISO as a disk image (Rufus DD mode, balenaEtcher, `dd`), or copy the ISO
    onto a [Ventoy](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Installation-and-Setup#multiboot-sticks-ventoy)
    stick.
-2. **Boot live or install**: boot the stick (UEFI Secure Boot via shim + MOK and legacy BIOS are supported), try
+2. **Boot live or install**: boot the stick (UEFI Secure Boot via shim + MOK and legacy BIOS are supported; 32-bit
+   UEFI on a 64-bit PC, such as Bay Trail tablets, boots with Secure Boot off), try
    the live session (or a persistent live USB), and use the **Installer** app to install into a folder on an existing
    partition without repartitioning.
 3. **Dual boot & VMs**: see
@@ -147,7 +148,9 @@ repo sync
 device/pc/pc_x86_64/patches/apply.sh
 ```
 
-Then prepare the Secure Boot keys, shim, Mesa host tools, firmware, kernel and ISO:
+Then prepare the Secure Boot keys, shim, Mesa host tools, firmware, kernel and ISO (`build_iso.py` needs GRUB's
+`x86_64-efi`, `i386-efi` and `i386-pc` modules: `grub2-efi-x64-modules`, `grub2-efi-ia32-modules`, `grub2-pc-modules`
+on Fedora):
 
 ```sh
 device/pc/pc_x86_64/secureboot/make_keys.sh
