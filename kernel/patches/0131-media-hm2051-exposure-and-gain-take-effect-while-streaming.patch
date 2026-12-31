@@ -1,0 +1,143 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Thu, 31 Dec 2026 12:00:00 -0400
+Subject: [PATCH] media: hm2051: exposure and gain take effect while streaming
+
+The front camera of the Dell Inspiron 5280 (#719) came up black on every
+other open and heavily overexposed on the others, and each picture
+stayed as it was while the camera was open. The sensor takes the
+exposure (0x0015, 0x0016) and gain (0x0018) registers only when 0x0100
+is written with 1. Asus' HM2051 driver for the Zenfone 2 (atomisp, in
+LineageOS/android_kernel_asus_Z00D) defines HM2051_REG_COMMAND_UPDATE as
+0x0100 and writes it after every exposure and gain change, and its
+stream on sequence sets 0x0000, 0x0100 and 0x0101. The v3 driver writes
+0x0000 instead, which the reporter confirmed does not take the values.
+
+So only the values in the control cache when the stream starts reached
+the sensor, because the stream on sequence sets 0x0100. libcamera's IPU3
+pipeline resets its delayed controls to the device's values right before
+it starts, so those were the last values the IPA had asked for on the
+previous open. With nothing changing on screen, the IPA's AGC ran to one
+end of its range during each open: a black picture took the exposure
+and gain to their maximum, which made the next open overexposed, which
+took them to their minimum, which made the open after that black.
+
+0x0018 is not a linear gain either. In Asus' driver bits 1:0 are a
+coarse gain of 2^n (n up to 3) and bits 7:4 a fine gain of 1 + m / 16 on
+top of it. Taken as gain = 1 + code / 16, a request for 1.2x (code 3)
+would have given 8x once the gain takes effect. The control is now the
+gain in 1/16 steps, from 1x (16) to 15.5x (248), and the driver turns it
+into the register value. libcamera's HM2051 helper follows (camera/
+libcamera patch 0023).
+
+The exposure control ran to 0x1fff lines, beyond the frame (1260 lines
+in the 1616x1216 mode, 800 in 1296x736), whose length the driver does
+not change. It now ends 5 lines before the frame (Asus' margin) and
+follows the mode.
+
+Reported in issue #719 of android_device_pc_x86_64.
+---
+ drivers/media/i2c/hm2051.c | 52 +++++++++++++++++++++++++++++++-------
+ 1 file changed, 42 insertions(+), 10 deletions(-)
+
+--- a/drivers/media/i2c/hm2051.c
++++ b/drivers/media/i2c/hm2051.c
+@@ -24,18 +24,32 @@
+ #define HM2051_REG_CHIP_ID_L		CCI_REG8(0x0002)
+ #define HM2051_CHIP_ID			0x2051
+ 
+-#define HM2051_REG_CMU_UPDATE		CCI_REG8(0x0000)
++/*
++ * The sensor takes new exposure and gain values (0x0015, 0x0016 and 0x0018)
++ * only when 0x0100 is written with 1. Asus' HM2051 driver for the Zenfone 2
++ * writes it after every exposure and gain change, and the stream on sequence
++ * sets it. 0x0000 does not take them.
++ */
++#define HM2051_REG_CMU_UPDATE		CCI_REG8(0x0100)
+ #define HM2051_REG_EXPOSURE_H		CCI_REG8(0x0015)
+ #define HM2051_REG_EXPOSURE_L		CCI_REG8(0x0016)
+ #define HM2051_REG_GAIN			CCI_REG8(0x0018)
+ 
++/* Exposure lines the frame needs beyond the exposure (Asus' driver) */
++#define HM2051_EXPOSURE_MARGIN		5
+ #define HM2051_EXPOSURE_MIN		1
+-#define HM2051_EXPOSURE_MAX		0x1fff
+-#define HM2051_EXPOSURE_DEFAULT		4000
+ 
+-#define HM2051_GAIN_MIN			0
+-#define HM2051_GAIN_MAX			0xff
+-#define HM2051_GAIN_DEFAULT		200
++/*
++ * 0x0018 is not linear: bits 1:0 hold a coarse gain of 2^n (n up to 3) and
++ * bits 7:4 a fine gain of 1 + m / 16 on top of it (Asus' driver). The control
++ * is the gain in 1/16 steps, from 1x (16) to 15.5x (8 * 31 / 16, 248), and
++ * hm2051_gain_reg() turns it into the register value.
++ */
++#define HM2051_GAIN_MIN			16
++#define HM2051_GAIN_MAX			248
++#define HM2051_GAIN_DEFAULT		16
++#define HM2051_GAIN_COARSE_MAX		3
++#define HM2051_GAIN_FINE_SHIFT		4
+ 
+ /*
+  * The 1616x1216 mode runs at 30 fps with 1800-pixel lines and 1260 lines per
+@@ -511,6 +525,17 @@
+ 	return 0;
+ }
+ 
++static u8 hm2051_gain_reg(u32 gain)
++{
++	unsigned int coarse = 0;
++
++	while (coarse < HM2051_GAIN_COARSE_MAX && gain >= (32U << coarse))
++		coarse++;
++
++	return coarse |
++	       (min((gain >> coarse) - 16, 15U) << HM2051_GAIN_FINE_SHIFT);
++}
++
+ static int hm2051_set_ctrl(struct v4l2_ctrl *ctrl)
+ {
+ 	struct hm2051 *hm2051 = container_of(ctrl->handler, struct hm2051,
+@@ -528,8 +553,8 @@
+ 		cci_write(hm2051->regmap, HM2051_REG_CMU_UPDATE, 0x01, &ret);
+ 		break;
+ 	case V4L2_CID_ANALOGUE_GAIN:
+-		cci_write(hm2051->regmap, HM2051_REG_GAIN, ctrl->val & 0xff,
+-			  &ret);
++		cci_write(hm2051->regmap, HM2051_REG_GAIN,
++			  hm2051_gain_reg(ctrl->val), &ret);
+ 		cci_write(hm2051->regmap, HM2051_REG_CMU_UPDATE, 0x01, &ret);
+ 		break;
+ 	case V4L2_CID_HBLANK:
+@@ -590,8 +615,9 @@
+ 	hm2051->exposure = v4l2_ctrl_new_std(hdl, &hm2051_ctrl_ops,
+ 					     V4L2_CID_EXPOSURE,
+ 					     HM2051_EXPOSURE_MIN,
+-					     HM2051_EXPOSURE_MAX, 1,
+-					     HM2051_EXPOSURE_DEFAULT);
++					     mode->vts - HM2051_EXPOSURE_MARGIN,
++					     1,
++					     mode->vts - HM2051_EXPOSURE_MARGIN);
+ 
+ 	hm2051->gain = v4l2_ctrl_new_std(hdl, &hm2051_ctrl_ops,
+ 					 V4L2_CID_ANALOGUE_GAIN,
+@@ -698,6 +724,7 @@
+ 	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
+ 		s64 hblank = mode->hts - mode->width;
+ 		s64 vblank = mode->vts - mode->height;
++		s64 exposure_max = mode->vts - HM2051_EXPOSURE_MARGIN;
+ 
+ 		hm2051->cur_mode = mode;
+ 		/* The blanking is fixed per mode: report the chosen mode's. */
+@@ -705,6 +732,11 @@
+ 					 hblank);
+ 		__v4l2_ctrl_modify_range(hm2051->vblank, vblank, vblank, 1,
+ 					 vblank);
++		/* The exposure stays within the frame, which is fixed per mode. */
++		__v4l2_ctrl_modify_range(hm2051->exposure, HM2051_EXPOSURE_MIN,
++					 exposure_max, 1,
++					 min_t(s64, hm2051->exposure->val,
++					       exposure_max));
+ 	}
+ 
+ 	return 0;

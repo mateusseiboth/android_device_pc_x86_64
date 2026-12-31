@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Thu, 31 Dec 2026 12:00:00 -0400
+Subject: [PATCH 23/23] libcamera: the HM2051 gain is in 1/16 steps
+
+The HM2051 driver now takes the analogue gain in 1/16 steps, from 1x
+(16) to 15.5x (248), and turns it into the sensor's coarse gain of 2^n
+and fine gain of 1 + m / 16 itself (kernel/patches/0131 of the device
+tree). The register is not linear, so the helper's gain = 1 + code / 16
+did not describe it. The helper is now gain = code / 16.
+
+Issue #719 of android_device_pc_x86_64.
+---
+ src/ipa/libipa/camera_sensor_helper.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -548,11 +548,11 @@
+ 	CameraSensorHelperHm2051()
+ 	{
+ 		/*
+-		 * Provisional: the driver takes the 8-bit gain register as the
+-		 * analogue gain above unity in 1/16 steps, gain = 1 + code / 16.
+-		 * No HM2051 documentation confirms it.
++		 * The driver takes the gain in 1/16 steps, gain = code / 16,
++		 * from 1x (16) to 15.5x (248), and turns it into the sensor's
++		 * coarse and fine gain fields itself.
+ 		 */
+-		gain_ = AnalogueGainLinear{ 1, 16, 0, 16 };
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 16 };
+ 	}
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("hm2051", CameraSensorHelperHm2051)
+-- 
+2.56.1
