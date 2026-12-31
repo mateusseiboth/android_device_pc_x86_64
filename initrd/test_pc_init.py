@@ -46,14 +46,20 @@ class PcInitTest(unittest.TestCase):
 
 class CmdlineTest(PcInitTest):
     def test_defaults(self):
-        self.assertEqual(self.parse("quiet"), {"src": "lineage", "live": "0", "previous": "0", "id": "", "iso": ""})
+        self.assertEqual(self.parse("quiet"), {"src": "lineage", "live": "0", "previous": "0", "id": "", "iso": "",
+                                               "rw": "1"})
 
     def test_reads_the_install_folder_live_mode_and_previous_system(self):
         self.assertEqual(self.parse("BOOT_IMAGE=/x pc.src=android/lineage pc.live=1 pc.previous=1 quiet"),
-                         {"src": "android/lineage", "live": "1", "previous": "1", "id": "", "iso": ""})
+                         {"src": "android/lineage", "live": "1", "previous": "1", "id": "", "iso": "", "rw": "1"})
 
     def test_reads_the_install_id(self):
         self.assertEqual(self.parse("pc.id=0011aabb pc.src=lineage")["id"], "0011aabb")
+
+    # pc.rw=0 starts the system without the changes root made to it (the way back from a change that stops the start).
+    def test_pc_rw_0_leaves_the_system_changes_out(self):
+        self.assertEqual(self.parse("pc.rw=0 quiet")["rw"], "0")
+        self.assertEqual(self.parse("pc.rw=1 quiet")["rw"], "1")
 
 
 class PlanTest(PcInitTest):
@@ -64,14 +70,16 @@ class PlanTest(PcInitTest):
         self.assertEqual(self.plan(root), {"system": "lineage/system.img", "system_kind": "img",
                                            "data": "lineage/userdata", "data_kind": "dir",
                                            "metadata": "lineage/metadata", "metadata_kind": "dir",
-                                           "logs": "", "addons": ""})
+                                           "logs": "", "addons": "",
+                                           "rw": "lineage/system-rw", "rw_kind": "dir"})
 
     def test_extracted_system_and_data_image(self):
         root = self.install("lineage/system/init", "lineage/data.img")
         self.assertEqual(self.plan(root), {"system": "lineage/system", "system_kind": "dir",
                                            "data": "lineage/data.img", "data_kind": "img",
                                            "metadata": "lineage/metadata", "metadata_kind": "dir",
-                                           "logs": "", "addons": ""})
+                                           "logs": "", "addons": "",
+                                           "rw": "lineage/system-rw", "rw_kind": "dir"})
 
     def test_a_new_install_gets_a_data_folder(self):
         root = self.install("lineage/system.img")
@@ -110,6 +118,31 @@ class PlanTest(PcInitTest):
         root = self.install("lineage/system/init", "lineage/system.old/init")
         self.assertEqual(self.plan(root, "pc.previous=1")["system"], "lineage/system.old")
 
+    # What root writes to the system goes to an overlay's upper folder in the install folder (system-rw/), or to an ext4
+    # image there (system-rw.img) where the partition keeps no owners or SELinux labels; the live ISO keeps it in RAM.
+    def test_system_changes_go_to_the_install_folder(self):
+        root = self.install("lineage/system.img")
+        self.assertEqual((self.plan(root)["rw"], self.plan(root)["rw_kind"]), ("lineage/system-rw", "dir"))
+
+    def test_system_changes_in_an_image(self):
+        root = self.install("lineage/system.img", "lineage/system-rw.img")
+        self.assertEqual((self.plan(root)["rw"], self.plan(root)["rw_kind"]), ("lineage/system-rw.img", "img"))
+
+    def test_live_keeps_system_changes_in_ram(self):
+        root = self.install("lineage/system.img")
+        plan = self.plan(root, "pc.live=1")
+        self.assertEqual((plan["rw"], plan["rw_kind"]), ("", "tmpfs"))
+
+    def test_pc_rw_0_mounts_no_upper_layer(self):
+        root = self.install("lineage/system.img", "lineage/system-rw/")
+        plan = self.plan(root, "pc.rw=0")
+        self.assertEqual((plan["rw"], plan["rw_kind"]), ("", "none"))
+
+    # The previous system uses the same folder: the changes are kept per build inside it (RwLayerTest).
+    def test_previous_system_uses_the_same_changes_folder(self):
+        root = self.install("lineage/system.img", "lineage/system.old.img")
+        self.assertEqual(self.plan(root, "pc.previous=1")["rw"], "lineage/system-rw")
+
     def test_custom_folder(self):
         root = self.install("os/android/system.img")
         self.assertEqual(self.plan(root, "pc.src=os/android")["system"], "os/android/system.img")
@@ -139,6 +172,68 @@ class OverlayTest(PcInitTest):
 
     def test_no_addons_no_overlay(self):
         self.assertEqual(self.run_exe("--lowerdir", "0").strip(), "")
+
+    # With a writable layer the root is always an overlay, with or without add-ons. The lower layers change between
+    # starts (patches and add-ons come and go): no index, metacopy or redirects, which tie the upper folder to them.
+    def test_writable_overlay_without_addons(self):
+        self.assertEqual(self.run_exe("--overlay", "0", "/u/upper", "/u/work").strip(),
+                         "lowerdir=/mnt/system,upperdir=/u/upper,workdir=/u/work,index=off,metacopy=off,redirect_dir=off")
+
+    def test_writable_overlay_over_the_addons(self):
+        self.assertEqual(self.run_exe("--overlay", "2", "/u/upper", "/u/work").strip(),
+                         "lowerdir=/mnt/addon/0:/mnt/addon/1:/mnt/system,upperdir=/u/upper,workdir=/u/work,"
+                         "index=off,metacopy=off,redirect_dir=off")
+
+    def test_without_upper_it_is_the_read_only_overlay(self):
+        self.assertEqual(self.run_exe("--overlay", "2", "", "").strip(), "lowerdir=/mnt/addon/0:/mnt/addon/1:/mnt/system")
+        self.assertEqual(self.run_exe("--overlay", "0", "", "").strip(), "")
+
+
+class RwLayerTest(PcInitTest):
+    # The changes are kept per build (ro.system.build.date.utc of the system under them): a new build starts without
+    # them, so a change made on the old one never lands over the new system, and the old build's changes stay in their
+    # folder for the previous system and for whoever wants them back.
+    def layer(self, base, build, lower=None):
+        out = subprocess.run([str(self.exe), "--rw-layer", str(base), build, str(lower or base)],
+                             capture_output=True, text=True)
+        return dict(line.split("=", 1) for line in out.stdout.splitlines()) if out.returncode == 0 else None
+
+    def test_a_build_gets_its_own_upper_and_work_folders(self):
+        base = Path(tempfile.mkdtemp(dir=self.tmp)) / "system-rw"
+        layer = self.layer(base, "1767225600")
+        self.assertEqual((layer["upper"], layer["work"], layer["others"]),
+                         (f"{base}/1767225600/upper", f"{base}/1767225600/work", "0"))
+        self.assertTrue(Path(layer["upper"]).is_dir() and Path(layer["work"]).is_dir())
+
+    def test_a_new_build_starts_clean_and_the_old_changes_stay(self):
+        base = Path(tempfile.mkdtemp(dir=self.tmp)) / "system-rw"
+        old = self.layer(base, "1767225600")
+        (Path(old["upper"]) / "system" / "etc").mkdir(parents=True)
+        (Path(old["upper"]) / "system" / "etc" / "hosts").write_text("0.0.0.0 ads\n")
+        new = self.layer(base, "1767312000")
+        self.assertEqual(list(Path(new["upper"]).iterdir()), [])
+        self.assertEqual(new["others"], "1")
+        again = self.layer(base, "1767225600")
+        self.assertEqual((Path(again["upper"]) / "system" / "etc" / "hosts").read_text(), "0.0.0.0 ads\n")
+
+    def test_an_unreadable_build_and_odd_characters(self):
+        base = Path(tempfile.mkdtemp(dir=self.tmp)) / "system-rw"
+        self.assertEqual(self.layer(base, "")["upper"], f"{base}/unknown/upper")
+        self.assertEqual(self.layer(base, "../x")["upper"], f"{base}/___x/upper")
+
+    # The overlay's root folder is the upper folder: it takes the system root's mode (and owner and SELinux label).
+    def test_the_upper_folder_looks_like_the_system_root(self):
+        tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+        lower = tmp / "lower"
+        lower.mkdir()
+        lower.chmod(0o751)
+        layer = self.layer(tmp / "system-rw", "1767225600", lower)
+        self.assertEqual(Path(layer["upper"]).stat().st_mode & 0o7777, 0o751)
+
+    def test_a_file_in_the_way_is_no_layer(self):
+        tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+        (tmp / "system-rw").write_text("x")
+        self.assertIsNone(self.layer(tmp / "system-rw", "1767225600"))
 
 
 class LiveLogsTest(PcInitTest):

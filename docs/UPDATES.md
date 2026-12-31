@@ -116,6 +116,8 @@ falls back to the previous system (the Google apps edition), the add-on is laid 
 | `patches/NAME.img` | pc-installd (patch) | a patch's overlay image |
 | `patches/NAME.json` | pc-installd (patch) | that patch's manifest, plus `"replaced_kernel"`/`"replaced_initrd"` and `"developer_signed"` (accepted with the developer mode's key) |
 | `developer-key.der` | pc-installd (developer mode) | the person's public key while developer mode is on (0600); deleted when it is turned off |
+| `system-rw/<build>/{upper,work}` | pc-init, then root | the writable layer: what root wrote to the system on that build (`<build>` is its `ro.system.build.date.utc`) |
+| `system-rw.img` | pc-init | the same in an ext4 image, where the partition keeps no owners or labels (FAT, exFAT, NTFS) |
 
 pc-init lays `patches/*.img` (name order, the first on top) over the add-ons and the system, except a patch whose
 `NAME.json` names another build than the system's `ro.system.build.date.utc`: that one stays on disk and is left out
@@ -123,6 +125,27 @@ pc-init lays `patches/*.img` (name order, the first on top) over the add-ons and
 patch would land on the newer system. On the boot
 after an update it shows the update screen while it renames `system.new*` into place (`pc_init.c`,
 `apply_staged_update`).
+
+## The writable layer (`system-rw/`, #765)
+
+The system image stays as it came. pc-init mounts the root as an overlay with an upper folder in the install folder,
+over the patches, the add-ons and the system, so what root writes to `/system` (and `/system/vendor`,
+`/system/product`, `/system/system_ext`) is kept across restarts:
+
+- Android's init makes `/` read only once it started (`init.rc`, `mount rootfs rootfs / remount bind ro nodev`): root
+  writes after `mount -o remount,rw /`, or `adb root && adb remount` on this userdebug build.
+- The changes are kept per build, in `system-rw/<ro.system.build.date.utc>/`: an update starts without them, so a
+  change made on the old build never lands over the new one; the old build's folder stays, and the previous system
+  (`pc.previous=1`) finds its own again. pc-init logs `system changes: build X starts without them` on that start.
+  Patches and add-ons come and go under the layer (the overlay runs with `index=off,metacopy=off,redirect_dir=off`);
+  a file root changed hides a patch's or an add-on's copy of it.
+- On FAT, exFAT and NTFS the layer is an ext4 image, `system-rw.img`, made on the first start from the metadata
+  template: a quarter of the free space, at most 1 GiB. Without room the system stays read only.
+- The live ISO keeps the layer in RAM.
+- `pc.rw=0` starts without the layer, read only as before (the "without system changes" boot entry). When the layer
+  does not mount, the start goes on read only. `ro.pc.system_rw` names the build folder in use; it is unset when the
+  system is read only. To undo every change of a build, delete `system-rw/<build>/` (or `system-rw.img`) while
+  another system or `pc.rw=0` runs.
 
 ## The loaders on the ESP
 

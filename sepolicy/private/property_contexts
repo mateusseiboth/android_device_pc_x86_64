@@ -70,6 +70,9 @@ ro.pc.ksu u:object_r:build_prop:s0 exact bool
 # Written by pc-init in the same file: the installed add-ons it left out at this start, made for another build
 # (google-apps over a system it was not made for, #687). The System updates app offers the one made for this build.
 ro.pc.addons.left_out u:object_r:build_prop:s0 exact string
+# Written by pc-init in the same file: the build folder of the writable layer (system-rw/<build>/), unset when the
+# system is read only (pc.rw=0, or the layer did not mount).
+ro.pc.system_rw u:object_r:build_prop:s0 exact string
 # Settings > System > KernelSU (rootdir/pc-ksu.rc).
 persist.sys.pc.ksu u:object_r:pc_ksu_settings_prop:s0 exact bool
 
