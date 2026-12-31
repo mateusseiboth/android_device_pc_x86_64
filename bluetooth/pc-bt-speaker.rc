@@ -1,4 +1,5 @@
-# Bluetooth speaker mode (#612), opt-in, off at every boot: PcSound's "Bluetooth speaker" switch sets
+# Bluetooth speaker mode (#612), opt-in, off at every boot unless PcSound's "Keep on after restart" is on (end of
+# this file): PcSound's "Bluetooth speaker" switch sets
 # sys.pc.bt.speaker=1 and restarts Bluetooth, and a phone, tablet or laptop then pairs with the PC and plays
 # its sound through it (A2DP sink), with play, pause, next and the track title (AVRCP controller).
 #
@@ -26,3 +27,10 @@ on property:sys.pc.bt.speaker=0
     setprop bluetooth.device.class_of_device 58,1,12
     setprop bluetooth.profile.avrcp.target.enabled true
     setprop bluetooth.profile.a2dp.source.enabled true
+
+# "Keep on after restart" (PcSound, off by default): while that option is on, PcSound keeps
+# persist.sys.pc.bt.speaker_at_boot at 1 when the mode is on and 0 when it is off. Init loads persistent properties
+# in post-fs-data, before system_server starts Bluetooth, so the stack starts as a speaker without a restart. At run
+# time PcSound has already set sys.pc.bt.speaker when it writes 1, so this changes nothing then.
+on property:persist.sys.pc.bt.speaker_at_boot=1
+    setprop sys.pc.bt.speaker 1
