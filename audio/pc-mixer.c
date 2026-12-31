@@ -47,6 +47,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sound/asound.h>
 #include <sound/tlv.h>
@@ -592,12 +593,13 @@ static const struct { const char *name; int value; } RT5640_LEVELS[] = {
  * codecs/rt5645 EnableSeq, SpeakerEnableSeq and HeadphonesEnableSeq, Intel/chtrt5650/HiFi.conf (Mic1: the
  * internal DMIC through the ADC2 path). The speaker and the headphones are set after the table, from the
  * headphone jack (RT5645_JACK), and the microphone from the headset microphone jack (RT5645_MIC_JACK).
+ * "DAC L2 Mux" and "DAC R2 Mux" take item 1, IF2 DAC, as the profile does: item 0 is IF1 DAC (rt5645_dac12_src).
  */
 static const struct { const char *name; int value; } RT5645_LEVELS[] = {
 	{ "DAC1 L Mux", 0 /* IF1 DAC */ }, { "DAC1 R Mux", 0 /* IF1 DAC */ },
 	{ "DAC1 MIXL DAC1 Switch", 1 }, { "DAC1 MIXR DAC1 Switch", 1 },
 	{ "Stereo DAC MIXL DAC L1 Switch", 1 }, { "Stereo DAC MIXR DAC R1 Switch", 1 },
-	{ "DAC L2 Mux", 0 /* IF2 DAC */ }, { "DAC R2 Mux", 0 /* IF2 DAC */ },
+	{ "DAC L2 Mux", 1 /* IF2 DAC */ }, { "DAC R2 Mux", 1 /* IF2 DAC */ },
 	{ "Mono DAC MIXL DAC L2 Switch", 1 }, { "Mono DAC MIXR DAC R2 Switch", 1 },
 	{ "DAC2 Playback Switch", 1 },
 	{ "HPOVOL MIXL DAC1 Switch", 1 }, { "HPOVOL MIXR DAC1 Switch", 1 },
@@ -747,16 +749,74 @@ static int is_max98090(struct mixer *mixer)
 }
 
 /*
- * The RT5650's speaker equalizer of the chtrt5650 UCM verb (Intel/chtrt5650/HiFi.conf, "Speaker HWEQ"): register and
- * value pairs, 16 bits each, big-endian, ending with EQ_CTRL2 (0x00b1). The codec keeps them and writes them to its
- * registers each time the speaker powers up (rt5645_spk_event). The rest of the control stays zero.
+ * The RT5650's speaker equalizer ("Speaker HWEQ"): register and value pairs, 16 bits each, big-endian, ending with
+ * EQ_CTRL2 (0x00b1). The codec keeps them and writes them to its registers each time the speaker powers up
+ * (rt5645_spk_event). The rest of the control stays zero.
+ *
+ * Each Chromebook gets the equalizer of its own ChromeOS profile (board-overlays, overlay-<board> chtrt5650
+ * HiFi.conf): Banon and Edgar the one alsa-ucm-conf's Intel/chtrt5650/HiFi.conf sets on every chtrt5650 card,
+ * Celes its own, and the other boards (Kefka, Wizpig, Setzer, Relm, Terra, Ultima, Reks) none, since ChromeOS
+ * equalizes their speakers in software (CRAS dsp.ini). A Dell Chromebook 11 3180 (Kefka) played only its left
+ * speaker with the Banon and Edgar equalizer (#767). The board is the product field of the card's long name, the
+ * machine driver's DMI name ("GOOGLE-Kefka-1.0").
  */
-static const unsigned char RT5650_SPEAKER_HWEQ[] = {
+static const unsigned char RT5650_EDGAR_HWEQ[] = {
 	1, 164, 237, 135, 1, 165, 0, 0, 1, 166, 237, 135, 1, 167, 0, 0,
 	1, 192, 30, 196, 1, 193, 0, 0, 1, 194, 30, 196, 1, 195, 0, 0,
 	1, 196, 31, 180, 1, 197, 0, 75, 1, 198, 31, 180, 1, 199, 31, 180,
 	1, 200, 0, 75, 1, 201, 31, 180, 0, 177, 51, 224,
 };
+
+static const unsigned char RT5650_CELES_HWEQ[] = {
+	1, 192, 4, 184, 1, 193, 253, 2, 1, 194, 4, 184, 1, 195, 253, 2,
+	0, 177, 0, 32,
+};
+
+static const struct { const char *board; const unsigned char *hweq; size_t size; } RT5650_BOARD_HWEQ[] = {
+	{ "Banon", RT5650_EDGAR_HWEQ, sizeof RT5650_EDGAR_HWEQ },
+	{ "Edgar", RT5650_EDGAR_HWEQ, sizeof RT5650_EDGAR_HWEQ },
+	{ "Celes", RT5650_CELES_HWEQ, sizeof RT5650_CELES_HWEQ },
+};
+
+/* The card's long name, as the kernel gives it (SNDRV_CTL_IOCTL_CARD_INFO). */
+static int read_card_longname(unsigned card, char *longname, size_t size)
+{
+	char path[32];
+	struct snd_ctl_card_info info;
+	int fd, ok;
+	snprintf(path, sizeof path, "/dev/snd/controlC%u", card);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	memset(&info, 0, sizeof info);
+	ok = ioctl(fd, SNDRV_CTL_IOCTL_CARD_INFO, &info) == 0;
+	close(fd);
+	if (ok)
+		snprintf(longname, size, "%.*s", (int)sizeof info.longname, (const char *)info.longname);
+	return ok;
+}
+
+/* Whether the product field of a DMI long name ("vendor-product-version") is BOARD. */
+static int is_dmi_product(const char *longname, const char *board)
+{
+	const char *product = strchr(longname, '-');
+	size_t length = strlen(board);
+	return product && !strncasecmp(product + 1, board, length) &&
+	       (product[1 + length] == '-' || product[1 + length] == '\0');
+}
+
+static void set_rt5650_hweq(struct mixer *mixer, unsigned card)
+{
+	char longname[96];
+	if (!read_card_longname(card, longname, sizeof longname))
+		return;
+	for (size_t i = 0; i < sizeof RT5650_BOARD_HWEQ / sizeof *RT5650_BOARD_HWEQ; i++)
+		if (is_dmi_product(longname, RT5650_BOARD_HWEQ[i].board)) {
+			set_bytes(mixer, "Speaker HWEQ", RT5650_BOARD_HWEQ[i].hweq, RT5650_BOARD_HWEQ[i].size);
+			return;
+		}
+	printf("Speaker HWEQ: none for %s\n", longname);
+}
 
 /*
  * The internal microphone of an RT5650 card is on the codec's second DMIC: the machine driver routes "Int Mic" to
@@ -765,10 +825,10 @@ static const unsigned char RT5650_SPEAKER_HWEQ[] = {
  * Dell Chromebook 11 3180 or 3189 stayed open. ChromeOS sets 1 in the UCM profile of these Chromebooks (Kefka, Wizpig,
  * Celes: "Stereo1 DMIC Mux" 1).
  */
-static void set_rt5650(struct mixer *mixer)
+static void set_rt5650(struct mixer *mixer, unsigned card)
 {
 	struct mixer_ctl *dmic = mixer_get_ctl_by_name(mixer, "Stereo1 DMIC Mux");
-	set_bytes(mixer, "Speaker HWEQ", RT5650_SPEAKER_HWEQ, sizeof RT5650_SPEAKER_HWEQ);
+	set_rt5650_hweq(mixer, card);
 	if (dmic)
 		set_value(dmic, "Stereo1 DMIC Mux", 1 /* DMIC2 */);
 }
@@ -874,7 +934,7 @@ static void set_ssm4567(struct mixer *mixer)
 		set_setting(mixer, &SSM4567_LEVELS[i]);
 }
 
-static void set_sst(struct mixer *mixer)
+static void set_sst(struct mixer *mixer, unsigned card)
 {
 	if (!has_sst(mixer))
 		return;
@@ -899,7 +959,7 @@ static void set_sst(struct mixer *mixer)
 				set_value(ctl, name, RT5645_LEVELS[j].value);
 	}
 	if (rt5645 && is_card(mixer, "chtrt5650"))
-		set_rt5650(mixer);
+		set_rt5650(mixer, card);
 	if (rt5645) {
 		set_jack_outputs(mixer, &RT5645_JACK);
 		set_jack_outputs(mixer, &RT5645_MIC_JACK);
@@ -1513,7 +1573,7 @@ int main(int argc, char **argv)
 	set_amplifier_channels(mixer);
 	set_acp5x(mixer);
 	check_acp5x_dsps(mixer, card);
-	set_sst(mixer);
+	set_sst(mixer, card);
 	set_es8316(mixer);
 	set_da7219(mixer);
 	set_cs42l42(mixer);
