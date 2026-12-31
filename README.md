@@ -17,6 +17,11 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
   enable **Include Google apps** in the installer, pick them on the Google apps page of first-run setup, or install
   them later in **System updates > Add-ons** (see
   [Google services](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Apps-ARM-and-Google-Services#google-services)).
+  The add-on is made for one system build: setup and System updates only take the one made for the running system,
+  a system update brings the add-on of its own build along, and at boot pc-init leaves out an installed add-on made
+  for another build that replaces system files (`initrd/pc_init.c` `is_foreign_layer`, `ro.pc.addons.left_out`).
+  The add-on switches the overlays of the Google apps edition with its own one-line
+  `system_ext/overlay/config/edition.xml`, which merges the list the system ships (`editions/overlay-config.xml`).
 - **Updates**: installed systems update themselves from the **System updates** app; updates, patches and add-ons
   come from `download.capivapp.com.br` (see
   [Updates & Firmware](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Updates-and-Firmware) and

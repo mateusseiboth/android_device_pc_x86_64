@@ -65,6 +65,9 @@ sys.pc.audio.mic_gain u:object_r:pc_audio_settings_prop:s0 exact string
 # Written by pc-init (initrd/pc_init.c) into the ramdisk properties when KernelSU was loaded (every start unless the
 # entry has pc.ksu=0 or Settings turned it off); Settings hides pc_rootd's Root access then.
 ro.pc.ksu u:object_r:build_prop:s0 exact bool
+# Written by pc-init in the same file: the installed add-ons it left out at this start, made for another build
+# (google-apps over a system it was not made for, #687). The System updates app offers the one made for this build.
+ro.pc.addons.left_out u:object_r:build_prop:s0 exact string
 # Settings > System > KernelSU (rootdir/pc-ksu.rc).
 persist.sys.pc.ksu u:object_r:pc_ksu_settings_prop:s0 exact bool
 
