@@ -53,6 +53,8 @@
 #include <optional>
 #include <string>
 
+using aidl::android::hardware::health::BatteryCapacityLevel;
+using aidl::android::hardware::health::BatteryHealth;
 using aidl::android::hardware::health::BatteryHealthData;
 using aidl::android::hardware::health::BatteryStatus;
 using aidl::android::hardware::health::HalHealthLoop;
@@ -63,6 +65,7 @@ namespace {
 
 using pc::health::combinedCycleCount;
 using pc::health::findBatteryTemperature;
+using pc::health::isPcBattery;
 using pc::health::listBatteries;
 using pc::health::readBatteryPacks;
 using pc::health::stateOfHealthPercent;
@@ -83,16 +86,35 @@ std::optional<int64_t> readNumber(const std::string& path) {
     return value;
 }
 
-// The PC's own battery: type Battery, and not a device's (a mouse's or a pen's, scope Device).
+// The PC's own battery (isPcBattery): not a device's, a mouse's, a pen's or a game controller's.
 std::optional<std::string> findBattery() {
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(kPowerSupplies, error)) {
         std::string dir = entry.path();
-        if (readText(dir + "/type") != "Battery" || readText(dir + "/scope") == "Device") continue;
-        if (readText(dir + "/present") == "0") continue;
-        return dir;
+        if (isPcBattery(dir)) return dir;
     }
     return std::nullopt;
+}
+
+// A PC without a battery of its own reports none, whatever AOSP's reader took for one. Its rescan reads a supply's
+// type and scope one after the other, and a game controller that disconnected in between (a DualSense over
+// Bluetooth, #665) became the PC's battery for good: level 0 from a folder that was gone, so Android shut the
+// desktop down for a flat battery ("shutdown,battery"), and a controller that came back gave the PC its charge.
+void clearBattery(HealthInfo* info) {
+    info->batteryPresent = false;
+    info->batteryLevel = 0;
+    info->batteryStatus = BatteryStatus::UNKNOWN;
+    info->batteryHealth = BatteryHealth::UNKNOWN;
+    info->batteryCapacityLevel = BatteryCapacityLevel::UNSUPPORTED;
+    info->batteryVoltageMillivolts = 0;
+    info->batteryTemperatureTenthsCelsius = 0;
+    info->batteryCurrentMicroamps = 0;
+    info->batteryCurrentAverageMicroamps = 0;
+    info->batteryChargeCounterUah = 0;
+    info->batteryFullChargeUah = 0;
+    info->batteryFullChargeDesignCapacityUah = 0;
+    info->batteryCycleCount = 0;
+    info->batteryTechnology = "";
 }
 
 // uWh over uV is uAh (and uW over uV is uA), kept within an int.
@@ -352,11 +374,13 @@ class PcHealth : public Health {
     // capacity then passes 100 (296% on a Dell N5110, #1): the level stays between 0 and 100.
     void UpdateHealthInfo(HealthInfo* info) override {
         info->batteryLevel = std::clamp(info->batteryLevel, 0, 100);
+        const bool hasBattery = findBattery().has_value();
+        if (!hasBattery) clearBattery(info);
         fillFromEnergy(info);
         info->batteryCurrentMicroamps = signedForStatus(info->batteryCurrentMicroamps, info->batteryStatus);
         info->batteryCurrentAverageMicroamps =
                 signedForStatus(info->batteryCurrentAverageMicroamps, info->batteryStatus);
-        fillMissingReadings(info);
+        if (hasBattery) fillMissingReadings(info);
         std::lock_guard<std::mutex> lock(averageMutex_);
         batteryPublisher_.update();
         if (auto total = aggregateEnergy(); total && total->packs.size() > 1) {

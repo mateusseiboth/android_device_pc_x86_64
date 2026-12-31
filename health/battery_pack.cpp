@@ -60,6 +60,13 @@ std::optional<int64_t> readNumber(const std::string& path) {
 
 }  // namespace
 
+bool isPcBattery(const std::string& dir) {
+    return readText(dir + "/type") == "Battery" &&
+            readText(dir + "/scope") != "Device" &&
+            readText(dir + "/present") != "0" &&
+            readText(dir + "/type") == "Battery";
+}
+
 // Enumerate present internal batteries in a deterministic order.
 std::optional<std::vector<std::string>> listBatteries(
         const std::string& base) {
@@ -68,9 +75,7 @@ std::optional<std::vector<std::string>> listBatteries(
     std::filesystem::directory_iterator it(base, error), end;
     for (; !error && it != end; it.increment(error)) {
         const std::string dir = it->path();
-        if (readText(dir + "/type") != "Battery" ||
-            readText(dir + "/scope") == "Device" ||
-            readText(dir + "/present") == "0") continue;
+        if (!isPcBattery(dir)) continue;
         batteries.push_back(dir);
     }
     if (error) return std::nullopt;
