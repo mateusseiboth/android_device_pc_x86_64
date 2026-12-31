@@ -1,0 +1,136 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Thu, 31 Dec 2026 12:00:00 -0400
+Subject: [PATCH] media: ov5693: a mirrored binned readout starts one column
+ later
+
+On the Surface Go 4 (20261230-1648) the front camera has the right
+colours in the Camera app, which streams the full 2592x1944 mode, but a
+video call in the browser, which streams the binned 1296x972 mode
+(libcamera picks it for 1280x720 and 640x480), is almost black and
+white with a red cast. Both modes have the mirror on (patch 0110) and
+the same crop window (patch 0118). An almost grey picture with a colour
+cast is what the software ISP gives when it debayers GBRG as BGGR: red
+and blue are both taken from the green pixels, and green from the red
+and blue ones. So the binned readout with the mirror on starts one
+column off, while the full one does not.
+
+Start the ISP's output one column later (0x3810, the output offset X)
+for a binned readout with the mirror on. The binned readout of the
+2594-column window has two spare columns past the 1296 it outputs, so
+one fits. The full modes, an unmirrored readout and the Surface Pro 9,
+which runs with both flips on and so with the mirror off, are not
+changed.
+
+This is worked out from the symptoms, not from a register description:
+no OV5693 documentation says how the subsampling lines up with a
+mirrored readout. The shift is a module parameter (binned_mirror_shift_x,
+on by default) so it can be turned off for a test without a new kernel,
+and binned_flip_shift_y does the same for a flipped binned readout,
+off by default. Both take effect when the camera starts streaming.
+
+Reported in issue #558 of android_device_pc_x86_64.
+---
+ drivers/media/i2c/ov5693.c | 57 ++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 49 insertions(+), 8 deletions(-)
+
+--- a/drivers/media/i2c/ov5693.c
++++ b/drivers/media/i2c/ov5693.c
+@@ -363,6 +363,45 @@
+ 	OV5693_TEST_PATTERN_ROLLING,
+ };
+ 
++/*
++ * A binned readout with the mirror on comes out one column off. On the Surface
++ * Go 4 the full 2592x1944 mode of the front camera has the right colours with
++ * the mirror on, while its binned 1296x972 mode (video calls) with the same
++ * mirror and crop window gives an almost grey picture with a red cast: what
++ * debayering GBRG as BGGR looks like, red and blue both taken from the green
++ * pixels. Starting the ISP's output one column later turns GBRG back into
++ * BGGR. The binned readout has two spare columns and rows past the output
++ * (ov5693_mode_configure()), so one fits. The row shift is for a flipped
++ * binned readout, which the Surface Go 4 does not use. Both take effect the
++ * next time the camera starts streaming.
++ */
++static bool binned_mirror_shift_x = true;
++module_param(binned_mirror_shift_x, bool, 0644);
++MODULE_PARM_DESC(binned_mirror_shift_x,
++		 "Start a binned output one column later when the mirror is on (default: on)");
++
++static bool binned_flip_shift_y;
++module_param(binned_flip_shift_y, bool, 0644);
++MODULE_PARM_DESC(binned_flip_shift_y,
++		 "Start a binned output one row later when the flip is on (default: off)");
++
++/*
++ * The mirror bits are set when HFLIP is off (ov5693_flip_horz_configure()),
++ * the flip bits when VFLIP is on.
++ */
++static int ov5693_offsets_configure(struct ov5693_device *ov5693, bool hflip,
++				    bool vflip)
++{
++	bool shift_x = ov5693->mode.binning_x && !hflip && binned_mirror_shift_x;
++	bool shift_y = ov5693->mode.binning_y && vflip && binned_flip_shift_y;
++	int ret = 0;
++
++	cci_write(ov5693->regmap, OV5693_OFFSET_START_X_REG, shift_x, &ret);
++	cci_write(ov5693->regmap, OV5693_OFFSET_START_Y_REG, shift_y, &ret);
++
++	return ret;
++}
++
+ /* V4L2 Controls Functions */
+ 
+ static int ov5693_flip_vert_configure(struct ov5693_device *ov5693,
+@@ -377,7 +416,8 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	return 0;
++	return ov5693_offsets_configure(ov5693, ov5693->ctrls.hflip->val,
++					enable);
+ }
+ 
+ /*
+@@ -399,7 +439,8 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	return 0;
++	return ov5693_offsets_configure(ov5693, enable,
++					ov5693->ctrls.vflip->val);
+ }
+ 
+ static int ov5693_get_exposure(struct ov5693_device *ov5693, s32 *value)
+@@ -577,9 +618,6 @@
+ 	cci_write(ov5693->regmap, OV5693_CROP_START_X_REG, mode->crop.left,
+ 		  &ret);
+ 
+-	/* Offset X */
+-	cci_write(ov5693->regmap, OV5693_OFFSET_START_X_REG, 0, &ret);
+-
+ 	/* Output Size X */
+ 	cci_write(ov5693->regmap, OV5693_OUTPUT_SIZE_X_REG, mode->format.width,
+ 		  &ret);
+@@ -604,9 +642,6 @@
+ 	cci_write(ov5693->regmap, OV5693_CROP_START_Y_REG, mode->crop.top,
+ 		  &ret);
+ 
+-	/* Offset Y */
+-	cci_write(ov5693->regmap, OV5693_OFFSET_START_Y_REG, 0, &ret);
+-
+ 	/* Output Size Y */
+ 	cci_write(ov5693->regmap, OV5693_OUTPUT_SIZE_Y_REG, mode->format.height,
+ 		  &ret);
+@@ -631,6 +666,12 @@
+ 			OV5693_FORMAT2_HBIN_EN,
+ 			mode->binning_x ? OV5693_FORMAT2_HBIN_EN : 0, &ret);
+ 
++	/* Offset X and Y */
++	if (!ret)
++		ret = ov5693_offsets_configure(ov5693,
++					       ov5693->ctrls.hflip->val,
++					       ov5693->ctrls.vflip->val);
++
+ 	return ret;
+ }
+ 
