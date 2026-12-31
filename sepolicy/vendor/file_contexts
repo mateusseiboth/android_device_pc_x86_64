@@ -129,3 +129,15 @@
 /(vendor|system/vendor)/bin/pc-(bt|touch|ish|b43|xone)-firmware\.sh u:object_r:pc_firmware_exec:s0
 /(vendor|system/vendor)/bin/pc-facetimehd\.sh u:object_r:pc_firmware_exec:s0
 /dev/pc-firmware(/.*)? u:object_r:pc_firmware_dev_file:s0
+
+# The PC's disks and optical drives (public/file.te). Loop, dm and zram keep AOSP's labels.
+/dev/block/sd[a-z]+[0-9]*                 u:object_r:pc_disk_block_device:s0
+/dev/block/nvme[0-9]+n[0-9]+(p[0-9]+)?    u:object_r:pc_disk_block_device:s0
+/dev/block/mmcblk[0-9]+(p[0-9]+)?         u:object_r:pc_disk_block_device:s0
+/dev/block/vd[a-z]+[0-9]*                 u:object_r:pc_disk_block_device:s0
+/dev/block/sr[0-9]+                       u:object_r:pc_disk_block_device:s0
+# Firmware update targets (vendor/device.te).
+/dev/nvme[0-9]+                           u:object_r:pc_nvme_device:s0
+/dev/mei[0-9]+                            u:object_r:pc_mei_device:s0
+/dev/tpm(rm)?[0-9]+                       u:object_r:pc_tpm_device:s0
+/dev/cpu/[0-9]+/msr                       u:object_r:pc_msr_device:s0

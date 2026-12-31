@@ -1,0 +1,2 @@
+# The EFI variables (public/file.te).
+genfscon efivarfs / u:object_r:pc_efivarfs:s0

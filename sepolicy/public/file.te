@@ -18,3 +18,12 @@ type pc_modprobe_exec, exec_type, vendor_file_type, file_type;
 # FaceTime HD): kept in the install folder (/metadata/pc-firmware). pc_firmware_download (platform) writes it,
 # pc_firmware (vendor) checks it, init binds it over /vendor/firmware and the kernel loads it from there.
 type pc_firmware_file, file_type;
+
+# The PC's disks, their partitions and optical drives (/dev/block/sd*, nvme*n*, mmcblk*, vd*, sr*): plain block_device,
+# which no domain but init and the kernel may open (domain.te), until this label. pc-disksd and pc-installd (platform)
+# and fwupd (vendor) use them. Public: both sides name it.
+type pc_disk_block_device, dev_type;
+
+# The EFI variables (efivarfs on /sys/firmware/efi/efivars, mounted by pc-init before Android starts): read and written by
+# pc-installd (boot entries, MokNew) and fwupd (capsule scheduling). No label of its own in AOSP.
+type pc_efivarfs, fs_type;

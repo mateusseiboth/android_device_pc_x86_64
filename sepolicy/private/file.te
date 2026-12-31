@@ -1,0 +1,2 @@
+# New EFI variables (a boot entry, MokNew) are created with the file system's own label.
+allow pc_efivarfs pc_efivarfs:filesystem associate;

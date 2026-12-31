@@ -13,6 +13,9 @@ case "$3" in
     # HD Audio asks for its codec's driver while the controller probes, at boot, and gives up on the
     # sound card when none binds: by the codec's id, then the generic or HDMI parser by module name.
     hdaudio:* | snd-hda-codec-*) load "$3" ;;
+    # Traffic control asks for its queue disciplines by name (sch_htb, sch_fq_codel: the network manager's queues,
+    # PcNetwork's pc-netctl.sh, which may not load vendor modules itself under SELinux).
+    sch_*) load "$3" ;;
 esac
 /system/bin/grep -qxF -- "$3" /dev/pc-modules.byname 2>/dev/null && load "$3"
 exit 1

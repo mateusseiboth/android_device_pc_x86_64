@@ -5,3 +5,10 @@ allow pc_radios pc_rfkill_device:chr_file rw_file_perms;
 
 # /dev/pc-modules.byname: the module names the kernel may ask for, written by pc-drivers.sh, read by pc-modprobe.sh.
 type pc_modules_dev_file, dev_type;
+
+# Firmware update targets (fwupd.te): NVMe controllers' character devices, the Intel MEI, the TPM and the CPUs' MSRs.
+# All were plain device, which no domain may open.
+type pc_nvme_device, dev_type;
+type pc_mei_device, dev_type;
+type pc_tpm_device, dev_type;
+type pc_msr_device, dev_type;

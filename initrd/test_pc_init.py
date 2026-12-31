@@ -220,6 +220,14 @@ class FirstStageTest(PcInitTest):
             self.assertIn(step, steps)
         self.assertEqual(steps[-1], "exec /system/bin/init selinux_setup")
 
+    # The EFI variables for pc-installd and fwupd: only init and the kernel may mount a file system AOSP has no
+    # exception for, so pc-init mounts efivarfs (on an EFI boot) before Android's init takes over.
+    def test_efivarfs_is_mounted_after_sysfs(self):
+        steps = self.steps()
+        step = "mount efivarfs /sys/firmware/efi/efivars efivarfs (if the firmware is EFI)"
+        self.assertIn(step, steps)
+        self.assertLess(steps.index("mount sysfs /sys sysfs"), steps.index(step))
+
 
 if __name__ == "__main__":
     unittest.main()

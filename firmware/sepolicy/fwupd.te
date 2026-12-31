@@ -1,24 +1,65 @@
-# fwupd (firmware/fwupd-pc.rc): reads sysfs, efivarfs and the ESRT, talks to hidraw, USB, NVMe, I2C, MEI and
-# Thunderbolt devices, writes UEFI capsules to the ESP (/mnt/vendor/pc-esp) and EFI variables, and serves
-# System updates (PcInstaller, system_app) over binder. The domain is permissive (the whole device is permissive for
-# now), so it needs no allow rules yet beyond its own service.
+# fwupd (firmware/fwupd-pc.rc): upstream's binder daemon (external/fwupd) for firmware updates from the LVFS, served to
+# System updates (PcInstaller, system_app). It reads the firmware's tables (ESRT, DMI, ACPI, efivars), talks to the
+# devices its plugins update (USB, hidraw, NVMe, I2C touch controllers, MEI, Thunderbolt, eMMC and SCSI disks, the TPM,
+# the CPU's MSRs), writes UEFI capsules and its loader to the ESP (/mnt/vendor/pc-esp, mounted read-write by
+# pc-installd) and the EFI variables that schedule them. It downloads nothing: the app hands it the files. Enforcing.
 type fwupd, domain;
 type fwupd_exec, exec_type, vendor_file_type, file_type;
 type fwupd_data_file, file_type, data_file_type;
 type fwupd_service, service_manager_type;
 init_daemon_domain(fwupd)
-permissive fwupd;
 
 binder_use(fwupd)
 add_service(fwupd, fwupd_service)
 allow fwupd fwupd_data_file:dir create_dir_perms;
 allow fwupd fwupd_data_file:file create_file_perms;
 
-# System updates (PcInstaller runs as system_app) finds the service and calls it; fwupd calls back the app's event
-# listener (progress).
+# System updates (PcInstaller runs as system_app) finds the service and calls it, with the cabinet and the metadata as
+# file descriptors; fwupd calls back the app's event listener (progress).
 allow system_app fwupd_service:service_manager find;
 binder_call(system_app, fwupd)
 binder_call(fwupd, system_app)
+allow fwupd system_app:fd use;
+allow fwupd { app_data_file privapp_data_file system_app_data_file }:file { getattr read map };
 
-# TODO enforcing: the device rules (sysfs/efivarfs reads, the hidraw, usb, nvme, i2c and mei nodes, vfat on
-# /mnt/vendor/pc-esp and efivarfs writes), written from the denials of a real update.
+# Its quirks, the hwdata IDs, its EFI loader (/vendor/etc/fwupd/efi) and its CA certificates, on /vendor.
+allow fwupd vendor_configs_file:dir r_dir_perms;
+allow fwupd vendor_configs_file:file r_file_perms;
+allow fwupd vendor_file:dir r_dir_perms;
+allow fwupd vendor_file:file r_file_perms;
+
+# The firmware's tables and the devices' attributes: ESRT, DMI, ACPI, /sys/bus/{usb,i2c,thunderbolt,nvme}, the CPU,
+# the security lockdown state, /proc/cpuinfo and the kernel's command line. Thunderbolt and some plugins write sysfs
+# attributes (authorization, nvm_authenticate, a device's driver bind for a reset).
+r_dir_file(fwupd, sysfs)
+r_dir_file(fwupd, sysfs_gpu)
+r_dir_file(fwupd, sysfs_usb)
+r_dir_file(fwupd, sysfs_firmware_acpi_tables)
+r_dir_file(fwupd, sysfs_devices_system_cpu)
+allow fwupd { sysfs sysfs_usb }:file w_file_perms;
+allow fwupd proc_cmdline:file r_file_perms;
+allow fwupd proc_cpuinfo:file r_file_perms;
+
+# The EFI variables (pc_efivarfs: pc-init mounts efivarfs before Android starts): read, written (OsIndications,
+# Boot####, BootOrder, fwupd's own) and unlinked; the kernel makes them immutable, so the flag is cleared first.
+allow fwupd pc_efivarfs:dir rw_dir_perms;
+allow fwupd pc_efivarfs:file create_file_perms;
+allowxperm fwupd pc_efivarfs:file ioctl { FS_IOC_GETFLAGS FS_IOC_SETFLAGS };
+
+# The ESP, vfat, mounted read-write on /mnt/vendor/pc-esp: capsules and fwupdx64.efi in EFI/LineageOS.
+allow fwupd mnt_vendor_file:dir r_dir_perms;
+allow fwupd vfat:dir create_dir_perms;
+allow fwupd vfat:file create_file_perms;
+
+# The devices its plugins update.
+allow fwupd usb_device:dir r_dir_perms;
+allow fwupd usb_device:chr_file rw_file_perms;
+allow fwupd hidraw_device:chr_file rw_file_perms;
+allow fwupd pc_i2c_device:chr_file rw_file_perms;
+allow fwupd { pc_nvme_device pc_mei_device pc_tpm_device pc_msr_device }:chr_file rw_file_perms;
+allow fwupd pc_disk_block_device:blk_file rw_file_perms;
+allow fwupd self:capability sys_admin;
+# SCSI and ATA pass-through (SG_IO) for disk firmware; AOSP keeps sys_rawio to debug builds and a few daemons.
+userdebug_or_eng(`allow fwupd self:capability sys_rawio;')
+# libusb finds devices by netlink uevents when it is built with them; this build uses udev=disabled and scans.
+allow fwupd self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;

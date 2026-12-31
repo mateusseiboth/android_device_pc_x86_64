@@ -485,6 +485,13 @@ static int run_write(const struct step *s)
 	return ok ? 0 : -1;
 }
 
+/* A mount on a mount point that exists only on some PCs (efivars on an EFI boot): nothing to do without it. */
+static int run_mount_if_there(const struct step *s) { return access(s->target, F_OK) ? 0 : run_mount(s); }
+static void print_mount_if_there(const struct step *s)
+{
+	printf("mount %s %s %s (if the firmware is EFI)\n", s->source, s->target, s->type);
+}
+
 static void print_remount(const struct step *s) { printf("remount %s rw\n", s->target); }
 static void print_bind(const struct step *s) { printf("bind %s %s\n", s->source, s->target); }
 static void print_write(const struct step *s) { printf("write %s %s\n", s->target, s->data); }
@@ -495,6 +502,7 @@ static void print_write(const struct step *s) { printf("write %s %s\n", s->targe
 #define WRITE(tgt, dat) { run_write, print_write, NULL, tgt, NULL, dat, 0, 0, 0, 0 }
 #define MKDIR(tgt) { run_mkdir, print_mkdir, NULL, tgt, NULL, NULL, 0, 0, 0, 0 }
 #define MKNOD(tgt, md, maj, min) { run_mknod, print_mknod, NULL, tgt, NULL, NULL, 0, md, maj, min }
+#define MOUNT_IF_THERE(src, tgt, typ, fl) { run_mount_if_there, print_mount_if_there, src, tgt, typ, NULL, fl, 0, 0, 0 }
 
 static const struct step FIRST_STAGE[] = {
 	MOUNT("tmpfs", "/dev", "tmpfs", MS_NOSUID, "mode=0755"),
@@ -505,6 +513,10 @@ static const struct step FIRST_STAGE[] = {
 	MOUNT("proc", "/proc", "proc", 0, "hidepid=2,gid=3009"),
 	MOUNT("sysfs", "/sys", "sysfs", 0, NULL),
 	MOUNT("selinuxfs", "/sys/fs/selinux", "selinuxfs", 0, NULL),
+	/* The EFI variables for pc-installd (boot entries, MokNew) and fwupd (capsules). Only init and the kernel may
+	 * mount a file system AOSP has no exception for (system/sepolicy domain.te), so it is mounted here, before
+	 * Android's init; sepolicy labels it pc_efivarfs. */
+	MOUNT_IF_THERE("efivarfs", "/sys/firmware/efi/efivars", "efivarfs", MS_NOSUID | MS_NODEV | MS_NOEXEC),
 	MKNOD("/dev/kmsg", 0600, 1, 11),
 	MKNOD("/dev/random", 0666, 1, 8),
 	MKNOD("/dev/urandom", 0666, 1, 9),
