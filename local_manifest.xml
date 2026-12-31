@@ -32,9 +32,10 @@
   <!-- Desktop UI (Googlebook-like): WM Shell/SystemUI and Launcher3 changes, overlays and flags. -->
   <remove-project name="LineageOS/android_frameworks_base" />
   <project path="frameworks/base" name="android_frameworks_base" remote="pc" revision="lineage-24.0" />
-  <!-- ART: on x86_64 the heap and the low 4GB maps go above 2GB, leaving the MAP_32BIT range to the ARM translator (#119, #664). -->
+  <!-- SELinux: narrow neverallow exceptions for our own service domains (containers, disks, installer) under enforcing. -->
   <remove-project name="LineageOS/android_system_sepolicy" />
   <project path="system/sepolicy" name="android_system_sepolicy" remote="pc" revision="lineage-24.0" />
+  <!-- ART: on x86_64 the heap and the low 4GB maps go above 2GB, leaving the MAP_32BIT range to the ARM translator (#119, #664). -->
   <remove-project name="LineageOS/android_art" />
   <project path="art" name="android_art" remote="pc" revision="lineage-24.0" groups="pdk" />
   <!-- WallpaperPicker2: a pinch with an empty crop is ignored. -->
