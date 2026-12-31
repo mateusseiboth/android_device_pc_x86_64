@@ -28,7 +28,9 @@
              AudioFlinger opens it as a BitPerfectThread: no mixing, no resampling, no volume. -->
         <mixPort name="usb_device bit-perfect output" role="source"
                  flags="AUDIO_OUTPUT_FLAG_BIT_PERFECT"/>
-        <mixPort name="usb_device input" role="sink"/>
+        <!-- One capture stream at a time, shared by every recording, as "primary input" (#749): a USB microphone
+             is one capture PCM, and a second stream could not start while a hotword held the first. -->
+        <mixPort name="usb_device input" role="sink" maxOpenCount="1" maxActiveCount="1"/>
     </mixPorts>
     <devicePorts>
         <devicePort tagName="USB Host Out" type="AUDIO_DEVICE_OUT_USB_ACCESSORY" role="sink">
