@@ -17,3 +17,30 @@ domain_auto_trans(kernel, pc_modprobe_exec, pc_modprobe)
 # loaded under enforcing (regulatory.db was the one the VM asked for).
 allow kernel { vendor_file pc_firmware_file }:system firmware_load;
 allow kernel pc_firmware_file:file r_file_perms;
+
+# pc-init's children on the initramfs' devtmpfs (initrd/pc_init.c, label_devtmpfs_after_policy): the kernel log copy,
+# the first-start text and pc-prepare run in the kernel's domain with the initramfs as root, so their /dev is devtmpfs,
+# where every node is "device" once the policy loads, and no domain may open, read or write that (domain.te
+# neverallow). A child relabels kmsg, console, tty0 and the GPUs' nodes as Android's /dev has them; the children then use
+# them as before. A /dev/dri the GPU's driver makes after the policy loaded is gpu_device from the start.
+allow kernel device:dir { r_dir_perms relabelfrom };
+allow kernel device:chr_file { getattr relabelfrom };
+allow kernel { kmsg_device console_device tty_device gpu_device }:chr_file relabelto;
+allow kernel gpu_device:dir { r_dir_perms relabelto };
+type_transition kernel device:dir gpu_device "dri";
+allow kernel kmsg_device:chr_file r_file_perms;
+allow kernel { console_device tty_device }:chr_file rw_file_perms;
+allow kernel gpu_device:chr_file { rw_file_perms map };
+
+# kdevtmpfs keeps that devtmpfs in step with the devices after the policy loads (a USB disk, an input device, a GPU whose
+# module ueventd loads): it makes and removes their nodes and folders. Nothing opens them through these rules.
+allow kernel device:dir create_dir_perms;
+allow kernel device:{ chr_file blk_file } { create setattr unlink getattr };
+allow kernel gpu_device:dir rw_dir_perms;
+allow kernel gpu_device:chr_file { create setattr unlink };
+
+# The first-start screen waits for SurfaceFlinger by the names of the running processes (/proc/<pid>/comm, pc_init.c
+# has_surfaceflinger), and a module load stuck for long logs ueventd's threads (log_ueventd_stacks: their stat lines;
+# their kernel stacks need ptrace, which AOSP forbids on ueventd, so the SysRq w and l dumps after them carry those).
+allow kernel domain:dir r_dir_perms;
+allow kernel domain:file { open read getattr };

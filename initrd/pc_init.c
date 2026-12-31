@@ -67,6 +67,7 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -3453,6 +3454,63 @@ static void start_kernel_log(void)
 			close(fds[i]);
 }
 
+/* ---- labels on the initramfs' devtmpfs once the SELinux policy is in -------------------------- */
+
+/* pc-init's children keep the initramfs as their root after Android's init takes over: the kernel log copy
+ * (start_kernel_log) reads /dev/kmsg, the first-start text draws on /dev/tty0, and pc-prepare reads /dev/kmsg and
+ * draws through /dev/dri/card*. Those are devtmpfs nodes, and once init loads the policy every one of them is "device",
+ * which no domain may open, read or write (system/sepolicy domain.te neverallow): under enforcing the copy and the
+ * first-start screen stopped. A child waits for the policy (its own context turns from the initial SID's name, "kernel",
+ * into "u:r:kernel:s0") and gives them the labels Android's /dev has. sepolicy/private/kernel.te lets the kernel domain
+ * relabel them and use them; a /dev/dri the GPU's driver makes later is gpu_device by a type_transition. */
+#define POLICY_WAIT_SECONDS 300
+
+static const struct {
+	const char *path;
+	const char *label;
+} DEVTMPFS_LABELS[] = {
+	{ "/dev/kmsg", "u:object_r:kmsg_device:s0" },
+	{ "/dev/console", "u:object_r:console_device:s0" },
+	{ "/dev/tty0", "u:object_r:tty_device:s0" },
+	{ "/dev/dri", "u:object_r:gpu_device:s0" },
+};
+
+static int is_policy_loaded(void)
+{
+	char context[64] = "";
+	read_file("/proc/self/attr/current", context, sizeof context);
+	return !strncmp(context, "u:r:", 4);
+}
+
+static void label_node(const char *path, const char *label)
+{
+	if (lsetxattr(path, "security.selinux", label, strlen(label) + 1, 0) && errno != ENOENT)
+		say("cannot label %s: %s", path, strerror(errno));
+}
+
+static void label_devtmpfs_after_policy(void)
+{
+	if (fork() != 0)
+		return;
+	for (int i = 0; i < POLICY_WAIT_SECONDS * 20 && !is_policy_loaded(); i++)
+		usleep(50000);
+	if (!is_policy_loaded())
+		_exit(0);
+	for (size_t i = 0; i < sizeof DEVTMPFS_LABELS / sizeof *DEVTMPFS_LABELS; i++)
+		label_node(DEVTMPFS_LABELS[i].path, DEVTMPFS_LABELS[i].label);
+	DIR *dri = opendir("/dev/dri");
+	for (struct dirent *e; dri && (e = readdir(dri));) {
+		char path[NAME_MAX + 16];
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof path, "/dev/dri/%s", e->d_name);
+		label_node(path, "u:object_r:gpu_device:s0");
+	}
+	if (dri)
+		closedir(dri);
+	_exit(0);
+}
+
 /* KernelSU's module from the system being started (kernel/build_kernelsu.sh), loaded on every start unless pc.ksu=0
  * or Settings' KernelSU switch is off. 20261222-0749 had it off by default, while the module of 20261221-1630 killed
  * init on Intel CPUs with IBT (#494, fixed in the module); a switch turned off there stays off. It goes in while
@@ -3927,6 +3985,8 @@ static int stage1(void)
 		show_first_start(strstr(cmdline, " quiet") != NULL);
 	else
 		stop_text_console();
+	/* Forked before the switch to the Android root: it labels the initramfs' /dev, where the children above live. */
+	label_devtmpfs_after_policy();
 	if (chdir(ANDROID_ROOT) || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"))
 		halt_with("cannot switch to the Android root");
 	for (size_t i = 0; i < sizeof FIRST_STAGE / sizeof *FIRST_STAGE; i++)
