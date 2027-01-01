@@ -137,3 +137,8 @@ allow kernel { cache_file rootfs }:lnk_file { getattr read };
 # root credentials pc-init mounted with pass it through CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, as they would outside
 # SELinux (system/sepolicy kernel.te, the neverallow is lifted for this).
 allow kernel self:global_capability_class_set { dac_override dac_read_search };
+
+# pc-init's watch on a module load that does not return (STUCK_LOAD_SECONDS, initrd/pc_init.c) reads ueventd's
+# threads' kernel stacks (/proc/<pid>/task/<tid>/stack), which takes sys_ptrace, an AOSP neverallow: that dump goes
+# without the stacks (SysRq w and l still follow), so the refusal is not logged.
+dontaudit kernel self:global_capability_class_set sys_ptrace;
