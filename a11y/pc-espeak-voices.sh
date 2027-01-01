@@ -124,6 +124,14 @@ main() {
         watches="$watches $dir:n"
         seedUser "${dir##*/}" 30 &
     done
+    # Besides the watches, every user is looked at again every 20 s: a user made while the system runs (Settings, pm
+    # create-user) got its app folder from installd at once and the watch's run found nothing to copy for it (VM,
+    # 2027-01-01). The checks are a few stats; the lock keeps one copy per user.
+    (while sleep 20; do
+        for dir in "$USER_DE"/[0-9]*; do
+            [ -d "$dir" ] && seedUser "${dir##*/}" 6
+        done
+    done) &
     inotifyd - $watches | while read -r events dir name; do
         onEvent "$dir" "$name"
     done
