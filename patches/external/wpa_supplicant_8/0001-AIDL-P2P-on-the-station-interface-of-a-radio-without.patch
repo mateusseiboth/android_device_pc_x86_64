@@ -275,7 +275,7 @@ index 4565aee..bb42cad 100644
 +	}
 +	// Added here before the framework adds it as the station, the station
 +	// interface would be filed as P2P only and the station's add would fail.
-+	if (!sta_wpa_s && name == android::base::GetProperty("wifi.interface", "wlan0")) {
++	if (!sta_wpa_s && name == ::android::base::GetProperty("wifi.interface", "wlan0")) {
 +		wpa_printf(MSG_INFO, "P2P on %s waits for its station interface", name.c_str());
 +		return {nullptr, createStatus(SupplicantStatusCode::FAILURE_IFACE_UNKNOWN)};
 +	}
