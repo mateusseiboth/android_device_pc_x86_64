@@ -3589,6 +3589,16 @@ static void find_stick_addons(struct plan *p)
 #define KMSG_MAX (4 << 20)
 #define LOG_FOLDERS 3
 
+/* What pc-init makes here before the policy loads gets no SELinux label on an install's ext4 (the live ISO's are
+ * tmpfs), and under enforcing pc-bootlog.sh, logcat and this kernel log copy were refused the folder until a restorecon
+ * that came too late. They get /metadata/pc-logs' own label (sepolicy file_contexts) at once. */
+static void label_boot_log(const char *path)
+{
+	static const char label[] = "u:object_r:pc_logs_file:s0";
+	if (lsetxattr(path, "security.selinux", label, sizeof label, 0) && errno != ENOTSUP)
+		say("%s: cannot label: %s", path, strerror(errno));
+}
+
 static void rotate_boot_logs(void)
 {
 	char from[PATH_MAX], to[PATH_MAX];
@@ -3601,6 +3611,8 @@ static void rotate_boot_logs(void)
 	}
 	mkdir(BOOT_LOGS, 0700);
 	mkdir(BOOT_LOGS "/boot-1", 0700);
+	label_boot_log(BOOT_LOGS);
+	label_boot_log(BOOT_LOGS "/boot-1");
 }
 
 /* "6,1234,5678901,-;text" becomes "[    5.678901] text". */
@@ -3828,6 +3840,8 @@ static void start_kernel_log(void)
 	}
 	int kmsg = open("/dev/kmsg", O_RDONLY | O_CLOEXEC);
 	int out = open(BOOT_LOGS "/boot-1/kernel.txt", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	label_boot_log(BOOT_LOGS "/boot-1/boot_id");
+	label_boot_log(BOOT_LOGS "/boot-1/kernel.txt");
 	struct load_watch watch = {
 		.proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC),
 		.sysrq = open("/proc/sysrq-trigger", O_WRONLY | O_CLOEXEC),

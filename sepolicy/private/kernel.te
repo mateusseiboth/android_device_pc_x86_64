@@ -137,7 +137,3 @@ allow kernel { cache_file rootfs }:lnk_file { getattr read };
 # root credentials pc-init mounted with pass it through CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, as they would outside
 # SELinux (system/sepolicy kernel.te, the neverallow is lifted for this).
 allow kernel self:global_capability_class_set { dac_override dac_read_search };
-
-# pc-init's copy of the kernel log (start_kernel_log) writes a file it opened before the policy loaded: on an install
-# that file is unlabeled until pc-platform.rc's restorecon, and every line in between was refused.
-allow kernel unlabeled:file { getattr write append };
