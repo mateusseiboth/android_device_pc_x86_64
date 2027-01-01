@@ -55,3 +55,6 @@ allow system_app cgroup_v2:file r_file_perms;
 # Settings' SystemPropPoker after a developer option changes sends every listed service a transaction: netd, vold,
 # system_suspend and artd refuse system_app, and the poker skips them.
 dontaudit system_app { netd vold system_suspend artd }:binder call;
+# The same poke makes these daemons' binder threads look up libutils in /vendor/lib64 (the Mesa copy, a
+# same-process HAL file): refused, they keep using the system copy they already have mapped.
+dontaudit { keystore credstore gatekeeperd incidentd audio_vendor_parameter_parser adbroot } same_process_hal_file:file { read open getattr map execute };
