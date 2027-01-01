@@ -34,3 +34,9 @@ dontaudit pc_espeak_seed self:global_capability_class_set dac_read_search;
 # One lock per user (/dev/pc-espeak-voices/<user>); init makes the folder.
 allow pc_espeak_seed pc_espeak_seed_lock_file:dir create_dir_perms;
 allow init pc_espeak_seed_lock_file:dir { create search getattr setattr relabelto };
+
+# A user where eSpeak NG has not started yet has no folder of the app: installd makes it at the first start and the
+# engine looks for its data at once, so the copy lost that race (pc-espeak-voices.sh, makeAppDir). The folder is made
+# here as installd makes it, directly with its label (mkdir -Z), in the user's /data/user_de/<user>.
+allow pc_espeak_seed system_data_file:dir { write add_name };
+allow pc_espeak_seed self:process setfscreate;

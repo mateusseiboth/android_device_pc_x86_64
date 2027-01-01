@@ -67,10 +67,25 @@ unpack() { # app folder
     return $status
 }
 
+# The app's folder in a user where the app has not started yet. installd makes it at the app's first start, and the
+# engine looks for its data right then: the copy lost that race and the engine showed its own download screen. Made
+# here as installd makes it (the app's uid in that user, the user's categories next to the app's, mode 700), from the
+# folder of user 0; installd keeps a folder that is already right.
+makeAppDir() { # user id, app folder
+    local ref="$USER_DE/0/$PKG" user=$1 appId ctx
+    [ "$user" != 0 ] && [ -d "$ref" ] && [ -d "$USER_DE/$user" ] && [ ! -e "$2" ] || return 1
+    appId=$(( $(stat -c %u "$ref") % 100000 ))
+    ctx=$(stat -c %C "$ref") || return 1
+    ctx="${ctx%%:c*}:c$((appId & 255)),c$((256 + ((appId >> 8) & 255))),c$((512 + (user & 255))),c$((768 + ((user >> 8) & 255)))"
+    mkdir -Z "$ctx" -m 700 "$2" && chown "$((user * 100000 + appId)):$((user * 100000 + appId))" "$2" \
+        && say "made eSpeak NG's folder for user $user before its first start"
+}
+
 seedUser() { # user id, seconds to wait for the app's folder to be ready
     local appDir="$USER_DE/$1/$PKG" waited=0
     while ! isAppDirReady "$appDir"; do
         [ "$waited" -lt "$2" ] || return 0
+        [ "$waited" = 5 ] && makeAppDir "$1" "$appDir"
         sleep 1
         waited=$((waited + 1))
     done
