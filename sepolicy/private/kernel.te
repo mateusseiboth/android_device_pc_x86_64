@@ -60,3 +60,38 @@ allow kernel shell_exec:file { getattr open read execute map };
 # (regulatory.db was refused in the VM; on a PC every GPU, Wi-Fi and Bluetooth firmware).
 allow kernel vendor_file:dir search;
 allow kernel vendor_file:file { getattr open read };
+
+# Writable system (#765): pc-init mounts the Android root as an overlay (initrd/pc_init.c, system-rw/<build>/upper and
+# work) before Android's init loads the policy, so overlayfs makes every change on the upper layer with the credentials
+# of its mounter, the kernel's domain. A root shell (su, after mount -o remount,rw /) writes /system through it: the
+# overlay checks su on the overlay's file and the kernel on the upper layer's copy, which keeps the lower file's label
+# (copy up) or takes the new file's. AOSP leaves the kernel out of its neverallow on changing system files on
+# userdebug and eng builds for the same case (the first stage's adb remount overlays). A user build has no su, and its
+# system stays read only under enforcing. /vendor/app, /vendor/overlay and the microdroid files stay read only: only
+# the system domains AOSP lists may read those.
+userdebug_or_eng(`
+  allow kernel {
+    system_file_type
+    vendor_file_type
+    -vendor_app_file
+    -vendor_overlay_file
+    -vendor_microdroid_file
+  }:dir create_dir_perms;
+  allow kernel {
+    system_file_type
+    vendor_file_type
+    -vendor_app_file
+    -vendor_overlay_file
+    -vendor_microdroid_file
+  }:{ file lnk_file } create_file_perms;
+  # A removed or renamed lower file leaves a whiteout, a 0:0 character device the overlay makes in its work folder
+  # and renames into place (system/sepolicy domain.te lets the kernel rename only those).
+  allow kernel { system_file_type vendor_file_type }:chr_file { create getattr setattr unlink link rename };
+  # The work folder: made by pc-init before the policy was there, so unlabeled on ext4 and tmpfs on the live ISO.
+  # Copies are made there with their final label; a whiteout takes system_file instead of the label of the folder, as no
+  # domain may create an unlabeled file.
+  allow kernel { unlabeled tmpfs }:dir { search getattr open read write add_name remove_name };
+  type_transition kernel { unlabeled tmpfs }:chr_file system_file;
+  # Copy up keeps the owner, mode and times of each file.
+  allow kernel self:global_capability_class_set { chown fowner fsetid };
+')
