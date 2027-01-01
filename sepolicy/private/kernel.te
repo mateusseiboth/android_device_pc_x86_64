@@ -36,7 +36,7 @@ allow kernel gpu_device:chr_file { rw_file_perms map };
 # module ueventd loads): it makes and removes their nodes and folders. Nothing opens them through these rules.
 allow kernel device:dir create_dir_perms;
 allow kernel device:{ chr_file blk_file } { create setattr unlink getattr };
-allow kernel gpu_device:dir rw_dir_perms;
+allow kernel gpu_device:dir { rw_dir_perms create };
 allow kernel gpu_device:chr_file { create setattr unlink };
 
 # The first-start screen waits for SurfaceFlinger by the names of the running processes (/proc/<pid>/comm, pc_init.c
@@ -127,3 +127,11 @@ allow kernel {
 # /tmp: shell.te lets only a few domains into shell_data_file.
 allow kernel shell_data_file:dir getattr;
 allow kernel { cache_file rootfs }:lnk_file { getattr read };
+# The same check on files root does not own (logd is 0550 logd:logd, exec refused, logd restarted every 5 s): the
+# root credentials pc-init mounted with pass it through CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, as they would outside
+# SELinux (system/sepolicy kernel.te, the neverallow is lifted for this).
+allow kernel self:global_capability_class_set { dac_override dac_read_search };
+
+# A driver loaded by pc-drivers.sh (modprobe) checks its signature against the caller's keyrings from a kworker: the
+# kernel keyring it needs is its own, the lookup in pc_drivers' is not.
+dontaudit kernel pc_drivers:key search;

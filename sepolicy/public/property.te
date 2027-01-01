@@ -52,3 +52,8 @@ attribute pc_vendor_firmware_prop_reader;
 # every process that draws. pc-gpu-power.sh finds it (vendor.pc.gpu.driver) and init copies it (pc-platform.rc): a
 # vendor script may not set a system property, and the default label is one vendor HALs and apps may not read.
 system_public_prop(pc_gpu_driver_prop)
+
+# mesa.<option>: Mesa's os_get_option looks up each debug option under this prefix too (after debug.mesa. and
+# vendor.mesa.) in every process that loads Mesa. Unset, so only the lookups; the default label is one vendor HALs and
+# apps may not read.
+system_public_prop(pc_mesa_prop)

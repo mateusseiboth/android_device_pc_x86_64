@@ -113,3 +113,6 @@ persist.sys.pc.bootanim u:object_r:pc_bootanim_settings_prop:s0 exact enum capiv
 
 # The panel's GPU driver for Mesa's EGL, copied by init from vendor.pc.gpu.driver (pc-platform.rc, public/property.te).
 drm.gpu.vendor_name u:object_r:pc_gpu_driver_prop:s0 exact string
+
+# Mesa's options (public/property.te, pc_mesa_prop): looked up in every process that draws.
+mesa. u:object_r:pc_mesa_prop:s0 prefix string
