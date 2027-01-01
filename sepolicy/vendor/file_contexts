@@ -108,6 +108,12 @@
 # its own labels.
 /sys/devices/pci[0-9a-f]{4}:[0-9a-f]{2}(/[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])+/(uevent|vendor|device|subsystem_vendor|subsystem_device|revision|class) u:object_r:sysfs_gpu:s0
 
+# Wakeup sources of real devices (ACPI buttons and lid, the RTC, PCI and USB devices): each device's wakeup/wakeupN
+# folder, which /sys/class/wakeup links to. AOSP labels only /devices/virtual/wakeup (genfs_contexts); system_suspend
+# reads the statistics of every source for the battery stats and was refused the others. ueventd's restorecon of each
+# wakeupN device gives them sysfs_wakeup.
+/sys/devices/.*/wakeup/wakeup[0-9]+(/.*)? u:object_r:sysfs_wakeup:s0
+
 # Boot scripts (pc_boot_script.te): each runs in its own domain.
 /(vendor|system/vendor)/bin/pc-modprobe\.sh u:object_r:pc_modprobe_exec:s0
 /(vendor|system/vendor)/bin/pc-drivers\.sh u:object_r:pc_drivers_exec:s0

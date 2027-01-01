@@ -6,3 +6,7 @@ get_prop(system_server, pc_audio_settings_prop)
 # Settings > Display > Multiple screens and Meta+P (#772): DisplayManagerService keeps "Second screen only" in
 # persist.sys.pc.display.external_only, which drm_hwcomposer reads at the next start.
 set_prop(system_server, pc_display_settings_prop)
+
+# Wi-Fi without a vendor Wi-Fi HAL (the PC has none): WifiNative takes the interface's name from wifi.interface
+# (packages/modules/Wifi WifiNative.getClientInterfaceName fallback), wlan0 when it cannot read it.
+get_prop(system_server, wifi_hal_prop)
