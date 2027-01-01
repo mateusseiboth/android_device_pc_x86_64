@@ -3,16 +3,20 @@
 # post-fs). The image ships android.hardware.wifi.direct and android.hardware.wifi.passpoint for every PC; a feature
 # no adapter here supports, or one that is not turned on, gets pc-no-wifi-<feature>.xml (unavailable-feature) laid
 # over its file, as pc-drivers.sh does for Vulkan. iw lists what each radio (phy) offers:
-#   Wi-Fi Direct  a P2P device among the interface modes. Android runs P2P on the supplicant's p2p-dev-wlan0
-#                 (wifi.direct.interface), which only a driver with a P2P device can create: iwlwifi, ath9k/10k/11k/12k,
-#                 mt76 (MT7921/MT7922/MT7925), brcmfmac. rtw88/rtw89, mwifiex and most USB dongles have none.
+#   Wi-Fi Direct  a P2P device among the interface modes: Android runs P2P on the supplicant's p2p-dev-wlan0
+#                 (wifi.direct.interface in device.mk), which only a driver with a P2P device can create: iwlwifi,
+#                 ath10k/11k/12k, mt76 (MT7921/MT7922/MT7925), brcmfmac. A radio with P2P-client and P2P-GO but no
+#                 P2P device (rtw89, ath9k, many USB dongles) runs it on p2p0 instead, a second station interface on
+#                 wlan0's radio (pc-wifi-p2p0.sh), when its interface combinations let p2p0 and then its group run
+#                 beside wlan0; the vendor HAL offers P2P only with a P2P device, so images with it keep to that.
 #                 Opt-in: /metadata/pc-wifi-direct or pc.wifi=direct on the kernel command line.
 #   Passpoint     the "frame" command (action frames for GAS/ANQP). Only a vendor Wi-Fi HAL reports Passpoint to the
 #                 framework, so the file is there only on images built with PC_WIFI_HAL=true (device.mk).
 #   Wi-Fi Aware   NAN among the interface modes (in kernel 7.2 only Intel BE200/BE201/BE202 with NAN firmware). The
 #                 file is there only on images built with PC_WIFI_HAL=true and PC_WIFI_AWARE=true (device.mk).
 #                 Opt-in: /metadata/pc-wifi-aware or pc.wifi=aware on the kernel command line.
-# Both opt-ins on the command line: pc.wifi=direct,aware. The results go to vendor.pc.wifi.p2p, vendor.pc.wifi.passpoint
+# Both opt-ins on the command line: pc.wifi=direct,aware. The results go to vendor.pc.wifi.p2p (Wi-Fi Direct possible
+# either way: Settings shows its switch), vendor.pc.wifi.p2p_iface (p2p-dev-wlan0, p2p0 or off), vendor.pc.wifi.passpoint
 # and vendor.pc.wifi.nan. A USB adapter plugged in after boot counts from the next boot.
 #   pc-wifi-features.sh [SYSFS] [PERMISSIONS]   (defaults /sys and /vendor/etc/permissions)
 
@@ -42,25 +46,78 @@ if has_pci_wifi; then
 fi
 
 # Lines "mode:<interface mode>" and "cmd:<command>" for one radio, from the "Supported interface modes" and
-# "Supported commands" lists of iw (other lists, such as the frame types, name the same modes).
+# "Supported commands" lists of iw (other lists, such as the frame types, name the same modes), and "combo:p2p0" when
+# one of its interface combinations holds wlan0 with a second station (p2p0 looking for devices) and with a P2P group
+# owner or client (p2p0 in a group). A combination is "#{ managed } <= 1, #{ AP, P2P-client, P2P-GO } <= 1," with
+# "total <= 2, #channels <= 1" on the next line; each interface takes a free place in the narrowest limit naming it.
 phy_caps() {
     /vendor/bin/iw_vendor phy "$1" info 2>/dev/null | awk '
+        function fits(need,    want, left, n, i, j, best) {
+            n = split(need, want, "+")
+            if (n > total) return 0
+            for (j = 1; j <= nlim; j++) left[j] = lmax[j]
+            for (i = 1; i <= n; i++) {
+                best = 0
+                for (j = 1; j <= nlim; j++) {
+                    if (left[j] < 1 || index(ltypes[j], "," want[i] ",") == 0) continue
+                    if (best == 0 || lcount[j] < lcount[best]) best = j
+                }
+                if (best == 0) return 0
+                left[best]--
+            }
+            return 1
+        }
+        /^\t+ \* #\{ / {
+            nlim = 0
+            n = split($0, part, "#\\{ ")
+            for (i = 2; i <= n; i++) {
+                types = part[i]
+                sub(/ \}.*/, "", types)
+                nlim++
+                lcount[nlim] = gsub(/, /, ",", types) + 1
+                ltypes[nlim] = "," types ","
+                max = part[i]
+                sub(/.*\} <= /, "", max)
+                sub(/[^0-9].*/, "", max)
+                lmax[nlim] = max + 0
+            }
+            next
+        }
+        /^\t+   total <= / {
+            total = $0
+            sub(/.*total <= /, "", total)
+            sub(/[^0-9].*/, "", total)
+            total += 0
+            if (nlim && fits("managed+managed") && fits("managed+P2P-GO") && fits("managed+P2P-client")) print "combo:p2p0"
+            nlim = 0
+            next
+        }
         /^\tSupported interface modes:/ { m = 1; c = 0; next }
         /^\tSupported commands:/ { c = 1; m = 0; next }
         /^\t[^\t]/ { m = 0; c = 0 }
         /^\t\t \* / { sub(/^\t\t \* /, ""); if (m) print "mode:" $0; if (c) print "cmd:" $0 }'
 }
 
+has() {
+    case "$caps" in *"$1"*) return 0 ;; esac
+    return 1
+}
+# p2p: a radio with a P2P device (p2p-dev-wlan0). p2p0: wlan0's radio has none but can run p2p0 beside wlan0.
 p2p=false
+p2p0=false
 passpoint=false
 nan=false
+wlan0_phy=$(cat "$sysfs/class/net/wlan0/phy80211/name" 2>/dev/null)
 for phy in "$sysfs"/class/ieee80211/*; do
     [ -e "$phy" ] || continue
     caps=$(phy_caps "${phy##*/}")
-    case "$caps" in *"mode:P2P-device"*) p2p=true ;; esac
-    case "$caps" in *"cmd:frame"*) passpoint=true ;; esac
-    case "$caps" in *"mode:NAN"*) nan=true ;; esac
+    has "mode:P2P-device" && p2p=true
+    [ "${phy##*/}" = "$wlan0_phy" ] && has "mode:P2P-client" && has "mode:P2P-GO" && has "combo:p2p0" && p2p0=true
+    has "cmd:frame" && passpoint=true
+    has "mode:NAN" && nan=true
 done
+# The vendor HAL's interface matrix offers P2P only on a radio with a P2P device.
+[ -e /vendor/etc/wifi/vendor_hals/pc.xml ] && p2p0=false
 
 # The features turned on: pc.wifi=<feature>[,<feature>] on the kernel command line, or /metadata/pc-wifi-<feature>.
 wifi_on=,
@@ -83,11 +140,20 @@ keep_or_hide() {
     [ "$2" = true ] && return 0
     mount -o bind,ro "/vendor/etc/pc-no-wifi-$1.xml" "$file"
 }
-keep_or_hide direct "$([ "$p2p" = true ] && [ "$direct_on" = true ] && echo true)"
+# Where Wi-Fi Direct runs. On p2p0 the group takes p2p0 itself (p2p_supplicant_p2p0_overlay.conf): these drivers allow
+# two interfaces at once, not a third one for the group. init.pc.rc points wifi.direct.interface at p2p0 and runs
+# pc-wifi-p2p0.sh, which adds it.
+direct_iface=off
+[ "$direct_on" = true ] && [ "$p2p0" = true ] && direct_iface=p2p0
+[ "$direct_on" = true ] && [ "$p2p" = true ] && direct_iface=p2p-dev-wlan0
+[ "$direct_iface" = p2p0 ] &&
+    mount -o bind,ro /vendor/etc/wifi/p2p_supplicant_p2p0_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf
+keep_or_hide direct "$([ "$direct_iface" != off ] && echo true)"
 keep_or_hide passpoint "$passpoint"
 keep_or_hide aware "$([ "$nan" = true ] && [ "$aware_on" = true ] && echo true)"
 
-setprop vendor.pc.wifi.p2p "$p2p"
+setprop vendor.pc.wifi.p2p "$([ "$p2p" = true ] || [ "$p2p0" = true ] && echo true || echo false)"
+setprop vendor.pc.wifi.p2p_iface "$direct_iface"
 setprop vendor.pc.wifi.passpoint "$passpoint"
 setprop vendor.pc.wifi.nan "$nan"
-log "P2P device $p2p (turned on: $direct_on), action frames $passpoint, NAN $nan (turned on: $aware_on)"
+log "P2P device $p2p, P2P on p2p0 $p2p0 (turned on: $direct_on, on $direct_iface), action frames $passpoint, NAN $nan (turned on: $aware_on)"

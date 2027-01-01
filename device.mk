@@ -496,17 +496,22 @@ PRODUCT_VENDOR_PROPERTIES += \
     wifi.interface=wlan0 \
     wifi.direct.interface=p2p-dev-wlan0
 # Wi-Fi Direct (opt-in) and Passpoint: wifi/pc-wifi-features.sh, run by pc-drivers.sh before the framework reads the
-# features, keeps each one only on a PC whose adapter can do it (iw_vendor lists the radio's modes and commands) and
-# lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's p2p-dev-wlan0 with
-# p2p_supplicant_overlay.conf; PcTetheringOverlay lets a device joined to the PC's group get an address.
+# features, keeps each one only on a PC whose adapter can do it (iw_vendor lists the radio's modes, commands and
+# interface combinations) and lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's
+# p2p-dev-wlan0 with p2p_supplicant_overlay.conf on a radio with a P2P device; on one with only P2P-client and P2P-GO it
+# runs on p2p0 (wifi/pc-wifi-p2p0.sh adds it, init.pc.rc sets wifi.direct.interface) with
+# p2p_supplicant_p2p0_overlay.conf laid over the first. PcTetheringOverlay lets a device joined to the PC's group get an
+# address.
 PRODUCT_PACKAGES += \
     iw_vendor \
+    pc-wifi-p2p0.sh \
     PcTetheringOverlay
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/wifi/pc-wifi-features.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wifi-features.sh \
     device/pc/pc_x86_64/wifi/pc-no-wifi-direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/pc-no-wifi-direct.xml \
     device/pc/pc_x86_64/wifi/pc-no-wifi-passpoint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/pc-no-wifi-passpoint.xml \
     device/pc/pc_x86_64/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf \
+    device/pc/pc_x86_64/wifi/p2p_supplicant_p2p0_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_p2p0_overlay.conf \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml
 # Vendor Wi-Fi HAL (AOSP's android.hardware.wifi-service over wifi/hal's generic nl80211 legacy HAL): Passpoint, the
 # driver's interface combinations (hotspot on wlan1 while wlan0 stays connected), the regulatory domain. It changes

@@ -124,6 +124,9 @@ vendor.pc.display.max_bpc_range u:object_r:vendor_pc_display_prop:s0 exact strin
 
 # Set by pc-radios.sh presence (wifi/): true while a Wi-Fi adapter is there, false once none showed up.
 vendor.pc.wifi.present u:object_r:vendor_pc_wifi_prop:s0 exact bool
+# Set by pc-wifi-features.sh (wifi/, run by pc-drivers.sh): where Wi-Fi Direct runs; p2p0 makes init.pc.rc set
+# wifi.direct.interface and start pc-wifi-p2p0.
+vendor.pc.wifi.p2p_iface u:object_r:vendor_pc_wifi_prop:s0 exact enum off p2p-dev-wlan0 p2p0
 
 # Physical battery readings and snapshot generation.
 vendor.pc.battery.count u:object_r:vendor_pc_battery_prop:s0 exact int
