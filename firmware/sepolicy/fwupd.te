@@ -75,3 +75,7 @@ allow fwupd self:capability sys_admin;
 userdebug_or_eng(`allow fwupd self:capability sys_rawio;')
 # libusb finds devices by netlink uevents when it is built with them; this build uses udev=disabled and scans.
 allow fwupd self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+
+# The block device walk of the host security checks also passes the APEX loop devices, their dm devices and zram, and
+# /dev/block: not needed for the checks, refused without a log line.
+dontaudit fwupd { sysfs_loop sysfs_dm sysfs_zram block_device }:dir search;

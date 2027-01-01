@@ -66,7 +66,7 @@ r_dir_file(pc_diagnostics_app, { sysfs_mem_sleep sysfs_suspend_stats sysfs_wakeu
 allow pc_diagnostics_app proc_pid_max:file r_file_perms;
 
 # connectivity.txt runs ip (addresses, rules, routes of every table): netlink route dumps, as dumpstate lists them.
-allow pc_diagnostics_app self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read };
+allow pc_diagnostics_app self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read nlmsg };
 allowxperm pc_diagnostics_app self:netlink_route_socket nlmsg { RTM_GETLINK RTM_GETADDR RTM_GETROUTE RTM_GETRULE };
 # network.txt lists the interfaces (/sys/class/net); modules.txt and the interrupt counts (/proc/modules, interrupts).
 r_dir_file(pc_diagnostics_app, sysfs_net)
