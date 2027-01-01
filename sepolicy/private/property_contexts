@@ -116,3 +116,8 @@ drm.gpu.vendor_name u:object_r:pc_gpu_driver_prop:s0 exact string
 
 # Mesa's options (public/property.te, pc_mesa_prop): looked up in every process that draws.
 mesa. u:object_r:pc_mesa_prop:s0 prefix string
+
+# Wi-Fi Direct on p2p0 (rootdir/init.pc.rc): init.pc.rc adds p2p0 again at every supplicant start, a trigger on
+# init.svc.wpa_supplicant. init.pc.rc is a vendor file, so vendor_init parses it and refuses a trigger on a property it
+# may not read; under the default init.svc. prefix (init_service_status_private_prop) the action was dropped.
+init.svc.wpa_supplicant u:object_r:init_service_status_prop:s0 exact string

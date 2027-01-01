@@ -20,6 +20,9 @@ allow pc_framework_script system_data_file:dir r_dir_perms;
 typeattribute pc_framework_script pc_hardware_sysfs_reader;
 r_dir_file(pc_framework_script, sysfs)
 r_dir_file(pc_framework_script, sysfs_devices_block)
+# pc-headless-apps.sh asks whether /data's disk spins: on an install with data.img that is the loop device's queue
+# (sysfs_loop), which reports the flag of the disk under it.
+r_dir_file(pc_framework_script, sysfs_loop)
 # The Surface Go's phantom PS/2 keyboard port released: bind_mode and drvctl of the i8042 ports, labeled in
 # genfs_contexts so that nothing else in sysfs is written.
 type pc_sysfs_serio_control, fs_type, sysfs_type;
