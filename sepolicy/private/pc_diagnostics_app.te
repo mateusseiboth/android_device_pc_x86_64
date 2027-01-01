@@ -59,3 +59,8 @@ unix_socket_connect(pc_diagnostics_app, pc_containerd, pc_containerd)
 
 # The sound cards and their PCM devices (/proc/asound/cards, pcm and each card's folder) for sound.txt.
 r_dir_file(pc_diagnostics_app, proc_asound)
+
+# power.txt and rtc.txt: the sleep states (mem_sleep), the suspend statistics, the last wakeup reasons, the RTC (its
+# sysfs class), and pid_max for the process table header.
+r_dir_file(pc_diagnostics_app, { sysfs_mem_sleep sysfs_suspend_stats sysfs_wakeup_reasons sysfs_rtc })
+allow pc_diagnostics_app proc_pid_max:file r_file_perms;
