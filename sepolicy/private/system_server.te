@@ -2,3 +2,7 @@
 # provider in system_server and chosen again at boot or when the device is plugged in (#317).
 set_prop(system_server, pc_audio_settings_prop)
 get_prop(system_server, pc_audio_settings_prop)
+
+# Settings > Display > Multiple screens and Meta+P (#772): DisplayManagerService keeps "Second screen only" in
+# persist.sys.pc.display.external_only, which drm_hwcomposer reads at the next start.
+set_prop(system_server, pc_display_settings_prop)
