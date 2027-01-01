@@ -39,3 +39,6 @@ dontaudit system_app {
 dontaudit system_app { hal_audio_server hal_authsecret_server hal_camera_server }:binder call;
 # Settings > System > Boot log > Use LineageOS boot animation, from the next start (bootlog/pc-bootlog.rc).
 set_prop(system_app, pc_bootanim_settings_prop)
+
+# Network interfaces in /sys/class/net (type, carrier, speed): PcNetwork and the other system uid apps list them.
+r_dir_file(system_app, sysfs_net)

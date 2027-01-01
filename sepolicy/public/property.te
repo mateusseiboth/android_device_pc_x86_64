@@ -47,3 +47,8 @@ system_restricted_prop(pc_radio_switch_prop)
 # pc_firmware_download (platform) reads vendor_pc_firmware_prop (vendor.pc.fw.*, set by the vendor half pc_firmware):
 # vendor policy grants it to this attribute, as platform policy cannot name a vendor type.
 attribute pc_vendor_firmware_prop_reader;
+
+# drm.gpu.vendor_name: the DRM driver of the GPU that drives the panel, which Mesa's EGL (platform_android.c) picks in
+# every process that draws. pc-gpu-power.sh finds it (vendor.pc.gpu.driver) and init copies it (pc-platform.rc): a
+# vendor script may not set a system property, and the default label is one vendor HALs and apps may not read.
+system_public_prop(pc_gpu_driver_prop)

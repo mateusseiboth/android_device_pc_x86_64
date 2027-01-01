@@ -110,3 +110,6 @@ sys.pc.wifi.reset_supplicant u:object_r:pc_radio_switch_prop:s0 exact bool
 # Settings > System > Boot log > Use LineageOS boot animation: "lineage" plays LineageOS's boot animation in place of
 # CapivaOS's from the next start (bootlog/pc_bootlog.cpp, bootlog/pc-bootlog.rc), "capivaos" or unset keeps CapivaOS's.
 persist.sys.pc.bootanim u:object_r:pc_bootanim_settings_prop:s0 exact enum capivaos lineage
+
+# The panel's GPU driver for Mesa's EGL, copied by init from vendor.pc.gpu.driver (pc-platform.rc, public/property.te).
+drm.gpu.vendor_name u:object_r:pc_gpu_driver_prop:s0 exact string

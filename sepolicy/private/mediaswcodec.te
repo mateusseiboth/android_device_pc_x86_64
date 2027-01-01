@@ -7,3 +7,8 @@ tmpfs_domain(mediaswcodec)
 allow { appdomain -isolated_app_all -sdk_sandbox_all system_server } mediaswcodec_tmpfs:file { read write getattr map };
 # The memfds the app and system_server hand to the codec.
 allow mediaswcodec { appdomain_tmpfs system_server_tmpfs }:file { read write getattr map };
+
+# AudioFlinger's shared memory (MemoryHeapBase memfds, audioserver_tmpfs, s0): platform apps of user 0 (SystemUI, the
+# login screen under the headless system user) write their sound into it and carry c512,c768, which MLS refused. Same as
+# mediaswcodec_tmpfs above.
+typeattribute audioserver_tmpfs mlstrustedobject;

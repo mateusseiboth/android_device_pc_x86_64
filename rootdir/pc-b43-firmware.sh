@@ -41,6 +41,8 @@ target=/vendor/firmware/b43
 modules=/vendor/lib/modules
 TAG=pc-b43-firmware
 mode=${1:-apply}
+# The vendor half (/vendor/bin) may run only vendor programs under SELinux: its awk, xxd and cut are the vendor toybox's.
+case "$0" in /vendor/*) PATH=/vendor/bin:/vendor/xbin:$PATH ;; esac
 
 URL=https://github.com/minios-linux/b43-firmware/releases/download/b43-firmware/broadcom-wl-6.30.163.46.tar.bz2
 TARBALL_SHA512=0144894fbbb5e8ebab6c423d9bd0f3249be94f2f468a50b8bf721a3b17f1f6e57467c79e87abc8d136bfc92e701ed046885fead892e9a73efa5217d710311ae9

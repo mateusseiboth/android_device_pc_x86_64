@@ -113,6 +113,11 @@
 # reads the statistics of every source for the battery stats and was refused the others. ueventd's restorecon of each
 # wakeupN device gives them sysfs_wakeup.
 /sys/devices/.*/wakeup/wakeup[0-9]+(/.*)? u:object_r:sysfs_wakeup:s0
+# Whether a USB device is removable, which the input and display services read for each USB device (InputReader,
+# android.display), and the country code of a USB HID device (its keyboard layout): sysfs_usb and sysfs_uhid, which
+# system_server reads, as a Bluetooth HID device's already are (uhid).
+/sys/devices/.*/usb[0-9]+/.*/removable u:object_r:sysfs_usb:s0
+/sys/devices/.*/[0-9A-F]{4}:[0-9A-F]{4}:[0-9A-F]{4}\.[0-9A-F]{4}/country u:object_r:sysfs_uhid:s0
 
 # Boot scripts (pc_boot_script.te): each runs in its own domain.
 /(vendor|system/vendor)/bin/pc-modprobe\.sh u:object_r:pc_modprobe_exec:s0

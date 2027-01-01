@@ -83,15 +83,47 @@ userdebug_or_eng(`
     -vendor_app_file
     -vendor_overlay_file
     -vendor_microdroid_file
-  }:{ file lnk_file } create_file_perms;
+  }:{ file lnk_file } { create_file_perms link };
   # A removed or renamed lower file leaves a whiteout, a 0:0 character device the overlay makes in its work folder
   # and renames into place (system/sepolicy domain.te lets the kernel rename only those).
   allow kernel { system_file_type vendor_file_type }:chr_file { create getattr setattr unlink link rename };
   # The work folder: made by pc-init before the policy was there, so unlabeled on ext4 and tmpfs on the live ISO.
-  # Copies are made there with their final label; a whiteout takes system_file instead of the label of the folder, as no
-  # domain may create an unlabeled file.
+  # Copies are made there with their final label. On ext4 a whiteout takes system_file instead of the label of the
+  # folder, as no domain may create an unlabeled file; on tmpfs it stays tmpfs (a transition on tmpfs would also
+  # catch the nodes pc-init made in the first /dev, /dev/kmsg became system_file and init died).
   allow kernel { unlabeled tmpfs }:dir { search getattr open read write add_name remove_name };
-  type_transition kernel { unlabeled tmpfs }:chr_file system_file;
+  # On the live ISO the upper root is a tmpfs folder (the label set before the policy does not hold there).
+  allow kernel tmpfs:dir setattr;
+  type_transition kernel unlabeled:chr_file system_file;
+  allow kernel tmpfs:chr_file { rename link unlink };
   # Copy up keeps the owner, mode and times of each file.
   allow kernel self:global_capability_class_set { chown fowner fsetid };
 ')
+
+# The Android root itself is an overlay (pc-init's pc-layers: the patches, the add-ons and the writable layer over the
+# system image), mounted before the policy loads, on every build. overlayfs checks its mounter, the kernel's domain, on
+# the lower or upper file behind every access besides the process on the overlay's file (ovl_permission, the real file
+# it opens, the mmap of that backing file): each program, library and file the system uses needs the kernel allowed
+# the same, or nothing starts (init died at its second stage in the first enforcing boot of this root). AOSP gives
+# overlay_remounter, the mounter of adb remount's overlays, the same reach (overlay_remounter.te). Read, map and
+# execute only: the kernel never runs them itself (kernel.te neverallow on entrypoint and execute_no_trans).
+allow kernel { system_file_type vendor_file_type exec_type }:dir r_dir_perms;
+allow kernel { system_file_type vendor_file_type exec_type }:file { r_file_perms map execute };
+allow kernel { system_file_type vendor_file_type exec_type }:lnk_file { getattr read };
+# The folders and links the image has at its root (mount points and their links), as the lower layer.
+allow kernel {
+  apex_mnt_dir
+  cache_file
+  linkerconfig_file
+  metadata_file
+  mirror_data_file
+  oemfs
+  postinstall_mnt_dir
+  rootfs
+  storage_file
+  system_data_root_file
+  system_dlkm_file
+}:dir { getattr search };
+# /tmp: shell.te lets only a few domains into shell_data_file.
+allow kernel shell_data_file:dir getattr;
+allow kernel { cache_file rootfs }:lnk_file { getattr read };

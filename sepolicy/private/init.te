@@ -10,3 +10,9 @@ allow init vendor_configs_file:file mounton;
 allow init tmpfs:file relabelfrom;
 # Firmware downloaded to /metadata/pc-firmware laid over its placeholder or folder in /vendor/firmware (pc-platform.rc).
 allow init vendor_file:file mounton;
+
+# drm.gpu.vendor_name (public/property.te): init sets it, every process that loads Mesa reads it.
+get_prop(domain, pc_gpu_driver_prop)
+
+# bpf_preload is asked for by name when bpffs mounts; this kernel builds it in or not at all.
+dontaudit init kernel:system module_request;

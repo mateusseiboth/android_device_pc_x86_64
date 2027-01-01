@@ -21,3 +21,7 @@ allow pc_taskmanager_app proc_net:file r_file_perms;
 # system/sepolicy exception pc_hardware_sysfs_reader, reading only.
 typeattribute pc_taskmanager_app pc_hardware_sysfs_reader;
 r_dir_file(pc_taskmanager_app, { sysfs sysfs_gpu })
+
+# Other apps' /proc/<pid> carry their user's MLS categories (levelFrom=user), which the app's own do not dominate: the
+# stat reads above are refused for them unless the app is an MLS trusted subject, as system_app is.
+typeattribute pc_taskmanager_app mlstrustedsubject;

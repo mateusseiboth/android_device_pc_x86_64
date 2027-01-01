@@ -293,3 +293,12 @@ on property:vendor.pc.bind.fw_b43=1
 
 on property:vendor.pc.bind.fw_facetimehd=1
     mount none /metadata/pc-firmware/facetimehd /vendor/firmware/facetimehd bind
+
+# The panel's GPU driver that pc-gpu-power.sh found (vendor.pc.gpu.driver), as drm.gpu.vendor_name for Mesa's EGL: a
+# vendor script may not set a system property (sepolicy/public/property.te, pc_gpu_driver_prop).
+on property:vendor.pc.gpu.driver=*
+    setprop drm.gpu.vendor_name ${vendor.pc.gpu.driver}
+
+# In a virtual machine (vendor.pc.guest, pc-hypervisor.sh) the screen stays on (pc-tablet.sh).
+on property:sys.boot_completed=1 && property:vendor.pc.guest=true
+    exec_background - root root -- /system_ext/bin/pc-tablet.sh stay-on

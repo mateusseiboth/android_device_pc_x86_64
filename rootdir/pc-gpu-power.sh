@@ -87,7 +87,8 @@ render_on_connected_panel() {
         card=${status%/status}; card=${card%%-*}
         driver=$(basename "$(readlink -f "$card/device/driver")")
         [ -n "$driver" ] || continue
-        setprop drm.gpu.vendor_name "$driver"
+        # Mesa reads drm.gpu.vendor_name, a system property: init copies this one to it (pc-platform.rc).
+        setprop vendor.pc.gpu.driver "$driver"
         log "OpenGL on the panel's GPU: $driver"
         publish_render_node "$card"
         use_panel_overlay_planes "$driver"

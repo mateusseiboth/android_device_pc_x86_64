@@ -8,6 +8,13 @@
 # Only the DMI names below: on any other PC the i8042 keyboard may be the real one.
 log() { echo "pc-tablet: $*" > /dev/kmsg; }
 
+# In a virtual machine (vendor.pc.guest, pc-platform.rc) the screen stays on: a VM cannot always be woken from
+# sleep. Same as svc power stayon true, which init could not run under SELinux.
+if [ "$1" = stay-on ]; then
+    settings put global stay_on_while_plugged_in 7 && log "screen stays on (virtual machine)"
+    exit 0
+fi
+
 is_surface_go() {
     [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = "Microsoft Corporation" ] || return 1
     case "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" in
