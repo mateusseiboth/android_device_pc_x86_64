@@ -57,7 +57,7 @@ fi
 # with "total <= 2, #channels <= 1" on the next line; each interface takes a free place in the narrowest limit naming
 # it.
 phy_caps() {
-    /vendor/bin/iw_vendor phy "$1" info 2>/dev/null | awk '
+    /vendor/bin/iw phy "$1" info 2>/dev/null | awk '
         function fits(need,    want, left, n, i, j, best) {
             n = split(need, want, "+")
             if (n > total) return 0

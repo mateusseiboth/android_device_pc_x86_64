@@ -17,5 +17,5 @@ perm=$(cat "$sysfs/class/net/wlan0/phy80211/macaddress" 2>/dev/null)
 [ -n "$phy" ] && [ -n "$perm" ] || { log "no wlan0 radio"; exit 1; }
 first=${perm%%:*}
 addr=$(printf '%02x' $(( (16#$first | 2) ^ 4 ))):${perm#*:}
-/vendor/bin/iw_vendor phy "$phy" interface add p2p0 type managed addr "$addr" || { log "cannot add p2p0 to $phy"; exit 1; }
+/vendor/bin/iw phy "$phy" interface add p2p0 type managed addr "$addr" || { log "cannot add p2p0 to $phy"; exit 1; }
 log "p2p0 added to $phy with $addr"
