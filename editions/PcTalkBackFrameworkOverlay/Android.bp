@@ -1,6 +1,6 @@
 // The Google apps edition's screen reader shortcut (Ctrl+Alt+Z, the accessibility button, the login and lock
 // screen's screen reader): Google's TalkBack. Enabled by overlay-config-google.xml; the microG edition's
-// overlay-config.xml leaves it off (PcBackTalkFrameworkOverlay is its own).
+// overlay-config-microg.xml leaves it off (PcBackTalkFrameworkOverlay is its own).
 runtime_resource_overlay {
     name: "PcTalkBackFrameworkOverlay",
     // Same partition as overlay-config.xml (system_ext), or the config does not govern it.

@@ -1,5 +1,5 @@
 // The Google apps edition's image editor: Google's Viewer, as on a Googlebook. Enabled by
-// overlay-config-google.xml, which the Google apps edition puts in place of overlay-config.xml.
+// overlay-config-google.xml, the list the google-apps add-on's edition.xml merges.
 runtime_resource_overlay {
     name: "PcGoogleViewerFrameworkOverlay",
     // Same partition as overlay-config.xml (system_ext), or the config does not govern it.

@@ -37,3 +37,5 @@ dontaudit system_app {
 }:service_manager find;
 # The HAL processes by their public attributes: their own types are vendor policy.
 dontaudit system_app { hal_audio_server hal_authsecret_server hal_camera_server }:binder call;
+# Settings > System > Boot log > Use LineageOS boot animation, from the next start (bootlog/pc-bootlog.rc).
+set_prop(system_app, pc_bootanim_settings_prop)

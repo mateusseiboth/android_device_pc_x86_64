@@ -5,3 +5,8 @@ read_logd(bootanim)
 allow bootanim bootanim_exec:file execute_no_trans;
 # Without a 3D GPU it draws with Mesa's llvmpipe, which runs the shaders it compiles (#358).
 allow bootanim self:process execmem;
+# Settings > System > Boot log > Use LineageOS boot animation (persist.sys.pc.bootanim): set by Settings, read by
+# pc-bootlog and by init (pc-bootlog.rc), which binds LineageOS's zip over CapivaOS's in /product/media.
+system_internal_prop(pc_bootanim_settings_prop)
+get_prop(bootanim, pc_bootanim_settings_prop)
+allow init system_file:file mounton;

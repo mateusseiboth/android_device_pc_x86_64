@@ -1,0 +1,45 @@
+From: LineageOS for PCs (issue #753, Dell Inspiron 5280 2-in-1)
+Subject: [PATCH] platform/x86: intel-vbtn: a switch notification is no wake event
+
+A Dell Inspiron 5280 2-in-1 in S3 turned its screen on again a few
+seconds after every screen timeout. Android's lock screen sets a wake
+alarm 5 s after the screen goes off, the RTC woke the PC for it, and the
+power button reported KEY_WAKEUP, which turns the screen on:
+
+  ACPI: button: woken by INT33D6:00, PNP0B00:00 (alarm clock), PNP0C0D:00
+  PowerManagerService: Waking up from Asleep (reason=WAKE_REASON_WAKE_KEY, details=android.policy:KEY)
+
+The power button stays quiet when only the clock woke the PC, but
+INT33D6:00, the Intel virtual buttons, had counted a wakeup event too. In
+wakeup mode, from prepare to resume, intel-vbtn counts every notification
+it knows as a wake event: the tablet-mode and dock switches as well as the
+buttons. The firmware notifies them while suspended and on resume,
+whatever woke the PC, as intel-hid already notes for its own switches.
+
+Only a button press (a KE_KEY press) is a wake event now. The switches
+still update SW_TABLET_MODE as before. A press of the power, Windows or
+volume buttons still wakes the PC and turns the screen on.
+---
+ drivers/platform/x86/intel/vbtn.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/platform/x86/intel/vbtn.c b/drivers/platform/x86/intel/vbtn.c
+--- a/drivers/platform/x86/intel/vbtn.c
++++ b/drivers/platform/x86/intel/vbtn.c
+@@ -187,7 +187,15 @@
+ 	}
+ 
+ 	if (priv->wakeup_mode) {
+-		pm_wakeup_hard_event(&device->dev);
++		/*
++		 * Only a button press is a wake event. Some firmware notifies the
++		 * tablet-mode and dock switches while suspended and on every
++		 * resume, whatever woke the system, as intel-hid notes for its
++		 * switches too. Counted as wake events, they made a wake by the
++		 * RTC alarm look like a button press, and the screen turned on.
++		 */
++		if (ke->type == KE_KEY && val)
++			pm_wakeup_hard_event(&device->dev);
+ 
+ 		/*
+ 		 * Skip reporting an evdev event for button wake events,

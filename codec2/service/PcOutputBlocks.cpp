@@ -9,8 +9,9 @@
 #include "PcOutputBlocks.h"
 
 #include <algorithm>
-#include <atomic>
+#include <array>
 #include <cinttypes>
+#include <mutex>
 #include <vector>
 
 #include <C2AllocatorGralloc.h>
@@ -43,12 +44,24 @@ const char *findFormatLabel(uint32_t fourcc) {
 }
 
 // One line per new layout (size, format and modifier), for the logs of a driver that shows a broken
-// picture.
+// picture. The last few layouts are remembered, not only the last one: two decoders at once (a feed
+// that plays one video and prepares the next) alternate theirs, and every frame was logged, 76,602
+// lines in one set of logs (#606).
+bool isNewLayout(uint64_t key) {
+    static std::mutex mutex;
+    static std::array<uint64_t, 16> seen{};
+    static size_t next = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (std::find(seen.begin(), seen.end(), key) != seen.end()) return false;
+    seen[next] = key;
+    next = (next + 1) % seen.size();
+    return true;
+}
+
 void logLayout(const pc_vadec_buffer &out, uint64_t reported) {
-    static std::atomic<uint64_t> last{0};
     const uint64_t key = (uint64_t{out.width} << 40) ^ (uint64_t{out.height} << 20) ^ reported ^
                          (uint64_t{out.fourcc} << 32);
-    if (last.exchange(key) == key) return;
+    if (!isNewLayout(key)) return;
     ALOGI("%s %ux%u modifier 0x%" PRIx64 " (gralloc 0x%" PRIx64 "), strides %u/%u, offsets %u/%u",
           findFormatLabel(out.fourcc), out.width, out.height, out.modifier, reported,
           out.stride[0], out.stride[1], out.offset[0], out.offset[1]);

@@ -1,4 +1,4 @@
-// The microG edition's image editor (the share sheet's "Edit"): PcViewer. Enabled by overlay-config.xml.
+// The microG edition's image editor (the share sheet's "Edit"): PcViewer. Enabled by overlay-config-microg.xml.
 runtime_resource_overlay {
     name: "PcViewerFrameworkOverlay",
     // Same partition as overlay-config.xml (system_ext), or the config does not govern it.

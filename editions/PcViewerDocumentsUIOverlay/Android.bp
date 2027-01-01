@@ -1,5 +1,5 @@
 // The microG edition's quick viewer of DocumentsUI: PcViewer, and the picker's Cancel button. Enabled by
-// overlay-config.xml.
+// overlay-config-microg.xml.
 runtime_resource_overlay {
     name: "PcViewerDocumentsUIOverlay",
     // Same partition as overlay-config.xml (system_ext), or the config does not govern it.

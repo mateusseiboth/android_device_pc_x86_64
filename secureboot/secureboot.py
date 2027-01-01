@@ -33,10 +33,13 @@ HELP_NAME = 'SECURE_BOOT.txt'
 # The live ISO's EFI system partition image: shim runs as the fallback loader and starts grubx64.efi or,
 # when grubx64.efi fails verification, mmx64.efi from its own directory. No fbx64.efi: shim would run it
 # instead of GRUB. MokManager only browses FAT volumes, so the key sits at the image's root.
+# BOOTIA32.EFI is what 32-bit UEFI on a 64-bit PC starts (Bay Trail tablets, #762): the ISO's GRUB for i386-efi,
+# not signed and outside this chain (iso/build_iso.py, build_ia32_grubs).
 ISO_ESP_FILES = (
     ('EFI/BOOT/BOOTX64.EFI', 'shim'),
     ('EFI/BOOT/mmx64.efi', 'mokmanager'),
     ('EFI/BOOT/grubx64.efi', 'iso_grub'),
+    ('EFI/BOOT/BOOTIA32.EFI', 'iso_grub_ia32'),
     (ENROLL_NAME, 'der'),
     (HELP_NAME, 'help'),
 )

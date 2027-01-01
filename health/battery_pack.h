@@ -40,6 +40,12 @@ struct BatteryPack {
     std::optional<int64_t> cycleCount;
 };
 
+// A power_supply folder that is the PC's own battery: type Battery, not a device's (a mouse's, a pen's or a game
+// controller's, scope Device) and present. The type is read again last: a controller that disconnects while it is
+// read (a DualSense over Bluetooth, #665) loses its files between two reads, an empty scope then looked like a
+// battery of the PC's, and its level read 0 from the folder that was gone.
+bool isPcBattery(const std::string& dir);
+
 std::optional<std::vector<std::string>> listBatteries(
         const std::string& base = "/sys/class/power_supply");
 

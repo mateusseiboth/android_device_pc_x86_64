@@ -8,6 +8,8 @@
  * - Animation (the default): plays the boot animation zip (CapivaOS's, bootanimation/ of this repo) the way
  *   the stock bootanimation does, with a thin progress bar and the current stage under it, driven by the
  *   boot_progress_* events of the live log. persist.sys.pc.bootprogress=0 leaves the bar and the stage out.
+ *   Settings > System > Boot log > Use LineageOS boot animation (persist.sys.pc.bootanim=lineage) plays
+ *   LineageOS's zip instead; pc-bootlog.rc binds it over CapivaOS's for the stock animation too.
  * - Log: the live log (logcat -b all) as a terminal: colors by priority, time since boot, the current
  *   stage, the same progress bar and the logo in the corner. Settings > System > Boot log
  *   (persist.sys.pc.bootlog=1) turns it on; the kernel command line wins for that boot:
@@ -89,6 +91,12 @@ constexpr char kApexAnimation[] = "/apex/com.android.bootanimation/etc/bootanima
 constexpr char kProductAnimationDir[] = "/product/media/";
 constexpr char kProductAnimationProp[] = "ro.product.bootanim.file";
 constexpr char kProductAnimationFile[] = "bootanimation.zip";
+constexpr char kProductDarkAnimationFile[] = "bootanimation-dark.zip";
+constexpr char kThemeProp[] = "ro.boot.theme";
+// Settings > System > Boot log > Use LineageOS boot animation: "lineage" plays LineageOS's zip (vendor/lineage) in
+// place of the one ro.product.bootanim.file names (CapivaOS's); anything else keeps CapivaOS's.
+constexpr char kAnimationChoiceProp[] = "persist.sys.pc.bootanim";
+constexpr char kLineageAnimation[] = "lineage";
 constexpr char kOemAnimation[] = "/oem/media/bootanimation.zip";
 constexpr char kSystemAnimation[] = "/system/media/bootanimation.zip";
 // Frames decoded ahead: a few, so the loop of a long animation never sits in memory.
@@ -375,9 +383,19 @@ int runLog(const sp<SurfaceComposerClient>& client, const Display& display, bool
     return Renderer(std::move(*screen), std::move(*font), layout, std::move(logo), systemLanguage()).run(test);
 }
 
+// The stock animation's name in /product/media without ro.product.bootanim.file: LineageOS's own zip.
+std::string stockProductAnimationFile() {
+    return android::base::GetIntProperty(kThemeProp, 0) == 1 ? kProductDarkAnimationFile : kProductAnimationFile;
+}
+
+std::string productAnimationFile() {
+    const std::string stock = stockProductAnimationFile();
+    if (android::base::GetProperty(kAnimationChoiceProp, "") == kLineageAnimation) return stock;
+    return android::base::GetProperty(kProductAnimationProp, stock);
+}
+
 std::string findAnimationFile() {
-    const std::string product = std::string(kProductAnimationDir) +
-                                android::base::GetProperty(kProductAnimationProp, kProductAnimationFile);
+    const std::string product = std::string(kProductAnimationDir) + productAnimationFile();
     const std::string files[] = {kApexAnimation, product, kOemAnimation, kSystemAnimation};
     const auto* found = std::find_if(std::begin(files), std::end(files),
                                      [](const std::string& file) { return access(file.c_str(), R_OK) == 0; });

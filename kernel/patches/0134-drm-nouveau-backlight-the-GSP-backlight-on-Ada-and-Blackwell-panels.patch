@@ -1,0 +1,45 @@
+From: LineageOS for PCs (issue #682)
+Subject: [PATCH] drm/nouveau/backlight: the GSP backlight on Ada and Blackwell panels
+
+nouveau_backlight_init() registers nv_backlight only for the families it
+lists, up to Ampere. On Ada and Blackwell it falls through to the default
+case, registers nothing and asks acpi_video to register instead.
+
+On those GPUs GSP-RM drives the display, and the backlight goes through
+the same path Turing and Ampere take with GSP: nv50_bl_ops ->
+nvif_outp_bl_get/set -> r535_sor_bl_get/set -> the RM control
+NV0073_CTRL_CMD_SPECIFIC_{GET,SET}_BACKLIGHT_BRIGHTNESS (r535 and r570
+both provide bl_ctrl). An eDP panel with DPCD backlight controls still
+takes the nv50_edp_bl_ops path first.
+
+Seen on a MECHREVO JIAOLONG (X6xR55xK-B2, Ryzen 9 8940HX + RTX 5060
+Laptop GB206, GSP-RM 570.144) in discrete-GPU-only (MUX) mode, the panel
+on eDP-2 of nouveau. Without nv_backlight the only backlights are
+acpi_video0 (AMD iGPU) and acpi_video1 (NVIDIA), and neither reaches the
+panel there:
+
+- acpi_video1's _BCM (SSDT "OemNv2", \_SB.PCI0.GPP0.PEGP.EDP1) is an
+  empty method: Method (_BCM, 1) {}.
+- acpi_video0's _BCM (\_SB.PCI0.GP17.VGA.LCD) forwards the level to the
+  AMD GPU through ATIF (AFN7), and amdgpu drives no panel in that mode.
+
+So no brightness level ever reached the panel, which stayed dark after
+the boot splash.
+
+When the RM control fails, or the eDP connector is not connected (a
+hybrid laptop whose panel is on the iGPU), nv50_backlight_init() returns
+-ENODEV and acpi_video registers as before.
+---
+diff --git a/drivers/gpu/drm/nouveau/nouveau_backlight.c b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+index da1ee24..00df554 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+@@ -330,6 +330,8 @@ nouveau_backlight_init(struct drm_connector *connector)
+ 	case NV_DEVICE_INFO_V0_VOLTA:
+ 	case NV_DEVICE_INFO_V0_TURING:
+ 	case NV_DEVICE_INFO_V0_AMPERE: //XXX: not confirmed
++	case NV_DEVICE_INFO_V0_ADA:
++	case NV_DEVICE_INFO_V0_BLACKWELL:
+ 		ret = nv50_backlight_init(bl, nouveau_connector(connector),
+ 					  nv_encoder, &props, &ops);
+ 		break;

@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- /system_ext/overlay/config/config.xml of the Google apps edition: Google's Viewer is the image editor and the
-     quick viewer, as on a Googlebook. Same overlays as overlay-config.xml, the other pair on, BackTalk off and TalkBack on, Smart pointer not the contextual search app, so its pointer stays off (Google's Magic Pointer comes with the Gemini add-on; Smart pointer's area tool still works). -->
+<!-- /system_ext/overlay/config/edition-google.xml: the Google apps edition's overlays (overlay-config.xml), merged when
+     the google-apps add-on is laid over the system. Google's Viewer is the image editor and the quick viewer, as on a
+     Googlebook. Same overlays as overlay-config-microg.xml, the other pair on, BackTalk off and TalkBack on, Smart
+     pointer not the contextual search app, so its pointer stays off (Google's Magic Pointer comes with the Gemini
+     add-on; Smart pointer's area tool still works). -->
 <config>
-    <overlay package="android.overlay.lineage" enabled="true" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.viewer.framework" enabled="false" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.viewer.documentsui" enabled="false" mutable="false" />
     <overlay package="org.lineageos.pc.overlay.googleviewer.framework" enabled="true" mutable="false" />

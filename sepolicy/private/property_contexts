@@ -49,6 +49,8 @@ ctl.start$pc-facetimehd-fw u:object_r:ctl_pc_facetimehd_fw_prop:s0
 persist.sys.pc.display.external_only u:object_r:pc_display_settings_prop:s0 exact bool
 # Settings > Display > Variable refresh rate (#351): off stops drm_hwcomposer from setting VRR_ENABLED.
 persist.sys.pc.display.vrr u:object_r:pc_display_settings_prop:s0 exact bool
+# Settings > Display > Colour depth (#754): bits per channel for the screen, 0 or unset is automatic. Read at the next mode set.
+persist.sys.pc.display.max_bpc u:object_r:pc_display_settings_prop:s0 exact int
 # SurfaceFlinger's layer caching and idle timer (rootdir/init.pc.tuning.rc), opt-in, at the next start.
 persist.sys.pc.display.layer_caching u:object_r:pc_display_settings_prop:s0 exact bool
 persist.sys.pc.display.idle_timer u:object_r:pc_display_settings_prop:s0 exact bool
@@ -65,6 +67,12 @@ sys.pc.audio.mic_gain u:object_r:pc_audio_settings_prop:s0 exact string
 # Written by pc-init (initrd/pc_init.c) into the ramdisk properties when KernelSU was loaded (every start unless the
 # entry has pc.ksu=0 or Settings turned it off); Settings hides pc_rootd's Root access then.
 ro.pc.ksu u:object_r:build_prop:s0 exact bool
+# Written by pc-init in the same file: the installed add-ons it left out at this start, made for another build
+# (google-apps over a system it was not made for, #687). The System updates app offers the one made for this build.
+ro.pc.addons.left_out u:object_r:build_prop:s0 exact string
+# Written by pc-init in the same file: the build folder of the writable layer (system-rw/<build>/), unset when the
+# system is read only (pc.rw=0, or the layer did not mount).
+ro.pc.system_rw u:object_r:build_prop:s0 exact string
 # Settings > System > KernelSU (rootdir/pc-ksu.rc).
 persist.sys.pc.ksu u:object_r:pc_ksu_settings_prop:s0 exact bool
 
@@ -98,3 +106,7 @@ sys.pc.usb_lock.locked u:object_r:pc_usb_lock_prop:s0 exact enum 0 1
 sys.pc.fw. u:object_r:pc_firmware_prop:s0 prefix string
 # Wi-Fi starting over after the laptop's Wi-Fi key (rootdir/pc-radio-switch.sh): init.pc.rc stops wpa_supplicant on it.
 sys.pc.wifi.reset_supplicant u:object_r:pc_radio_switch_prop:s0 exact bool
+
+# Settings > System > Boot log > Use LineageOS boot animation: "lineage" plays LineageOS's boot animation in place of
+# CapivaOS's from the next start (bootlog/pc_bootlog.cpp, bootlog/pc-bootlog.rc), "capivaos" or unset keeps CapivaOS's.
+persist.sys.pc.bootanim u:object_r:pc_bootanim_settings_prop:s0 exact enum capivaos lineage

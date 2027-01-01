@@ -50,6 +50,15 @@ PRODUCT_PACKAGES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.egl=mesa
 
+# The compiled shaders an app keeps between runs: Mesa (radeonsi, iris, ANGLE) stores them through Android's EGL
+# blob cache, which without these is one file of 2 MB with 64 KB at most per shader. A game's shaders outgrow it
+# at once, so they were compiled again on every run, and Call of Duty Mobile stuttered in its lobby and menus each
+# time a new effect showed (#665; ANGLE logs "EGL blobcache multifile is not enabled"). The multifile cache keeps
+# one file per shader, up to 8 MB each, here up to 128 MB per app in its code_cache folder.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.egl.blobcache.multifile=true \
+    ro.egl.blobcache.multifile_limit=134217728
+
 # Without a 3D GPU every process that draws runs llvmpipe, which compiles shaders to code in memory and
 # executes it (execmem). Apps and zygote may already; this lets system_server do it too, and
 # sepolicy/private/surfaceflinger.te and bootanim.te let SurfaceFlinger and the boot animation (#358).
@@ -310,9 +319,17 @@ PRODUCT_COPY_FILES += \
 # (Settings > System > Boot log). The stock /system/bin/bootanimation only runs when it cannot draw.
 PRODUCT_PACKAGES += pc-bootlog pc-prepare
 
-# Boot animation: LineageOS's own (vendor/lineage, /product/media/bootanimation.zip), which pc-bootlog plays with
-# the boot stage and the progress bar on top. The CapivaOS animation (bootanimation/) is kept in the tree but not
-# installed: the owner reverted to LineageOS's after user feedback (2026-12-29).
+# Boot animation: CapivaOS's (bootanimation/bootanimation.zip) in place of LineageOS's. pc-bootlog and the stock
+# animation look for /product/media/<ro.product.bootanim.file> first (frameworks/base BootAnimation.cpp), so it goes
+# there under its own name and LineageOS's bootanimation.zip (vendor/lineage) stays as it is. Settings > System >
+# Boot log > Use LineageOS boot animation (persist.sys.pc.bootanim=lineage) plays LineageOS's from the next start
+# (bootlog/pc_bootlog.cpp, bootlog/pc-bootlog.rc). PRODUCT_COPY_FILES depends on the file, so a new zip under the same
+# name is copied again on the next build. Without the file, LineageOS's animation shows.
+PC_BOOTANIMATION := $(wildcard device/pc/pc_x86_64/bootanimation/bootanimation.zip)
+ifneq ($(PC_BOOTANIMATION),)
+PRODUCT_COPY_FILES += $(PC_BOOTANIMATION):$(TARGET_COPY_OUT_PRODUCT)/media/capivaos-bootanimation.zip
+PRODUCT_PRODUCT_PROPERTIES += ro.product.bootanim.file=capivaos-bootanimation.zip
+endif
 
 # Base HALs (software implementations from AOSP, as on the x86 emulators).
 PRODUCT_PACKAGES += \
@@ -442,7 +459,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/audio/primary_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration.xml \
     device/pc/pc_x86_64/audio/primary_audio_policy_configuration_44k1.xml:$(TARGET_COPY_OUT_VENDOR)/etc/primary_audio_policy_configuration_44k1.xml \
     device/pc/pc_x86_64/audio/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
-    frameworks/av/services/audiopolicy/config/bluetooth_with_le_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_with_le_audio_policy_configuration_7_0.xml
+    device/pc/pc_x86_64/audio/bluetooth_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration.xml
 
 # USB HAL (usb/hal): the USB-C ports of /sys/class/typec with their roles and partners, so Settings > Connected
 # devices > USB shows a docked or plugged USB-C device, can change its role, and holds the PCI tunnels switch of
@@ -552,6 +569,19 @@ PRODUCT_VENDOR_PROPERTIES += \
     bluetooth.profile.mcp.server.enabled=true \
     bluetooth.profile.vcp.controller.enabled=true \
     bluetooth.profile.asha.central.enabled=true
+# A Bluetooth headset's microphone and call audio (HFP, #663): the SCO link carries its sound over HCI (no PCM
+# lines to an audio DSP on a PC), so the Bluetooth stack takes the HFP software path of the Bluetooth audio HAL, and
+# the audio framework opens the link when a stream starts on the headset's SCO devices (SCO managed by audio:
+# AudioDeviceBroker and HeadsetService read bluetooth.sco.managed_by_audio, the flags are on in this release). The
+# audio policy's bluetooth module lists those devices (audio/bluetooth_audio_policy_configuration.xml), and the HCI
+# HAL sets the USB isochronous alternate setting that btusb leaves to it under the user channel. Enhanced Setup
+# Synchronous Connection off: Qualcomm Rome radios (0cf3:e500 and others) advertise it without supporting it (the
+# kernel warns "advertised, but not supported" and works around it only for its own stack, not for the user
+# channel); the legacy command sets up the same links when the codec runs on the host, as here.
+PRODUCT_VENDOR_PROPERTIES += \
+    bluetooth.sco.managed_by_audio=true \
+    bluetooth.hfp.software_datapath.enabled=true \
+    bluetooth.sco.disable_enhanced_connection=true
 # Bluetooth in suspend as on Googlebook, opt-in (persist.sys.pc.bt.suspend=1, then restart Bluetooth):
 # when the screen turns off or the lid closes, the stack disconnects every device, stops scanning and
 # advertising and lets only keyboards and mice wake the PC (AdapterSuspend, flag adapter_suspend_mgmt in
@@ -566,6 +596,10 @@ PRODUCT_COPY_FILES += \
 # it. Turning it off restores the values above (keep the .rc in step with PRODUCT_VENDOR_PROPERTIES).
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/bluetooth/pc-bt-speaker.rc:$(TARGET_COPY_OUT_SYSTEM_EXT)/etc/init/pc-bt-speaker.rc
+# The sink takes audio focus when the phone plays (PcBluetoothOverlay): without it AVRCP Controller paused the
+# phone at every play and the sink dropped the audio, so music stopped by itself and was silent.
+PRODUCT_PACKAGES += \
+    PcBluetoothOverlay
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/wifi/wpa_supplicant.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf \
     device/pc/pc_x86_64/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
@@ -590,16 +624,19 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/ALPS_semi_MT.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0002_Product_0008_Version_0500.idc \
     device/pc/pc_x86_64/touch/idc/Vendor_3175_Product_a001.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_3175_Product_a001.idc \
     device/pc/pc_x86_64/touch/idc/Vendor_0a5c_Product_4502.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0a5c_Product_4502.idc \
+    device/pc/pc_x86_64/touch/idc/ETPS_2_Elantech_Touchpad.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/ETPS_2_Elantech_Touchpad.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_USB_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_QEMU_USB_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_Virtio_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0627_Product_0003.idc \
     device/pc/pc_x86_64/touch/idc/HyperV_Mouse.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Microsoft_Vmbus_HID-compliant_Mouse.idc
 
-# Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/).
+# Built-in laptop keyboard (i8042): arrow keys do not turn with the display (keyboard/). CapivaConnect's virtual
+# keyboard (1209:c0c1) is not tied to the built-in display either.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001.idc \
-    device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001_Version_ab83.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001_Version_ab83.idc
+    device/pc/pc_x86_64/keyboard/Vendor_0001_Product_0001_Version_ab83.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0001_Product_0001_Version_ab83.idc \
+    device/pc/pc_x86_64/keyboard/Vendor_1209_Product_c0c1.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_1209_Product_c0c1.idc
 # Its laptop keys (brightness, microphone mute) named from systemd's keyboard hwdb at boot (keyboard/pc-keymap.c).
 PRODUCT_PACKAGES += pc-keymap
 # Built-in controller of the Lenovo Legion Go 2 (xpad, 17ef:61eb): triggers and right stick on the axes
@@ -741,8 +778,9 @@ PRODUCT_PACKAGES += Recorder
 
 # What differs between the editions in one system image (editions/): the image editor and the file manager's
 # quick viewer are PcViewer on microG and Google's Viewer on the Google apps edition, through two pairs of
-# overlays in /system/overlay switched by its config.xml (the Google apps edition puts
-# overlay-config-google.xml there, addons/make_addon.py). pc-google-apps.xml adds the defaults
+# overlays in /system/overlay switched by its config.xml: config.xml merges edition.xml, which names the list of one
+# edition, edition-microg.xml or edition-google.xml; the google-apps add-on lays its own edition.xml over the system's
+# (addons/make_addon.py), so the lists stay the system's on any build (#687). pc-google-apps.xml adds the defaults
 # Googlebook's own preferred-apps file leaves to a choice; it sets nothing where Google's apps are missing.
 # PcPreferredApps applies the preferred-apps files to people set up before an update brought them, where
 # Android would otherwise ask which app to use.
@@ -756,6 +794,9 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/editions/overlay-config.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/config.xml \
+    device/pc/pc_x86_64/editions/overlay-edition.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition.xml \
+    device/pc/pc_x86_64/editions/overlay-config-microg.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition-microg.xml \
+    device/pc/pc_x86_64/editions/overlay-config-google.xml:$(TARGET_COPY_OUT_SYSTEM_EXT)/overlay/config/edition-google.xml \
     device/pc/pc_x86_64/editions/preferred-apps-pc-google.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/preferred-apps/pc-google-apps.xml
 
 # Ad blocking (packages/apps/PcAdBlock: block lists the person adds, hosts file bound over /system/etc/hosts)
@@ -774,9 +815,10 @@ PRODUCT_PACKAGES += \
 # Smart pointer (packages/apps/PcSmartPointer): shake the pointer or press Meta+G and act on what is under it (copy,
 # search, translate, share, save, an optional assistant). Off until switched on in the Mouse and the Touchpad
 # settings. The pointer is microG edition only: its overlay makes it the contextual search app
-# (editions/overlay-config.xml); in the Google apps edition the app hides its pointer settings for Google's Magic
+# (editions/overlay-config-microg.xml); in the Google apps edition the app hides its pointer settings for Google's Magic
 # Pointer. Its area tool (Meta+Shift+S or a Quick Settings tile, #732) works in both editions.
-# Both overlay-config files name the overlay, so it is built for both editions.
+# Both edition lists (overlay-config-microg.xml, overlay-config-google.xml) name the overlay, so it is built for both
+# editions.
 PRODUCT_PACKAGES += \
     PcSmartPointer \
     PcSmartPointerFrameworkOverlay

@@ -25,6 +25,8 @@
  *                   otherwise loaded before Android starts unless Settings turned it off (/metadata/pc-ksu.off);
  *                   the boot entry "without KernelSU" has it, the way back when a KernelSU module stops the start;
  *                   pc.ksu=1 loads it even when Settings turned it off
+ *   pc.rw=0         start the system without the changes root made to it (the writable layer, see SYSTEM_RW), the
+ *                   way back when such a change stops the start; the boot menu's "without system changes" entry has it
  *
  * With pc.live=1 the folder's kernel must also be the running one (the bzImage's version text against
  * uname), so an older live ISO kept on an internal disk is skipped and the stick that was booted is found.
@@ -35,6 +37,8 @@
  *   pc-init --isos ROOT CMDLINE print our ISO files found on a partition mounted at ROOT
  *   pc-init --first-stage       print the first-stage steps run before `init selinux_setup`
  *   pc-init --lowerdir COUNT    print the overlay options for COUNT add-ons
+ *   pc-init --overlay COUNT UPPER WORK  the same with a writable layer (UPPER and WORK empty: none)
+ *   pc-init --rw-layer BASE BUILD LOWER make BUILD's writable layer in BASE, its root like LOWER's, and print it
  *   pc-init --live-logs         print the steps that put the live ISO's boot logs on the stick
  */
 #define _GNU_SOURCE
@@ -119,6 +123,7 @@ struct options {
 	int persist;
 	int no_stick_addons;
 	int ksu;
+	int no_rw;
 	char id[64];
 	char iso[256];
 };
@@ -130,6 +135,7 @@ static void set_apex_reset(struct options *o, const char *v) { o->apex_reset = !
 static void set_persist(struct options *o, const char *v) { o->persist = !strcmp(v, "1"); }
 static void set_stick_addons(struct options *o, const char *v) { o->no_stick_addons = !strcmp(v, "0"); }
 static void set_ksu(struct options *o, const char *v) { o->ksu = !strcmp(v, "1") ? KSU_ON : KSU_OFF; }
+static void set_rw(struct options *o, const char *v) { o->no_rw = !strcmp(v, "0"); }
 static void set_id(struct options *o, const char *v) { snprintf(o->id, sizeof o->id, "%s", v); }
 static void set_iso(struct options *o, const char *v) { snprintf(o->iso, sizeof o->iso, "%s", v); }
 
@@ -144,6 +150,7 @@ static const struct {
 	{ "pc.persist=", set_persist },
 	{ "pc.addons=", set_stick_addons },
 	{ "pc.ksu=", set_ksu },
+	{ "pc.rw=", set_rw },
 	{ "pc.id=", set_id },
 	{ "iso-scan/filename=", set_iso },
 };
@@ -181,6 +188,8 @@ struct plan {
 	struct slice slices[MAX_ADDONS];   /* where each add-on's image is in its file: all 0 for a whole image */
 	int addon_count;
 	int patch_count; /* the first patch_count layers are patches, all or none */
+	char rw[PATH_MAX]; /* the writable layer's folder or image, relative to root (SYSTEM_RW) */
+	const char *rw_kind; /* "dir", "img", "tmpfs" (the live ISO) or "none" (pc.rw=0) */
 };
 
 static int is_file(const char *path) { struct stat st; return !stat(path, &st) && S_ISREG(st.st_mode); }
@@ -243,6 +252,35 @@ static void find_metadata(const char *root, const struct options *o, struct plan
 	p->logs = o->live ? LIVE_LOGS : "";
 }
 
+/* ---- the writable layer ------------------------------------------------------------------- */
+
+/* The system is an EROFS image (or a folder of one) and stays as it came; what root writes to the system (/system,
+ * and /system/vendor, /system/product, /system/system_ext with it) goes to an overlay's upper folder laid over it and
+ * the add-ons, kept in the install folder's system-rw/ and so kept across restarts (#765). Android's init makes / read
+ * only once it has started (init.rc, "mount rootfs rootfs / remount bind ro nodev"): root writes after
+ * `mount -o remount,rw /` (or `adb remount`), as on any rooted phone.
+ *
+ * Where the partition keeps no owners or SELinux labels (FAT, exFAT, NTFS) the upper folder lives in an ext4 image
+ * there instead (system-rw.img, made on the first start like metadata.img). The live ISO keeps it in RAM. pc.rw=0
+ * leaves it out, and the system is read only as before. */
+#define SYSTEM_RW "system-rw"
+#define SYSTEM_RW_IMAGE SYSTEM_RW ".img"
+#define RW_MOUNT "/mnt/system-rw"
+
+static void say(const char *fmt, ...);
+
+static void find_rw(const char *root, const struct options *o, struct plan *p)
+{
+	char path[PATH_MAX * 2];
+	snprintf(p->rw, sizeof p->rw, "%s/" SYSTEM_RW_IMAGE, o->src);
+	snprintf(path, sizeof path, "%s/%s", root, p->rw);
+	p->rw_kind = o->no_rw ? "none" : o->live ? "tmpfs" : is_file(path) ? "img" : "dir";
+	if (o->no_rw || o->live)
+		p->rw[0] = 0;
+	if (!strcmp(p->rw_kind, "dir"))
+		snprintf(p->rw, sizeof p->rw, "%s/" SYSTEM_RW, o->src);
+}
+
 static int by_name(const void *a, const void *b) { return strcmp(a, b); }
 
 /* The .img files of one folder of the install folder, in name order, appended to the overlay's layers. */
@@ -287,17 +325,110 @@ static void find_addons(const char *root, const struct options *o, struct plan *
 	add_layer_images(root, o, "addons", p);
 }
 
-/* The overlay's lowerdir: the add-ons over the system, the first one on top; empty without add-ons. */
-static void build_lowerdir(int count, char *out, size_t len)
+/* The overlay's lowers: the add-ons over the system, the first one on top. Returns the length written. */
+static size_t build_lowers(int count, char *out, size_t len)
 {
-	out[0] = 0;
-	if (count <= 0)
-		return;
 	size_t used = (size_t)snprintf(out, len, "lowerdir=");
 	for (int i = 0; i < count && used < len; i++)
 		used += (size_t)snprintf(out + used, len - used, "%s/%d:", ADDON_MOUNT, i);
 	if (used < len)
-		snprintf(out + used, len - used, "%s", SYSTEM_MOUNT);
+		used += (size_t)snprintf(out + used, len - used, "%s", SYSTEM_MOUNT);
+	return used;
+}
+
+/* The read-only overlay's options: empty without add-ons. */
+static void build_lowerdir(int count, char *out, size_t len)
+{
+	out[0] = 0;
+	if (count > 0)
+		build_lowers(count, out, len);
+}
+
+/* The lower layers change between starts (patches and add-ons come and go, an update replaces the system): no
+ * index, metacopy or directory redirects, the features that tie an upper folder to the lowers it was made over. */
+#define RW_OPTIONS ",index=off,metacopy=off,redirect_dir=off"
+
+/* With a writable layer (upper not empty) the root is an overlay with or without add-ons. */
+static void build_overlay_options(int count, const char *upper, const char *work, char *out, size_t len)
+{
+	if (!upper[0]) {
+		build_lowerdir(count, out, len);
+		return;
+	}
+	size_t used = build_lowers(count, out, len);
+	if (used < len)
+		snprintf(out + used, len - used, ",upperdir=%s,workdir=%s" RW_OPTIONS, upper, work);
+}
+
+/* The changes are kept per build, in a folder named after the ro.system.build.date.utc of the system under them: a
+ * new build starts without them, so a change made on the old system never lands over the new one (a services.jar or
+ * a library of another build stops the start), and the old build's changes stay in their folder, where the previous
+ * system finds them again. Anything but letters, digits, - and _ becomes _, so the name stays one folder. */
+static void build_rw_name(const char *build, char *out, size_t len)
+{
+	snprintf(out, len, "%s", build[0] ? build : "unknown");
+	for (char *c = out; *c; c++)
+		if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '-' ||
+		      *c == '_'))
+			*c = '_';
+}
+
+/* The overlay's root folder is the upper folder itself: it takes the system root's mode, owner and SELinux label,
+ * or / would show the new folder's (unlabeled for SELinux). Labels can be set before the policy is loaded. */
+#define SELINUX_XATTR "security.selinux"
+
+static void copy_root_look(const char *lower, const char *upper)
+{
+	struct stat st;
+	char label[256];
+	if (stat(lower, &st))
+		return;
+	if (chmod(upper, st.st_mode & 07777) || chown(upper, st.st_uid, st.st_gid))
+		say("%s: cannot take the system root's mode and owner: %s", upper, strerror(errno));
+	ssize_t n = lgetxattr(lower, SELINUX_XATTR, label, sizeof label);
+	if (n > 0 && lsetxattr(upper, SELINUX_XATTR, label, (size_t)n, 0))
+		say("%s: cannot take the system root's SELinux label: %s", upper, strerror(errno));
+}
+
+static int count_other_builds(const char *base, const char *name)
+{
+	int others = 0;
+	DIR *d = opendir(base);
+	for (struct dirent *e; d && (e = readdir(d));) {
+		char path[PATH_MAX * 2];
+		snprintf(path, sizeof path, "%s/%s", base, e->d_name);
+		others += e->d_name[0] != '.' && strcmp(e->d_name, name) && is_dir(path);
+	}
+	if (d)
+		closedir(d);
+	return others;
+}
+
+/* BUILD's upper and work folders in base, made when missing, the upper's root like lower's. Returns how many other
+ * builds keep changes in base, or -1 when base cannot hold the layer. */
+static int prepare_rw_layer(const char *base, const char *build, const char *lower, char *upper, char *work,
+			    size_t len)
+{
+	char name[64], dir[PATH_MAX / 2];
+	build_rw_name(build, name, sizeof name);
+	snprintf(dir, sizeof dir, "%s/%s", base, name);
+	snprintf(upper, len, "%s/upper", dir);
+	snprintf(work, len, "%s/work", dir);
+	mkdir(base, 0700);
+	int is_new = !is_dir(upper);
+	mkdir(dir, 0700);
+	mkdir(upper, 0755);
+	mkdir(work, 0700);
+	if (!is_dir(base) || !is_dir(upper) || !is_dir(work)) {
+		say("no writable layer in %s: %s", base, strerror(errno));
+		return -1;
+	}
+	copy_root_look(lower, upper);
+	int others = count_other_builds(base, name);
+	if (is_new && others)
+		say("system changes: build %s starts without them; those of %d other build(s) stay in " SYSTEM_RW "/", name,
+		    others);
+	return others;
 }
 
 static int has_id_file(const char *root, const struct options *o)
@@ -360,6 +491,7 @@ static int make_plan(const char *root, const struct options *o, struct plan *p)
 	find_data(root, o, p);
 	find_metadata(root, o, p);
 	find_addons(root, o, p);
+	find_rw(root, o, p);
 	return 0;
 }
 
@@ -1378,6 +1510,106 @@ static void drop_foreign_stick_addons(struct plan *p)
 	}
 }
 
+/* An installed add-on (addons/) made for another build that replaces files of this system is left out too. Its files
+ * belong to the build it was made for: the google-apps add-on of 20261230-1648 brought that build's
+ * /system_ext/overlay/config/config.xml, which names an overlay the 20261228-1403 system does not have, and zygote
+ * died at every start (#687); an update that kept the add-on of the build before can stop the system the same way
+ * (#735). An add-on that only adds files (gemini, chrome, webview, and google-apps since it carries its own overlay
+ * config fragment) goes in over any build, and so does one that names no build. The add-on's build is in the
+ * manifest it leaves in the system (make_addon.py MARKS). */
+#define ADDON_MARKS "/system/product/etc/pc-addons"
+
+/* The "build" the add-on mounted at layer names in its mark; empty when it has no mark or names none. */
+static void read_layer_build(const char *layer, char *out, size_t len)
+{
+	static char json[4096];
+	char dir[PATH_MAX];
+	out[0] = 0;
+	snprintf(dir, sizeof dir, "%s" ADDON_MARKS, layer);
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && !out[0] && (e = readdir(d));) {
+		char path[PATH_MAX * 2];
+		if (e->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof path, "%s/%s/addon.json", dir, e->d_name);
+		read_file(path, json, sizeof json);
+		find_json_build(json, out, len);
+	}
+	if (d)
+		closedir(d);
+}
+
+/* The files of the system an add-on may lay its own over on any build (make_addon.py SYSTEM_FILES_REPLACED): the
+ * google-apps add-on's edition.xml only merges edition-google.xml, the list each system ships for itself. */
+static const char *const REPLACEABLE_FILES[] = { "/system/system_ext/overlay/config/edition.xml" };
+
+static int is_replaceable(const char *file)
+{
+	for (size_t i = 0; i < sizeof REPLACEABLE_FILES / sizeof *REPLACEABLE_FILES; i++)
+		if (!strcmp(file, REPLACEABLE_FILES[i]))
+			return 1;
+	return 0;
+}
+
+/* nftw takes no context: the layer being walked, and the first of its files the system also has. */
+static const char *walked_layer;
+static char replaced_file[PATH_MAX];
+
+static int find_replaced_entry(const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	char in_system[PATH_MAX * 2];
+	const char *file = path + strlen(walked_layer);
+	(void)ftw;
+	/* Folders merge and whiteouts (character devices 0:0) only hide: neither replaces a file of the system. */
+	if (flag != FTW_F || !S_ISREG(st->st_mode) || is_replaceable(file))
+		return 0;
+	snprintf(in_system, sizeof in_system, "%s%s", SYSTEM_MOUNT, file);
+	if (!is_file(in_system))
+		return 0;
+	snprintf(replaced_file, sizeof replaced_file, "%s", file);
+	return 1;
+}
+
+static int has_replaced_files(const char *layer)
+{
+	walked_layer = layer;
+	replaced_file[0] = 0;
+	return nftw(layer, find_replaced_entry, 16, FTW_PHYS) == 1;
+}
+
+/* The add-ons left out at this start for being made for another build, by name, comma separated: Android reads them
+ * as ro.pc.addons.left_out (write_ramdisk_props) and the System updates app offers the ones made for this build. */
+static char left_out_addons[256];
+
+static void note_left_out(const char *layer)
+{
+	char name[NAME_MAX + 1] = "";
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof dir, "%s" ADDON_MARKS, layer);
+	DIR *d = opendir(dir);
+	for (struct dirent *e; d && !name[0] && (e = readdir(d));)
+		if (e->d_name[0] != '.')
+			snprintf(name, sizeof name, "%s", e->d_name);
+	if (d)
+		closedir(d);
+	size_t used = strlen(left_out_addons);
+	if (name[0] && used + strlen(name) + 2 < sizeof left_out_addons)
+		snprintf(left_out_addons + used, sizeof left_out_addons - used, "%s%s", used ? "," : "", name);
+}
+
+/* True when the installed add-on file, mounted at layer, must stay out of this system (see ADDON_MARKS). */
+static int is_foreign_layer(const char *file, const char *layer, const char *system_build)
+{
+	char build[32];
+	read_layer_build(layer, build, sizeof build);
+	if (!system_build[0] || !build[0] || !strcmp(build, system_build) || !has_replaced_files(layer))
+		return 0;
+	say("%s left out: made for build %s, this system is %s, and it replaces %s", file, build, system_build,
+	    replaced_file);
+	note_left_out(layer);
+	return 1;
+}
+
 /* A layer's file: relative to the plan's root, or an absolute path (the live stick's add-on zips). */
 static void build_layer_path(const struct plan *p, int i, char *out, size_t len)
 {
@@ -1394,8 +1626,9 @@ static int mount_layer(const struct plan *p, int i, const char *target)
 	return mount_slice(file, &p->slices[i], target);
 }
 
-/* The Android root: the system itself, or with add-ons an overlay of them over it. An add-on that
- * does not mount is left out (with the ones after it), so a bad one never keeps Android from booting. */
+/* The Android root: an overlay of the writable layer (SYSTEM_RW) and the add-ons over the system, or the system itself
+ * with pc.rw=0 and no add-ons. An add-on that does not mount is left out (with the ones after it), so a bad one never
+ * keeps Android from booting. */
 static void unmount_layers(int count)
 {
 	for (int i = 0; i < count; i++) {
@@ -1405,16 +1638,56 @@ static void unmount_layers(int count)
 	}
 }
 
-static int mount_root(struct plan *p)
+static int open_rw_layer(const struct options *o, struct plan *p, const char *build, char *upper, char *work,
+			 size_t len);
+
+/* The build folder of the writable layer mounted at this start (ro.pc.system_rw), empty without one. */
+static char system_rw_name[64];
+
+/* With the writable layer the add-ons and the system go under it; when it does not mount, the root is what it was
+ * without it (read only), so the layer never keeps Android from starting. */
+static int mount_overlay_root(const struct options *o, struct plan *p, const char *system_build)
 {
-	if (!p->addon_count)
+	char upper[PATH_MAX], work[PATH_MAX], options[PATH_MAX * 3];
+	int has_rw = strcmp(p->rw_kind, "none") && !open_rw_layer(o, p, system_build, upper, work, sizeof upper);
+	if (has_rw) {
+		build_overlay_options(p->addon_count, upper, work, options, sizeof options);
+		if (!mount(LAYERS_SOURCE, ANDROID_ROOT, "overlay", 0, options)) {
+			build_rw_name(system_build, system_rw_name, sizeof system_rw_name);
+			say("system changes kept in %s/%s (%s)", p->rw[0] ? p->rw : "RAM", system_rw_name, p->rw_kind);
+			return 0;
+		}
+		say("the system stays read only: the writable overlay does not mount: %s", strerror(errno));
+		umount2(RW_MOUNT, MNT_DETACH);
+	}
+	if (!strcmp(p->rw_kind, "none"))
+		say("the system stays read only (pc.rw=0 or no room for its changes)");
+	build_lowerdir(p->addon_count, options, sizeof options);
+	/* The source must not be "overlay": on a debuggable build Android's init takes every mount whose source
+	 * is "overlay" for one of adb remount's, unmounts it and mounts it again from inside the new root, where
+	 * these lower folders do not exist; it then aborts and the kernel panics (exit code 0x7f00). */
+	if (p->addon_count && !mount(LAYERS_SOURCE, ANDROID_ROOT, "overlay", MS_RDONLY, options))
+		return 0;
+	if (p->addon_count)
+		say("add-ons left out: the overlay does not mount: %s", strerror(errno));
+	p->addon_count = 0;
+	return mount(SYSTEM_MOUNT, ANDROID_ROOT, NULL, MS_BIND, NULL);
+}
+
+static int mount_root(const struct options *o, struct plan *p)
+{
+	if (!p->addon_count && !strcmp(p->rw_kind, "none")) {
+		say("the system stays read only (pc.rw=0)");
 		return mount_kind(p->system_kind, p->root, p->system, ANDROID_ROOT, MS_RDONLY);
+	}
 	mkdir(SYSTEM_MOUNT, 0755);
 	mkdir(ADDON_MOUNT, 0755);
 	if (mount_kind(p->system_kind, p->root, p->system, SYSTEM_MOUNT, MS_RDONLY))
 		return -1;
 	drop_foreign_patches(p);
 	drop_foreign_stick_addons(p);
+	char system_build[32];
+	read_mounted_system_build(system_build, sizeof system_build);
 	/* The patches go in all together or not at all; an add-on that does not mount is left out alone. */
 	int mounted = 0;
 	for (int i = 0; i < p->addon_count; i++) {
@@ -1431,6 +1704,12 @@ static int mount_root(struct plan *p)
 			}
 			continue;
 		}
+		/* An installed add-on (a whole image after the patches) made for another build; the stick's were checked
+		 * above, by their addon.json. */
+		if (i >= p->patch_count && !p->slices[i].size && is_foreign_layer(p->addons[i], target, system_build)) {
+			umount(target);
+			continue;
+		}
 		if (i != mounted) {
 			memcpy(p->addons[mounted], p->addons[i], sizeof p->addons[i]);
 			p->slices[mounted] = p->slices[i];
@@ -1438,17 +1717,7 @@ static int mount_root(struct plan *p)
 		mounted++;
 	}
 	p->addon_count = mounted;
-	char options[512];
-	build_lowerdir(mounted, options, sizeof options);
-	/* The source must not be "overlay": on a debuggable build Android's init takes every mount whose source
-	 * is "overlay" for one of adb remount's, unmounts it and mounts it again from inside the new root, where
-	 * these lower folders do not exist; it then aborts and the kernel panics (exit code 0x7f00). */
-	if (mounted && !mount(LAYERS_SOURCE, ANDROID_ROOT, "overlay", MS_RDONLY, options))
-		return 0;
-	if (mounted)
-		say("add-ons left out: the overlay does not mount: %s", strerror(errno));
-	p->addon_count = 0;
-	return mount(SYSTEM_MOUNT, ANDROID_ROOT, NULL, MS_BIND, NULL);
+	return mount_overlay_root(o, p, system_build);
 }
 
 /* ---- the layers in the fingerprint PackageManager compares --------------------------------- */
@@ -1465,6 +1734,10 @@ static int mount_root(struct plan *p)
 /* In the same file, ro.pc.ksu=1 when KernelSU was loaded: Settings then hides the Root access of pc_rootd, as the
  * KernelSU manager grants root on that start. */
 #define KSU_PROP_KEY "ro.pc.ksu"
+/* And the installed add-ons left out for being made for another build (left_out_addons, is_foreign_layer). */
+#define LEFT_OUT_PROP_KEY "ro.pc.addons.left_out"
+/* And the build folder of the writable layer (system_rw_name), unset when the system is read only. */
+#define SYSTEM_RW_PROP_KEY "ro.pc.system_rw"
 
 /* "pc-layers/<count>/<hash of each layer's path, size and time>", empty without layers. */
 static void describe_layers(const struct plan *p, char *out, size_t len)
@@ -1487,14 +1760,16 @@ static void describe_layers(const struct plan *p, char *out, size_t len)
 /* Run inside the Android root, after the first stage mounted /second_stage_resources. */
 static void write_ramdisk_props(const char *layers, int ksu)
 {
-	if (!layers[0] && !ksu)
+	if (!layers[0] && !ksu && !left_out_addons[0] && !system_rw_name[0])
 		return;
 	mkdir("/second_stage_resources/system", 0755);
 	mkdir("/second_stage_resources/system/etc", 0755);
 	mkdir(LAYERS_PROP_DIR, 0755);
 	int fd = open(LAYERS_PROP_DIR "/build.prop", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0 || (layers[0] && dprintf(fd, "%s=%s\n", LAYERS_PROP_KEY, layers) < 0) ||
-	    (ksu && dprintf(fd, "%s=1\n", KSU_PROP_KEY) < 0))
+	    (ksu && dprintf(fd, "%s=1\n", KSU_PROP_KEY) < 0) ||
+	    (left_out_addons[0] && dprintf(fd, "%s=%s\n", LEFT_OUT_PROP_KEY, left_out_addons) < 0) ||
+	    (system_rw_name[0] && dprintf(fd, "%s=%s\n", SYSTEM_RW_PROP_KEY, system_rw_name) < 0))
 		say("cannot write %s/build.prop: %s", LAYERS_PROP_DIR, strerror(errno));
 	if (fd >= 0)
 		close(fd);
@@ -1653,16 +1928,18 @@ static int create_persist_image(void)
  * error, a power cut in the middle) is tried again; growing to the size it has is a no-op. Past the 1024 times the
  * template's size that its reserved GDT blocks allow, the kernel turns the file system to meta_bg and goes on in the
  * same call (ext4_resize_fs, ext4_convert_meta_bg), so a large data.img needs no steps. */
-static void grow_data_image(const char *image)
+static void grow_mounted_image(const char *image, const char *mounted)
 {
 	struct stat st;
-	int fd = open(ANDROID_ROOT "/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	int fd = open(mounted, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	uint64_t blocks = !stat(image, &st) ? (uint64_t)st.st_size / EXT4_BLOCK : 0;
 	if (fd >= 0 && blocks && ioctl(fd, EXT4_IOC_RESIZE_FS, &blocks))
 		say("cannot grow %s to %llu blocks: %s", image, (unsigned long long)blocks, strerror(errno));
 	if (fd >= 0)
 		close(fd);
 }
+
+static void grow_data_image(const char *image) { grow_mounted_image(image, ANDROID_ROOT "/data"); }
 
 /* An installed data image (data.img) on /data, on every boot like the persistent live one. */
 static void grow_installed_data(const struct options *o, const struct plan *p)
@@ -1739,14 +2016,16 @@ static int is_ownerless_fs(const char *path)
 	return 0;
 }
 
-/* Written as .tmp and renamed at the end, so a power cut leaves no half image. */
-static int create_metadata_image(const char *image)
+/* An ext4 image made from METADATA_TEMPLATE, of size bytes (at least the template's file system). Written as .tmp and
+ * renamed at the end, so a power cut leaves no half image. */
+static int create_template_image(const char *image, uint64_t size)
 {
 	char tmp[PATH_MAX * 3];
 	snprintf(tmp, sizeof tmp, "%s.tmp", image);
-	uint64_t size = 0;
+	uint64_t fs_size = 0;
 	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-	int ok = fd >= 0 && !write_template(METADATA_TEMPLATE, fd, &size) && !ftruncate(fd, (off_t)size) && !fsync(fd);
+	int ok = fd >= 0 && !write_template(METADATA_TEMPLATE, fd, &fs_size) &&
+		 !ftruncate(fd, (off_t)(size > fs_size ? size : fs_size)) && !fsync(fd);
 	int err = errno;
 	if (fd >= 0)
 		close(fd);
@@ -1775,7 +2054,7 @@ static void move_metadata_to_image(const struct options *o, struct plan *p)
 	if (strcmp(p->metadata_kind, "dir") || !is_ownerless_fs(folder))
 		return;
 	snprintf(image, sizeof image, "%s/%s/" METADATA_IMAGE, p->root, o->src);
-	if (create_metadata_image(image)) {
+	if (create_template_image(image, 0)) {
 		use_ram_metadata(p);
 		return;
 	}
@@ -1836,6 +2115,93 @@ static void mount_metadata(const struct options *o, struct plan *p)
 		say("cannot mount /metadata");
 	if (!o->live && strcmp(p->metadata_kind, "dir"))
 		keep_pieces_in_folder(o, p);
+}
+
+/* ---- the writable layer: where it is kept ------------------------------------------------- */
+
+/* system-rw.img's size where the partition keeps no owners: a quarter of the free space, at most SYSTEM_RW_IMAGE_MAX.
+ * NTFS and exFAT grow a file without writing it; FAT writes the zeros, once. */
+#define SYSTEM_RW_IMAGE_MAX GIB
+
+static uint64_t rw_image_size(const char *folder)
+{
+	struct statfs st;
+	if (statfs(folder, &st))
+		return 0;
+	uint64_t quarter = (uint64_t)st.f_bavail * (uint64_t)st.f_bsize / 4;
+	return (quarter < SYSTEM_RW_IMAGE_MAX ? quarter : SYSTEM_RW_IMAGE_MAX) / EXT4_BLOCK * EXT4_BLOCK;
+}
+
+/* The system-rw/ folder on a file system without owners gives way to system-rw.img, made here, as metadata/ does
+ * (move_metadata_to_image): an overlay's upper folder needs owners, SELinux labels and the overlay's own xattrs. */
+static void move_rw_to_image(const struct options *o, struct plan *p)
+{
+	char folder[PATH_MAX * 2], image[PATH_MAX * 2];
+	snprintf(folder, sizeof folder, "%s/%s", p->root, o->src);
+	if (strcmp(p->rw_kind, "dir") || !is_ownerless_fs(folder))
+		return;
+	uint64_t size = rw_image_size(folder);
+	snprintf(image, sizeof image, "%s/%s/" SYSTEM_RW_IMAGE, p->root, o->src);
+	if (size < 64 * MIB || create_template_image(image, size)) {
+		say("the system stays read only: no room for %s", image);
+		p->rw_kind = "none";
+		return;
+	}
+	p->rw_kind = "img";
+	snprintf(p->rw, sizeof p->rw, "%s/" SYSTEM_RW_IMAGE, o->src);
+}
+
+static int mount_rw_dir(const char *path)
+{
+	mkdir(path, 0700);
+	return mount(path, RW_MOUNT, NULL, MS_BIND, NULL);
+}
+
+static int mount_rw_image(const char *path)
+{
+	if (mount_image(path, RW_MOUNT, MS_NOATIME))
+		return -1;
+	grow_mounted_image(path, RW_MOUNT);
+	return 0;
+}
+
+static int mount_rw_ram(const char *unused)
+{
+	(void)unused;
+	return mount("tmpfs", RW_MOUNT, "tmpfs", MS_NOATIME, "mode=0700");
+}
+
+static const struct {
+	const char *kind;
+	int (*mount)(const char *);
+} RW_MOUNTERS[] = {
+	{ "dir", mount_rw_dir },
+	{ "img", mount_rw_image },
+	{ "tmpfs", mount_rw_ram },
+};
+
+/* The build's writable layer on RW_MOUNT (short paths for the overlay's options, whatever pc.src is). */
+static int open_rw_layer(const struct options *o, struct plan *p, const char *build, char *upper, char *work,
+			 size_t len)
+{
+	char path[PATH_MAX * 2];
+	move_rw_to_image(o, p);
+	if (!strcmp(p->rw_kind, "none"))
+		return -1;
+	snprintf(path, sizeof path, "%s/%s", p->root, p->rw);
+	mkdir(RW_MOUNT, 0700);
+	int mounted = -1;
+	for (size_t i = 0; i < sizeof RW_MOUNTERS / sizeof *RW_MOUNTERS; i++)
+		if (!strcmp(p->rw_kind, RW_MOUNTERS[i].kind))
+			mounted = RW_MOUNTERS[i].mount(path);
+	if (mounted) {
+		say("the system stays read only: %s (%s) does not mount: %s", p->rw, p->rw_kind, strerror(errno));
+		return -1;
+	}
+	if (prepare_rw_layer(RW_MOUNT, build, SYSTEM_MOUNT, upper, work, len) >= 0)
+		return 0;
+	umount2(RW_MOUNT, MNT_DETACH);
+	return -1;
 }
 
 /* ---- factory reset: the bootloader message ------------------------------------------------- */
@@ -2187,7 +2553,7 @@ static int empty_data_folder(const char *dir, uint64_t unused)
 static int remake_metadata_image(const char *image, uint64_t unused)
 {
 	(void)unused;
-	int failed = create_metadata_image(image);
+	int failed = create_template_image(image, 0);
 	say(failed ? "factory reset: %s kept as it was" : "factory reset: %s made again", image);
 	return failed;
 }
@@ -3967,7 +4333,7 @@ static int stage1(void)
 		find_stick_addons(&p);
 
 	use_bfq_on_hard_disks();
-	if (mount_root(&p))
+	if (mount_root(&o, &p))
 		halt_with("cannot mount the system");
 	static char layers[64];
 	describe_layers(&p, layers, sizeof layers);
@@ -4022,7 +4388,7 @@ static int print_cmdline(const char *cmdline)
 {
 	struct options o;
 	parse_cmdline(cmdline, &o);
-	printf("src=%s\nlive=%d\nprevious=%d\nid=%s\niso=%s\n", o.src, o.live, o.previous, o.id, o.iso);
+	printf("src=%s\nlive=%d\nprevious=%d\nid=%s\niso=%s\nrw=%d\n", o.src, o.live, o.previous, o.id, o.iso, !o.no_rw);
 	return 0;
 }
 
@@ -4038,7 +4404,17 @@ static int print_plan(const char *root, const char *cmdline)
 	printf("addons=");
 	for (int i = 0; i < p.addon_count; i++)
 		printf("%s%s", i ? "," : "", p.addons[i]);
-	printf("\n");
+	printf("\nrw=%s\nrw_kind=%s\n", p.rw, p.rw_kind);
+	return 0;
+}
+
+static int print_rw_layer(const char *base, const char *build, const char *lower)
+{
+	char upper[PATH_MAX], work[PATH_MAX];
+	int others = prepare_rw_layer(base, build, lower, upper, work, sizeof upper);
+	if (others < 0)
+		return 1;
+	printf("upper=%s\nwork=%s\nothers=%d\n", upper, work, others);
 	return 0;
 }
 
@@ -4071,6 +4447,14 @@ int main(int argc, char **argv)
 		printf("%s\n", options);
 		return 0;
 	}
+	if (argc == 5 && !strcmp(argv[1], "--overlay")) {
+		char options[PATH_MAX * 3];
+		build_overlay_options(atoi(argv[2]), argv[3], argv[4], options, sizeof options);
+		printf("%s\n", options);
+		return 0;
+	}
+	if (argc == 5 && !strcmp(argv[1], "--rw-layer"))
+		return print_rw_layer(argv[2], argv[3], argv[4]);
 	if (getpid() != 1) {
 		fprintf(stderr, "usage: pc-init --cmdline CMDLINE | --plan ROOT CMDLINE | --isos ROOT CMDLINE (or as PID 1)\n");
 		return 2;

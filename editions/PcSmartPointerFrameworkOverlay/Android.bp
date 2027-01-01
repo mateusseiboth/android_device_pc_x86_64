@@ -1,6 +1,6 @@
 // The microG edition's contextual search app: Smart pointer (packages/apps/PcSmartPointer), which the contextual
 // search service hands the screenshot and the windows' text when the pointer is shaken or Meta+G is pressed.
-// Enabled by overlay-config.xml; the Google apps edition leaves it off and hides the app.
+// Enabled by overlay-config-microg.xml; the Google apps edition leaves it off and hides the app.
 runtime_resource_overlay {
     name: "PcSmartPointerFrameworkOverlay",
     // Same partition as overlay-config.xml (system_ext), or the config does not govern it.

@@ -17,6 +17,11 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
   enable **Include Google apps** in the installer, pick them on the Google apps page of first-run setup, or install
   them later in **System updates > Add-ons** (see
   [Google services](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Apps-ARM-and-Google-Services#google-services)).
+  The add-on is made for one system build: setup and System updates only take the one made for the running system,
+  a system update brings the add-on of its own build along, and at boot pc-init leaves out an installed add-on made
+  for another build that replaces system files (`initrd/pc_init.c` `is_foreign_layer`, `ro.pc.addons.left_out`).
+  The add-on switches the overlays of the Google apps edition with its own one-line
+  `system_ext/overlay/config/edition.xml`, which merges the list the system ships (`editions/overlay-config.xml`).
 - **Updates**: installed systems update themselves from the **System updates** app; updates, patches and add-ons
   come from `download.capivapp.com.br` (see
   [Updates & Firmware](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Updates-and-Firmware) and
@@ -27,7 +32,8 @@ an existing partition and booted through GRUB, in the spirit of Android-x86 and 
 1. **Create a bootable USB**: write the ISO as a disk image (Rufus DD mode, balenaEtcher, `dd`), or copy the ISO
    onto a [Ventoy](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Installation-and-Setup#multiboot-sticks-ventoy)
    stick.
-2. **Boot live or install**: boot the stick (UEFI Secure Boot via shim + MOK and legacy BIOS are supported), try
+2. **Boot live or install**: boot the stick (UEFI Secure Boot via shim + MOK and legacy BIOS are supported; 32-bit
+   UEFI on a 64-bit PC, such as Bay Trail tablets, boots with Secure Boot off), try
    the live session (or a persistent live USB), and use the **Installer** app to install into a folder on an existing
    partition without repartitioning.
 3. **Dual boot & VMs**: see
@@ -50,7 +56,7 @@ Requires an x86_64 CPU with SSSE3, SSE4.1, SSE4.2 and POPCNT (Intel Core 1st gen
 | Desktop UI | [vendor/pc/ui](https://github.com/mateusseiboth/android_vendor_pc_ui) + `pc` branches of frameworks/base and Launcher3; runs in QEMU/KVM (screenshots below). Desktop windows by default with three-button navigation; tablet mode and the touch-first tablet UI are options the person turns on |
 | Linux terminal | **Terminal** runs Linux containers (Debian, Ubuntu, Fedora, Arch...) through the root service `pc-containerd`, with an Android shell; Linux apps open as windows through PcWayland with every host device by default (GPUs, USB, serial ports, game controllers, cameras, each sound device); a Linux App Store with Flathub, package updates and systemd as options, see [Linux terminal](https://github.com/mateusseiboth/android_device_pc_x86_64/wiki/Linux-Terminal) |
 | ARM apps | arm64 through libndk_translation (Berberis), 32-bit ARM through Intel Houdini 14, both from a local-only vendor folder |
-| Google services | microG in every image; Google Play services, the Play Store and Google's apps as the `google-apps` add-on (installer, first-run setup or System updates), made from a Googlebook image's files, which are not in the public tree |
+| Google services | microG in every image; Google Play services, the Play Store and Google's apps as the `google-apps` add-on (installer, first-run setup or System updates), made from a Googlebook image's files, which are not in the public tree. The add-on also declares the Googlebook features its apps check, such as Recorder's (`editions/pc-google-apps.xml`) |
 | Browser | Chromium "Android Desktop" (Google's snapshot builds, fetched by the builder, signed with our key); Jelly when the fetch or the key is missing |
 | Screen reader and voice | BackTalk (`fyi.quin.backtalk`) and eSpeak NG (`com.reecedunn.espeak`), fetched by the builder; with the Google apps add-on, TalkBack and Google's voice in their place |
 | Remote desktop | CapivaRDP ([rdp-client-android](https://github.com/mateusseiboth/rdp-client-android), `br.com.capivapp.rdpclient`), the owner's signed APK from the local `vendor/capivapp` (never pushed), in the official images; builds without it lack the app |
@@ -147,7 +153,9 @@ repo sync
 device/pc/pc_x86_64/patches/apply.sh
 ```
 
-Then prepare the Secure Boot keys, shim, Mesa host tools, firmware, kernel and ISO:
+Then prepare the Secure Boot keys, shim, Mesa host tools, firmware, kernel and ISO (`build_iso.py` needs GRUB's
+`x86_64-efi`, `i386-efi` and `i386-pc` modules: `grub2-efi-x64-modules`, `grub2-efi-ia32-modules`, `grub2-pc-modules`
+on Fedora):
 
 ```sh
 device/pc/pc_x86_64/secureboot/make_keys.sh

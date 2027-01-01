@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system_ext/overlay/config/edition.xml of the google-apps add-on (addons/make_addon.py EDITION_FILES): the Google
+     apps edition's overlays, from the list the system itself ships (overlay-config.xml). It names no overlay, so it
+     fits every build from the one that ships edition-google.xml on; an older system's config.xml does not merge it. -->
+<config>
+    <merge path="edition-google.xml" />
+</config>
