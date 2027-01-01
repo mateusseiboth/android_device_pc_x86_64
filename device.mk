@@ -500,8 +500,10 @@ PRODUCT_VENDOR_PROPERTIES += \
 # interface combinations) and lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's
 # p2p-dev-wlan0 with p2p_supplicant_overlay.conf on a radio with a P2P device; on one with only P2P-client and P2P-GO it
 # runs on p2p0 (wifi/pc-wifi-p2p0.sh adds it, init.pc.rc sets wifi.direct.interface) with
-# p2p_supplicant_p2p0_overlay.conf laid over the first. PcTetheringOverlay lets a device joined to the PC's group get an
-# address.
+# p2p_supplicant_p2p0_overlay.conf laid over the first, or, when the radio allows one station beside a P2P group and no
+# second station (rtw89), on wlan0 itself with each group on p2p-wlan0-N (init.pc.rc sets wifi.direct.interface=wlan0;
+# the supplicant side is patches/external/wpa_supplicant_8). PcTetheringOverlay lets a device joined to the PC's group
+# get an address.
 PRODUCT_PACKAGES += \
     iw_vendor \
     pc-wifi-p2p0.sh \
