@@ -51,3 +51,7 @@ allow pc_drivers self:key write;
 # pc-vulkan-probe opens the GPU like any Vulkan program; the driver tries to become DRM master, which needs
 # CAP_SYS_ADMIN, and goes on without it. Not granted, not logged.
 dontaudit pc_drivers self:capability sys_admin;
+
+# A driver loaded by pc-drivers.sh (modprobe) checks its signature against the caller's keyrings from a kworker: the
+# kernel keyring it needs is its own, the lookup in pc_drivers' is not.
+dontaudit kernel pc_drivers:key search;

@@ -131,7 +131,3 @@ allow kernel { cache_file rootfs }:lnk_file { getattr read };
 # root credentials pc-init mounted with pass it through CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, as they would outside
 # SELinux (system/sepolicy kernel.te, the neverallow is lifted for this).
 allow kernel self:global_capability_class_set { dac_override dac_read_search };
-
-# A driver loaded by pc-drivers.sh (modprobe) checks its signature against the caller's keyrings from a kworker: the
-# kernel keyring it needs is its own, the lookup in pc_drivers' is not.
-dontaudit kernel pc_drivers:key search;
