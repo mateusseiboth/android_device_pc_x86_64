@@ -10,3 +10,5 @@ type pc_nsfs, fs_type;
 allow pc_containerd pc_nsfs:file { open read getattr };
 allow pc_rootd pc_nsfs:file { read getattr };
 allow pc_disksd pc_nsfs:file { open read getattr };
+# su opens its own /proc/self/ns/mnt in the domain of whoever runs it (PcRoot pc_rootd.te: apps and the shell).
+allow { appdomain -sdk_sandbox_all shell } pc_nsfs:file { open read getattr };
