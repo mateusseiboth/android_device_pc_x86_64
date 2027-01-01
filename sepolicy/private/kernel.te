@@ -98,6 +98,10 @@ userdebug_or_eng(`
   allow kernel tmpfs:chr_file { rename link unlink };
   # Copy up keeps the owner, mode and times of each file.
   allow kernel self:global_capability_class_set { chown fowner fsetid };
+  # The overlay keeps its own trusted.overlay.* xattrs on the upper folders (opaque, impure), which takes CAP_SYS_ADMIN,
+  # and makes whiteouts with CAP_MKNOD. AOSP only dontaudits both for the kernel, so every write failed with EPERM and
+  # nothing in the log.
+  allow kernel self:global_capability_class_set { sys_admin mknod };
 ')
 
 # The Android root itself is an overlay (pc-init's pc-layers: the patches, the add-ons and the writable layer over the

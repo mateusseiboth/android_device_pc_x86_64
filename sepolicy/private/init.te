@@ -22,7 +22,7 @@ get_prop(domain, pc_mesa_prop)
 
 # Apps of the person's user look into /data/misc/profiles/cur/0 (user 0's profiles, other MLS categories) while they
 # list their own: refused, and nothing of theirs is there.
-dontaudit { priv_app gmscore_app } user_profile_root_file:dir search;
+dontaudit { priv_app_all gmscore_app } user_profile_root_file:dir search;
 # adb_root (userdebug, Rooted debugging) maps the Mesa copies of libutils and libcutils in /vendor/lib64 when its
 # binder thread loads a library: it works with the system copies.
 dontaudit adbroot same_process_hal_file:file { read open getattr map execute };

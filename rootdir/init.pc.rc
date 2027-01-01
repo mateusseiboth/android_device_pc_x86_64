@@ -12,8 +12,9 @@ on early-init
     # Call of Duty Mobile now have 1.75 GB (kernel/patches/0103).
 
 on post-fs
-    # Modules no uevent asks for and unblocked radios before the framework starts (pc-drivers.sh).
-    exec - root root -- /vendor/bin/pc-drivers.sh
+    # Modules no uevent asks for and unblocked radios before the framework starts (pc-drivers.sh). Group bluetooth:
+    # /dev/rfkill is 0660 bluetooth (ueventd.rc), and root alone needed dac_override to write it.
+    exec - root root bluetooth -- /vendor/bin/pc-drivers.sh
     # The laptop's airplane mode, Wi-Fi and Bluetooth keys go to Android, before anyone can press them (pc-radio-keys).
     start pc-radio-keys
     # The discrete GPU of a hybrid laptop off or suspended when it drives nothing, before the composer opens the cards

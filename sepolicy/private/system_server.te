@@ -10,3 +10,5 @@ set_prop(system_server, pc_display_settings_prop)
 # Wi-Fi without a vendor Wi-Fi HAL (the PC has none): WifiNative takes the interface's name from wifi.interface
 # (packages/modules/Wifi WifiNative.getClientInterfaceName fallback), wlan0 when it cannot read it.
 get_prop(system_server, wifi_hal_prop)
+# Launcher3's projection switcher (Meta+P, taskbar PcProjectionSwitch) shows the current mode from the same property.
+get_prop(priv_app, pc_display_settings_prop)

@@ -16,3 +16,8 @@ allow pc_logcat pc_logs_file:dir rw_dir_perms;
 allow pc_logcat pc_logs_file:file create_file_perms;
 # init asks for noatsecure on every exec with a seclabel; refused on purpose (above), so not logged either.
 dontaudit init pc_logcat:process noatsecure;
+
+# logcat -f lowers its own priority through the cgroups (set_sched_policy, SP_BACKGROUND), whose files are system's:
+# root in groups root and log needs dac_override for them, refused. It keeps the default scheduling and writes the
+# logs all the same.
+dontaudit pc_logcat self:global_capability_class_set dac_override;

@@ -36,17 +36,13 @@ dontaudit system_app {
   tracingproxy_service
 }:service_manager find;
 # The HAL processes by their public attributes: their own types are vendor policy.
-dontaudit system_app {
-  hal_audio_server
-  hal_authsecret_server
-  hal_bluetooth_server
-  hal_camera_server
-  hal_gatekeeper_server
-  hal_gnss_server
-  hal_graphics_composer_server
-}:binder call;
+# Every HAL server, by the attribute: the poker sends the transaction to each service it lists.
+dontaudit system_app halserverdomain:binder call;
 # Settings > System > Boot log > Use LineageOS boot animation, from the next start (bootlog/pc-bootlog.rc).
 set_prop(system_app, pc_bootanim_settings_prop)
 
 # Network interfaces in /sys/class/net (type, carrier, speed): PcNetwork and the other system uid apps list them.
 r_dir_file(system_app, sysfs_net)
+
+# Settings > System > Boot log reads the boot animation's configuration (ro.bootanim.*) for its switch.
+get_prop(system_app, bootanim_config_prop)

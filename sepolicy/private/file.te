@@ -3,3 +3,10 @@ allow pc_efivarfs pc_efivarfs:filesystem associate;
 
 # The vendor domains that carry pc_acpi_tables_reader (public/file.te: pc_logs_setup, fwupd) read the ACPI tables.
 r_dir_file(pc_acpi_tables_reader, sysfs_firmware_acpi_tables)
+
+# Namespace files (/proc/<pid>/ns/*, nsfs): unlabeled without a genfscon. pc-containerd joins its containers'
+# namespaces through them (PcTerminal, setns) and su hands pc-rootd its own mount namespace (PcRoot, #744).
+type pc_nsfs, fs_type;
+allow pc_containerd pc_nsfs:file { open read getattr };
+allow pc_rootd pc_nsfs:file { read getattr };
+allow pc_disksd pc_nsfs:file { open read getattr };

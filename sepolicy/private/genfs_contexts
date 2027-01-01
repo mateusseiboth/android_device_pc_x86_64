@@ -14,3 +14,5 @@ genfscon proc /sys/kernel/sched_autogroup_enabled u:object_r:proc_sched:s0
 genfscon proc /sys/kernel/nmi_watchdog u:object_r:proc_panic:s0
 # Ctrl+Alt+Delete makes no immediate reboot (pc-platform.rc early-init).
 genfscon proc /sys/kernel/ctrl-alt-del u:object_r:proc_panic:s0
+# Namespace files (file.te).
+genfscon nsfs / u:object_r:pc_nsfs:s0
