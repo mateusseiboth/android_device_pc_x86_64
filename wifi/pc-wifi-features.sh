@@ -147,8 +147,8 @@ keep_or_hide() {
 direct_iface=off
 [ "$direct_on" = true ] && [ "$p2p0" = true ] && direct_iface=p2p0
 [ "$direct_on" = true ] && [ "$p2p" = true ] && direct_iface=p2p-dev-wlan0
-[ "$direct_iface" = p2p0 ] &&
-    mount -o bind,ro /vendor/etc/wifi/p2p_supplicant_p2p0_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf
+# init lays the p2p0 overlay over the usual one (pc-platform.rc): only init may mount on vendor files.
+[ "$direct_iface" = p2p0 ] && setprop vendor.pc.bind.wifi_p2p0_overlay 1
 keep_or_hide direct "$([ "$direct_iface" != off ] && echo true)"
 keep_or_hide passpoint "$passpoint"
 keep_or_hide aware "$([ "$nan" = true ] && [ "$aware_on" = true ] && echo true)"

@@ -31,8 +31,9 @@ allow pc_drivers same_process_hal_file:file rx_file_perms;
 allow pc_drivers input_device:dir r_dir_perms;
 allow pc_drivers input_device:chr_file rw_file_perms;
 
-# Files it lays over /vendor/etc/permissions (no Vulkan; no Wi-Fi Direct, Aware or Passpoint): only init may mount on
-# vendor files (domain.te neverallow), so it sets vendor.pc.bind.* and pc-platform.rc binds them.
+# Files it lays over /vendor/etc/permissions (no Vulkan; no Wi-Fi Direct, Aware or Passpoint) and the p2p0 supplicant
+# overlay over /vendor/etc/wifi/p2p_supplicant_overlay.conf: only init may mount on vendor files (domain.te neverallow),
+# so it sets vendor.pc.bind.* and pc-platform.rc binds them.
 set_prop(pc_drivers, vendor_pc_bind_prop)
 allow pc_drivers vendor_configs_file:file r_file_perms;
 
@@ -46,6 +47,8 @@ set_prop(pc_drivers, vendor_pc_power_prop)
 set_prop(pc_drivers, vendor_pc_wifi_prop)
 # pc-wifi-features.sh asks the Wi-Fi adapter what it can do (iw_vendor phy info, nl80211).
 allow pc_drivers self:netlink_generic_socket create_socket_perms_no_ioctl;
+# and finds wlan0's radio (/sys/class/net/wlan0/phy80211/name) for Wi-Fi Direct on p2p0.
+r_dir_file(pc_drivers, sysfs_net)
 # modprobe writes to its own session keyring when it loads a module (enforcing VM, 2026-12-31).
 allow pc_drivers self:key write;
 # pc-vulkan-probe opens the GPU like any Vulkan program; the driver tries to become DRM master, which needs

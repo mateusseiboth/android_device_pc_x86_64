@@ -1,8 +1,8 @@
-# Rules every boot script of ours shares (pc_drivers, pc_audio_setup, pc_gpu_setup, pc_crypto, pc_logs_setup,
-# pc_wakeup, pc_usb_lock): they ran as init, which init refuses under enforcing ("no domain transition"), so each now
-# has its own vendor domain and runs from its own label (the rc files exec the script, not /system/bin/sh with it).
-# The attribute itself is declared in ./attributes: pc_audio_setup.te, which sorts before this file, uses it, and
-# checkpolicy needs an attribute declared before its first use.
+# Rules every boot script of ours shares (pc_drivers, pc_audio_setup, pc_gpu_setup, pc_crypto, pc_logs_setup, pc_wakeup,
+# pc_usb_lock, pc_firmware, pc_wifi_p2p0): they ran as init, which init refuses under enforcing ("no domain
+# transition"), so each now has its own vendor domain and runs from its own label (the rc files exec the script, not
+# /system/bin/sh with it). The attribute itself is declared in ./attributes: pc_audio_setup.te, which sorts before this
+# file, uses it, and checkpolicy needs an attribute declared before its first use.
 
 # The interpreter (#!/system/bin/sh), toybox and the vendor's toybox, and logging to the kernel's log and to logd.
 allow pc_boot_script { shell_exec toolbox_exec vendor_shell_exec vendor_toolbox_exec }:file rx_file_perms;

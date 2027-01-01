@@ -182,6 +182,10 @@ on property:vendor.pc.bind.no_wifi_passpoint=1
 on property:vendor.pc.bind.no_wifi_aware=1
     mount none /vendor/etc/pc-no-wifi-aware.xml /vendor/etc/permissions/android.hardware.wifi.aware.xml bind
 
+# Wi-Fi Direct on p2p0, an adapter without a P2P device (pc-wifi-features.sh): the group takes p2p0 itself.
+on property:vendor.pc.bind.wifi_p2p0_overlay=1
+    mount none /vendor/etc/wifi/p2p_supplicant_p2p0_overlay.conf /vendor/etc/wifi/p2p_supplicant_overlay.conf bind
+
 # The 12-inch MacBook's speakers play 44.1 kHz only (pc-audio-policy.sh).
 on property:vendor.pc.bind.audio_policy_44k1=1
     mount none /vendor/etc/primary_audio_policy_configuration_44k1.xml /vendor/etc/primary_audio_policy_configuration.xml bind
