@@ -42,8 +42,13 @@ is_asoc_board() {
 # its probe card takes card 0 with no playback at all (#59): a card of an avs_* driver with a playback
 # PCM that is not HDMI drives the speakers or the headset.
 is_avs_output() {
-    case "$(readlink "/sys/class/sound/${1##*/}/device/driver")" in */avs_*) ;; *) return 1 ;; esac
+    is_avs_card "$1" || return 1
     grep -h '^name:' "$1"/pcm*p/info 2>/dev/null | grep -qviE 'hdmi|displayport'
+}
+
+is_avs_card() {
+    case "$(readlink "/sys/class/sound/${1##*/}/device/driver")" in */avs_*) return 0 ;; esac
+    return 1
 }
 
 # VMware's and VirtualBox's emulated sound cards take the audio in bursts and stutter with the HAL's
@@ -209,6 +214,7 @@ restore_power_save() {
 find_mic() {
     grep -lE '^id: (DMIC|DMIC1 Capture adau7002-hifi-[0-9]+|Microphone)( \(\*\))?$' /proc/asound/card0/pcm*c/info 2>/dev/null |
         head -n 1 | grep . && return
+    find_avs_codec_mic && return
     for card in /proc/asound/card[0-9]*; do
         [ "$(cat "$card/id")" = DMIC ] || continue
         ls -d "$card"/pcm*c 2>/dev/null | head -n 1 | sed 's|$|/info|'
@@ -216,6 +222,20 @@ find_mic() {
     done
     has_codec_mic && return
     find_dmic_pcm
+}
+
+# A Kaby Lake Chromebook records its built-in microphones through an RT5514 (#785: a Google Pixelbook, eve), which
+# Intel AVS makes a card of its own, "AVS I2S ALC5514" (id ALC5514), with no playback and one capture PCM named
+# "Digital Microphone", as the DMIC card's is. The board's UCM profile (ChromiumOS overlay-eve avs_rt5514, and
+# chromebook-ucm-conf's, which WeirdTreeThing's chromebook-linux-audio installs) records the internal microphone
+# there. It comes before a DMIC card: that profile has none.
+find_avs_codec_mic() {
+    for card in /proc/asound/card[0-9]*; do
+        is_avs_card "$card" || continue
+        [ "$(cat "$card/id")" = DMIC ] && continue
+        grep -lE '^id: Digital Microphone( \(\*\))?$' "$card"/pcm*c/info 2>/dev/null | head -n 1 | grep . && return 0
+    done
+    return 1
 }
 
 # The capture PCM of any card that is not USB and is named for a digital microphone (DMIC or PDM, whatever
@@ -599,13 +619,14 @@ start_jack_follower() {
 }
 
 # The other AVS card that plays the speakers or the headset (find_avs_pcm) gets its levels as card 0 does: an SSM4567's
-# amplifiers start with their boost off (#578), a DA7219 with its paths muted (#555).
+# amplifiers start with their boost off (#578), a DA7219 with its paths muted (#555). So does the AVS card of the
+# built-in microphones (find_avs_codec_mic): an RT5514 starts with its microphones off its recording mixers (#785).
 avs_output_cards() {
-    for property in vendor.audio.speaker.alsa vendor.audio.headset.alsa; do
+    for property in vendor.audio.speaker.alsa vendor.audio.headset.alsa vendor.audio.mic.alsa; do
         value=$(getprop "$property")
         avs_card=${value#CARD_}
         avs_card=${avs_card%%_*}
-        [ -n "$value" ] && [ "$avs_card" != 0 ] && is_avs_output "/proc/asound/card$avs_card" && echo "$avs_card"
+        [ -n "$value" ] && [ "$avs_card" != 0 ] && is_avs_card "/proc/asound/card$avs_card" && echo "$avs_card"
     done | sort -u
 }
 

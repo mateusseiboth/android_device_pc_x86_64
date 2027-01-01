@@ -220,10 +220,55 @@ def own_overlay(image, stage, base):
                    check=True)
 
 
-def find_label(labels, entry):
-    """A file the base does not have (a patch adding one) takes the label of its closest folder in the base:
-    a new file in vendor/etc/permissions is vendor_configs_file like its neighbours, not system_file."""
-    for path in [entry, *(str(parent) for parent in Path(entry).parents)]:
+# The build's file_contexts, in the order they apply: the build sorts each file from the least to the most specific
+# entry, and the vendor's come last, so the last entry that names a path is the one the build gave it.
+BUILD_FILE_CONTEXTS = [
+    'system/etc/selinux/plat_file_contexts',
+    'system/system_ext/etc/selinux/system_ext_file_contexts',
+    'system/product/etc/selinux/product_file_contexts',
+    'system/vendor/etc/selinux/vendor_file_contexts',
+]
+FILE_CONTEXT_TYPES = {'--': False, '-d': True}
+
+
+def read_build_file_contexts():
+    """(regex, is_dir or None, label) of every entry of the build's file_contexts under out/."""
+    entries = []
+    for rel in BUILD_FILE_CONTEXTS:
+        path = PRODUCT / rel
+        if not path.exists():
+            continue
+        for line in path.read_text().splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[0].startswith('#'):
+                continue
+            kind = FILE_CONTEXT_TYPES.get(parts[1]) if len(parts) == 3 else None
+            try:
+                entries.append((re.compile(parts[0]), kind, parts[-1]))
+            except re.error:
+                continue
+    return entries
+
+
+def find_build_label(contexts, entry, is_dir):
+    """The label the build's file_contexts give entry, or None when no entry names it."""
+    found = None
+    for regex, kind, label in contexts:
+        if (kind is None or kind == is_dir) and regex.fullmatch(entry):
+            found = label
+    return found
+
+
+def find_label(labels, entry, build_label=None):
+    """A file the base does not have (a patch adding one) takes the label the build's file_contexts give it (a new
+    service's executable, pc-wifi-p2p0.sh in #789: with its folder's vendor_file, init would not start it, in
+    permissive mode too), else the label of its closest folder in the base: a new file in vendor/etc/permissions is
+    vendor_configs_file like its neighbours, not system_file."""
+    if labels.get(entry):
+        return labels[entry]
+    if build_label:
+        return build_label
+    for path in (str(parent) for parent in Path(entry).parents):
         if labels.get(path):
             return labels[path]
     return DEFAULT_LABEL
@@ -232,9 +277,14 @@ def find_label(labels, entry):
 def label_overlay(image, stage, base):
     """Gives every file and folder of the overlay the label it has in the base system, as the build would.
     Without labels a patch's files read as unlabeled, which only works while SELinux is permissive."""
-    entries = ['/'] + [f'/{path.relative_to(stage)}' for path in sorted(stage.rglob('*'))]
+    paths = {f'/{path.relative_to(stage)}': path for path in sorted(stage.rglob('*'))}
+    entries = ['/', *paths]
     labels = read_labels(base, entries)
-    commands = ''.join(f'ea_set "{entry}" security.selinux "{find_label(labels, entry)}"\n' for entry in entries)
+    contexts = read_build_file_contexts()
+    build_labels = {entry: find_build_label(contexts, entry, paths[entry].is_dir())
+                    for entry in paths if not labels.get(entry)}
+    commands = ''.join(f'ea_set "{entry}" security.selinux "{find_label(labels, entry, build_labels.get(entry))}"\n'
+                       for entry in entries)
     subprocess.run(['debugfs', '-w', '-f', '-', str(image)], input=commands, capture_output=True, text=True,
                    check=True)
 

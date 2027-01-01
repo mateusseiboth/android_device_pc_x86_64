@@ -1,0 +1,96 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 1 Jan 2027 10:00:00 -0400
+Subject: [PATCH] platform/x86: int3472: tps68470: restore the PMIC registers on resume
+
+On the Dell Inspiron 5280 2-in-1 the TPS68470 is back at its power-on
+defaults after S3: the LDO voltage selectors read 0 (875 mV), VSIO, ANA
+and CORE are off, the PLL dividers and CLKCFG1/2 are 0 and GPIO3/4 are
+inputs again. Nothing writes them back. The regulator core and the clk
+core still consider the rails enabled and the clock at 19.2 MHz, so the
+voltages are never set again and tps68470_clk_set_rate() is skipped for
+the unchanged rate. Both sensors (OV8858 and HM2051) then fail I2C with
+-EREMOTEIO when they start streaming, until a cold boot.
+
+Give the regmap a cache and sync it on system resume, so every register
+the clk, regulator and GPIO cells (and the ChromeOS opregion) set up is
+written back. GPDI is input state, RESET triggers a software reset and
+REVID is read only: they stay uncached, so the sync never writes them.
+The sync is done one register per transfer, as all other accesses are,
+instead of relying on address auto-increment.
+
+The parent is resumed before its children (the regulator devices) and
+the regulator core links consumers to those, so the registers are back
+before a sensor can power up.
+
+Reported in issue #783 of android_device_pc_x86_64.
+---
+ drivers/platform/x86/intel/int3472/tps68470.c | 38 +++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/drivers/platform/x86/intel/int3472/tps68470.c b/drivers/platform/x86/intel/int3472/tps68470.c
+index a4daac7..1e2e0b1 100644
+--- a/drivers/platform/x86/intel/int3472/tps68470.c
++++ b/drivers/platform/x86/intel/int3472/tps68470.c
+@@ -24,10 +24,31 @@ static const struct mfd_cell tps68470_cros[] = {
+ 	{ .name = "tps68470_pmic_opregion" },
+ };
+ 
++static bool tps68470_volatile_reg(struct device *dev, unsigned int reg)
++{
++	switch (reg) {
++	case TPS68470_REG_GPDI:
++	case TPS68470_REG_RESET:
++	case TPS68470_REG_REVID:
++		return true;
++	default:
++		return false;
++	}
++}
++
++/*
++ * The register cache lets resume write back the clock, regulator and GPIO
++ * setup: on some laptops (e.g. the Dell Inspiron 5280) the PMIC is back at
++ * its power-on defaults after S3. use_single_write keeps the sync to one
++ * register per transfer, as every other access to the PMIC is.
++ */
+ static const struct regmap_config tps68470_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+ 	.max_register = TPS68470_REG_MAX,
++	.volatile_reg = tps68470_volatile_reg,
++	.cache_type = REGCACHE_MAPLE,
++	.use_single_write = true,
+ };
+ 
+ static int tps68470_chip_init(struct device *dev, struct regmap *regmap)
+@@ -265,6 +286,22 @@ static void skl_int3472_tps68470_remove(struct i2c_client *client)
+ 	}
+ }
+ 
++static int skl_int3472_tps68470_resume(struct device *dev)
++{
++	struct regmap *regmap = dev_get_drvdata(dev);
++	int ret;
++
++	regcache_mark_dirty(regmap);
++	ret = regcache_sync(regmap);
++	if (ret)
++		dev_err(dev, "Failed to restore the register state: %d\n", ret);
++
++	return ret;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(skl_int3472_tps68470_pm_ops, NULL,
++				skl_int3472_tps68470_resume);
++
+ static const struct acpi_device_id int3472_device_id[] = {
+ 	{ "INT3472", 0 },
+ 	{ }
+@@ -275,6 +312,7 @@ static struct i2c_driver int3472_tps68470 = {
+ 	.driver = {
+ 		.name = "int3472-tps68470",
+ 		.acpi_match_table = int3472_device_id,
++		.pm = pm_sleep_ptr(&skl_int3472_tps68470_pm_ops),
+ 	},
+ 	.probe = skl_int3472_tps68470_probe,
+ 	.remove = skl_int3472_tps68470_remove,

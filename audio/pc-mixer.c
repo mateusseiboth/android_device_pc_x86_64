@@ -40,7 +40,8 @@
  * the DMIC of a Chromebook's SOF card recorded through pipeline 4 (#514).
  * A Chromebook's DA7219 headset codec gets the paths of its UCM profile, which its reset leaves muted (#555), and a
  * CS42L42 its headphone mixer level, which its reset leaves at the mute step (#568). The SSM4567 speaker amplifiers of
- * an Intel AVS Chromebook get the levels of their UCM profile (#578).
+ * an Intel AVS Chromebook get the levels of their UCM profile (#578), and so do the MAX98927 amplifiers, the RT5663
+ * headset codec and the RT5514 microphone codec of a Kaby Lake Chromebook (#785: a Google Pixelbook, eve).
  */
 #include <fcntl.h>
 #include <stdio.h>
@@ -1537,6 +1538,92 @@ static void set_sof_dmic_capture(struct mixer *mixer, unsigned card)
 	set_value(ctl, SOF_DMIC_PGA, dmic_capture_value(card, ctl, SOF_DMIC_PGA));
 }
 
+/*
+ * A Kaby Lake Chromebook on Intel AVS with two MAX98927 speaker amplifiers, an RT5663 headset codec and an RT5514
+ * microphone codec (#785: a Google Pixelbook, eve) makes a card for each codec. Each gets the verb of its board's UCM
+ * profile, ChromiumOS's own for eve (overlay-eve, ucm-config avs_max98927, avs_rt5663 and avs_rt5514), the profiles
+ * that chromebook-ucm-conf (WeirdTreeThing's chromebook-linux-audio) also has for these cards. Only the AVS cards
+ * are touched: the card names are those of the AVS machine drivers, new and obsolete.
+ */
+static int is_avs_board(struct mixer *mixer, const char *name, const char *obsolete_name)
+{
+	return is_card(mixer, name) || is_card(mixer, obsolete_name);
+}
+
+/*
+ * The amplifiers play one channel each, at +12 dB (Speaker Volume 3) with the digital level at -1 dB (60), a 6.5 V
+ * boost and a 1.7 A current limit. The codec driver's probe leaves both on the mix of the two channels at +18 dB and
+ * -2 dB, with a 10 V boost and a 4.1 A limit. The topology's "DSP Volume" stays at its top,
+ * 0 dB (kernel/patches 0013): the eve profile leaves it alone. chromebook-ucm-conf's profile gets about the same
+ * total (+18 dB, -2 dB and the DSP at -6 dB) with a 3 A limit; ChromiumOS's values are the ones made for these
+ * speakers.
+ */
+static const struct ctl_setting MAX98927_SEQUENCE[] = {
+	{ "Left DAI Sel Mux", 0, "Left" }, { "Right DAI Sel Mux", 0, "Right" },
+	{ "Left Speaker Volume", 3, NULL }, { "Right Speaker Volume", 3, NULL },
+	{ "Left Digital Volume", 60, NULL }, { "Right Digital Volume", 60, NULL },
+	{ "Left Spk Switch", 1, NULL }, { "Right Spk Switch", 1, NULL },
+	{ "Left Boost Output Voltage", 0, "6.5V" }, { "Right Boost Output Voltage", 0, "6.5V" },
+	{ "Left Current Limit", 0, "1.70A" }, { "Right Current Limit", 0, "1.70A" },
+};
+
+static void set_max98927(struct mixer *mixer)
+{
+	if (!is_avs_board(mixer, "AVS I2S MAX98927", "avs_max98927"))
+		return;
+	for (size_t i = 0; i < sizeof MAX98927_SEQUENCE / sizeof *MAX98927_SEQUENCE; i++)
+		set_setting(mixer, &MAX98927_SEQUENCE[i]);
+}
+
+/*
+ * The RT5663's reset leaves the DAC off the stereo DAC mixer, so the headphones were silent. The verb puts it on,
+ * takes the analog DACs from that mixer, records the headset microphone through ADC1 at +9 dB (35), and sets the
+ * headphone level to 0 dB: 16 on the first RT5663 version, 15 on the second (its scale starts 1.5 dB higher), read
+ * from the control's dB scale. The jack pins stay with the machine driver's jack. chromebook-ucm-conf also mixes the
+ * ADC into the left DAC (the headset microphone heard in the left ear) and lowers the DAC to -20 dB; ChromiumOS does
+ * neither, and neither is done here.
+ */
+static const struct ctl_setting RT5663_SEQUENCE[] = {
+	{ "STO1 ADC MIXL ADC1 Switch", 1, NULL }, { "ADC Capture Volume", 35, NULL },
+	{ "DAC L Mux", 0, "STO DAC MIXL" }, { "DAC R Mux", 0, "STO DAC MIXR" },
+	{ "STO1 DAC MIXL DAC L Switch", 1, NULL }, { "STO1 DAC MIXR DAC R Switch", 1, NULL },
+};
+
+static const char RT5663_HEADPHONE[] = "Headphone Playback Volume";
+
+static void set_rt5663(struct mixer *mixer, unsigned card)
+{
+	struct mixer_ctl *headphone;
+	int min_cdb, step_cdb;
+	if (!is_avs_board(mixer, "AVS I2S ALC5663", "avs_rt5663"))
+		return;
+	for (size_t i = 0; i < sizeof RT5663_SEQUENCE / sizeof *RT5663_SEQUENCE; i++)
+		set_setting(mixer, &RT5663_SEQUENCE[i]);
+	headphone = mixer_get_ctl_by_name(mixer, RT5663_HEADPHONE);
+	if (!headphone || !read_db_scale(card, RT5663_HEADPHONE, &min_cdb, &step_cdb) || min_cdb >= 0)
+		return;
+	set_value(headphone, RT5663_HEADPHONE, clamp(-min_cdb / step_cdb, mixer_ctl_get_range_min(headphone),
+						     mixer_ctl_get_range_max(headphone)));
+}
+
+/*
+ * The RT5514's reset leaves its microphones off both recording mixers, and the internal microphone recorded silence.
+ * The verb puts them on and sets both ADCs to +24 dB (55).
+ */
+static const struct ctl_setting RT5514_SEQUENCE[] = {
+	{ "ADC1 Capture Volume", 55, NULL }, { "ADC2 Capture Volume", 55, NULL },
+	{ "Sto1 ADC MIXL DMIC Switch", 1, NULL }, { "Sto1 ADC MIXR DMIC Switch", 1, NULL },
+	{ "Sto2 ADC MIXL DMIC Switch", 1, NULL }, { "Sto2 ADC MIXR DMIC Switch", 1, NULL },
+};
+
+static void set_rt5514(struct mixer *mixer)
+{
+	if (!is_avs_board(mixer, "AVS I2S ALC5514", "avs_rt5514"))
+		return;
+	for (size_t i = 0; i < sizeof RT5514_SEQUENCE / sizeof *RT5514_SEQUENCE; i++)
+		set_setting(mixer, &RT5514_SEQUENCE[i]);
+}
+
 int main(int argc, char **argv)
 {
 	char name[64];
@@ -1578,6 +1665,9 @@ int main(int argc, char **argv)
 	set_da7219(mixer);
 	set_cs42l42(mixer);
 	set_ssm4567(mixer);
+	set_max98927(mixer);
+	set_rt5663(mixer, card);
+	set_rt5514(mixer);
 	if (!touched)
 		set_by_suffix(mixer);
 	printf("%u controls\n", mixer_get_num_ctls(mixer));

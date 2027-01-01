@@ -164,6 +164,22 @@ service wpa_supplicant /vendor/bin/hw/wpa_supplicant -O/data/vendor/wifi/wpa/soc
     oneshot
     disabled
 
+# Wi-Fi Direct on an adapter without a P2P device (wifi/pc-wifi-p2p0.sh): pc-wifi-features.sh picked p2p0 at boot, so
+# the framework hands the supplicant p2p0 instead of p2p-dev-wlan0. p2p0 is added again at every supplicant start, as a
+# driver loaded again takes it away with the radio.
+on property:vendor.pc.wifi.p2p_iface=p2p0
+    setprop wifi.direct.interface p2p0
+    start pc-wifi-p2p0
+
+on property:init.svc.wpa_supplicant=running && property:vendor.pc.wifi.p2p_iface=p2p0
+    start pc-wifi-p2p0
+
+service pc-wifi-p2p0 /vendor/bin/pc-wifi-p2p0.sh
+    user root
+    group root
+    oneshot
+    disabled
+
 # Wi-Fi back on when the laptop's Wi-Fi key turns the radio on: Android does not follow rfkill, and
 # Wi-Fi turned on while the key had the radio off stayed off (wifi/pc-radios.sh).
 service pc-radios /vendor/bin/pc-radios.sh

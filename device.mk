@@ -78,6 +78,12 @@ PRODUCT_VENDOR_PROPERTIES += vendor.mesa.nouveau.use.zink=false
 # and init restarts the PC with "netbpfload-missing" (#94, #118). 10 s only matters when the node is late.
 PRODUCT_VENDOR_PROPERTIES += apexd.config.dm_create.timeout=10000
 
+# lmkd's LOW_MEM rule kills cached apps while free memory is under the zone's high watermark, near 100 MB on 4 GB.
+# With the stock floor it killed Chrome's renderers (adj 900-940) in a loop (#749, N3060). Turning the rule off
+# (1001) was worse: lmkd then waited until zram was 91% full, and system_server and SystemUI stopped responding.
+# 941 keeps the rule for the apps cached longest (adj 945-985, mostly user 0's apps) and spares the renderers.
+PRODUCT_VENDOR_PROPERTIES += ro.lmk.lowmem_min_oom_score=941
+
 # Media codecs through the AIDL Codec2 HAL, the only one the media.swcodec APEX registers. The framework
 # picks HIDL unless told otherwise, finds no store, and is left with the in-process AAC decoder: no video
 # decoder at all (YouTube: "There was a problem while playing").
@@ -230,6 +236,23 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/audio/firmware/sof-adl-rt1019-rt5682.tplg:$(TARGET_COPY_OUT_VENDOR)/firmware/intel/sof-tplg/sof-rpl-rt1019-rt5682.tplg \
     device/pc/pc_x86_64/audio/firmware/LICENSE.chromebook-linux-audio:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/chromebook-linux-audio/LICENSE
 PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
+# The ISH of an HP Lunar Lake laptop runs only a firmware image HP signed: the HP OmniBook 7 Flip 16-au0xxx (BIOS F.20)
+# refuses Intel's generic ish_lnlm.bin ("ISH loader: cmd 2 failed 10", the START command), so it has no accelerometer
+# and no auto-rotate (#774). linux-firmware has one HP image for Lunar Lake, under the name of the HP EliteBook X Flip
+# G1i ("HP EliteBook X Flip G1i 14 inch Notebook Next Gen AI PC", CRC32 f9751b71). HP had it under the vendor-only
+# name (ish_lnlm_<CRC32 of "HP">.bin) "to cover a wide range of HP Lunar Lake system" (linux-firmware 05105d24) and
+# then moved it back to the EliteBook's name (49cf4975). Here it goes in under the vendor-only name again, which the
+# ISH loader tries only on an HP PC with a Lunar Lake ISH that has no file of its own, before the generic image. An
+# ISH that refuses it is left as it is now: the loader tries the file three times and stops.
+# It is a file in the image, not bound by pc-ish-firmware.sh at post-fs: the ISH takes its firmware when ueventd loads
+# intel-ish-ipc, before post-fs, and a second start after post-fs would come after the sensors HAL has its list (the
+# laptop's camera has a HID presence sensor, so the HAL waits only for that one).
+# Only while the linux-firmware tree has the HP image and no file of that name (HP may bring it back).
+PC_HP_LNL_ISH_FW := $(PC_FIRMWARE_DIR)/HP/ish/ish_lnlm_12128606_f9751b71.bin.xz
+PC_HP_LNL_ISH_FW_VENDOR := $(wildcard $(foreach suffix,.bin .bin.xz .bin.zst, \
+    $(PC_FIRMWARE_DIR)/intel/ish/ish_lnlm_12128606$(suffix)))
+PRODUCT_COPY_FILES += $(if $(PC_HP_LNL_ISH_FW_VENDOR),,$(if $(wildcard $(PC_HP_LNL_ISH_FW)), \
+    $(PC_HP_LNL_ISH_FW):$(TARGET_COPY_OUT_VENDOR)/firmware/intel/ish/ish_lnlm_12128606.bin.xz))
 
 # Bluetooth patches that are not ours to ship (Broadcom's WIDCOMM license forbids redistribution): pc-bt-firmware.sh
 # downloads them on the PC and binds each over an empty placeholder here, where the kernel looks. One placeholder per
@@ -485,17 +508,22 @@ PRODUCT_VENDOR_PROPERTIES += \
     wifi.interface=wlan0 \
     wifi.direct.interface=p2p-dev-wlan0
 # Wi-Fi Direct (opt-in) and Passpoint: wifi/pc-wifi-features.sh, run by pc-drivers.sh before the framework reads the
-# features, keeps each one only on a PC whose adapter can do it (iw_vendor lists the radio's modes and commands) and
-# lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's p2p-dev-wlan0 with
-# p2p_supplicant_overlay.conf; PcTetheringOverlay lets a device joined to the PC's group get an address.
+# features, keeps each one only on a PC whose adapter can do it (iw_vendor lists the radio's modes, commands and
+# interface combinations) and lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's
+# p2p-dev-wlan0 with p2p_supplicant_overlay.conf on a radio with a P2P device; on one with only P2P-client and P2P-GO it
+# runs on p2p0 (wifi/pc-wifi-p2p0.sh adds it, init.pc.rc sets wifi.direct.interface) with
+# p2p_supplicant_p2p0_overlay.conf laid over the first. PcTetheringOverlay lets a device joined to the PC's group get an
+# address.
 PRODUCT_PACKAGES += \
     iw_vendor \
+    pc-wifi-p2p0.sh \
     PcTetheringOverlay
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/wifi/pc-wifi-features.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-wifi-features.sh \
     device/pc/pc_x86_64/wifi/pc-no-wifi-direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/pc-no-wifi-direct.xml \
     device/pc/pc_x86_64/wifi/pc-no-wifi-passpoint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/pc-no-wifi-passpoint.xml \
     device/pc/pc_x86_64/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf \
+    device/pc/pc_x86_64/wifi/p2p_supplicant_p2p0_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_p2p0_overlay.conf \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml
 # Vendor Wi-Fi HAL (AOSP's android.hardware.wifi-service over wifi/hal's generic nl80211 legacy HAL): Passpoint, the
 # driver's interface combinations (hotspot on wlan1 while wlan0 stays connected), the regulatory domain. It changes
@@ -624,6 +652,7 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/touch/idc/ALPS_semi_MT.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0002_Product_0008_Version_0500.idc \
     device/pc/pc_x86_64/touch/idc/Vendor_3175_Product_a001.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_3175_Product_a001.idc \
     device/pc/pc_x86_64/touch/idc/Vendor_0a5c_Product_4502.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_0a5c_Product_4502.idc \
+    device/pc/pc_x86_64/touch/idc/Vendor_18d1_Product_5028.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Vendor_18d1_Product_5028.idc \
     device/pc/pc_x86_64/touch/idc/ETPS_2_Elantech_Touchpad.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/ETPS_2_Elantech_Touchpad.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_USB_Tablet.idc \
     device/pc/pc_x86_64/touch/idc/QEMU_Tablet.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/QEMU_QEMU_USB_Tablet.idc \

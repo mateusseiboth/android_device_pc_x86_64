@@ -16,3 +16,10 @@ cc_binary {
     cflags: ["-Wall", "-Wextra", "-Werror"],
     required: ["pc-radios.sh"],
 }
+
+// Wi-Fi Direct on p2p0, for adapters without a P2P device (init.pc.rc, wifi/pc-wifi-features.sh).
+sh_binary {
+    name: "pc-wifi-p2p0.sh",
+    src: "pc-wifi-p2p0.sh",
+    vendor: true,
+}
