@@ -1,2 +1,4 @@
 # /sys/class/drm, the cards' and connectors' links: drm_hwcomposer and Mesa list it to find the GPUs. Plain sysfs before.
 genfscon sysfs /class/drm u:object_r:sysfs_gpu:s0
+# The kernel's taint flags, which fwupd's host security checks read (firmware/sepolicy/fwupd.te).
+genfscon proc /sys/kernel/tainted u:object_r:pc_proc_tainted:s0

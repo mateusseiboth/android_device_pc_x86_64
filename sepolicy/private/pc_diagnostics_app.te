@@ -71,3 +71,6 @@ allowxperm pc_diagnostics_app self:netlink_route_socket nlmsg { RTM_GETLINK RTM_
 # network.txt lists the interfaces (/sys/class/net); modules.txt and the interrupt counts (/proc/modules, interrupts).
 r_dir_file(pc_diagnostics_app, sysfs_net)
 allow pc_diagnostics_app { proc_modules proc_interrupts }:file r_file_perms;
+# /proc/driver/rtc has a label of its own (genfs_contexts): Treble keeps core domains from plain proc.
+type pc_proc_rtc, fs_type, proc_type;
+allow pc_diagnostics_app pc_proc_rtc:file r_file_perms;

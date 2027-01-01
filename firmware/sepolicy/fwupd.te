@@ -39,6 +39,14 @@ r_dir_file(fwupd, sysfs_devices_system_cpu)
 allow fwupd { sysfs sysfs_usb }:file w_file_perms;
 allow fwupd proc_cmdline:file r_file_perms;
 allow fwupd proc_cpuinfo:file r_file_perms;
+# Host security checks (HSI, get-devices and security): the loaded modules, swap, the disks, the sleep states, the
+# kernel's lockdown state (securityfs) and taint flags. /proc/sys/kernel/tainted has a label of its own (genfs_contexts).
+allow fwupd { proc_modules proc_swaps }:file r_file_perms;
+r_dir_file(fwupd, { sysfs_block sysfs_mem_sleep securityfs })
+type pc_proc_tainted, fs_type, proc_type;
+allow fwupd pc_proc_tainted:file r_file_perms;
+# fwupd saves its settings back to fwupd.conf when it starts; the copy in /vendor/etc stays as the image has it.
+dontaudit fwupd vendor_configs_file:file write;
 
 # The EFI variables (pc_efivarfs: pc-init mounts efivarfs before Android starts): read, written (OsIndications,
 # Boot####, BootOrder, fwupd's own) and unlinked; the kernel makes them immutable, so the flag is cleared first.

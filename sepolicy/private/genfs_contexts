@@ -16,3 +16,5 @@ genfscon proc /sys/kernel/nmi_watchdog u:object_r:proc_panic:s0
 genfscon proc /sys/kernel/ctrl-alt-del u:object_r:proc_panic:s0
 # Namespace files (file.te).
 genfscon nsfs / u:object_r:pc_nsfs:s0
+# The RTC driver's state (alarm, update and periodic IRQs) that Diagnostics puts in rtc.txt (pc_diagnostics_app.te).
+genfscon proc /driver/rtc u:object_r:pc_proc_rtc:s0
