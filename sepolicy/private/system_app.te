@@ -46,3 +46,12 @@ r_dir_file(system_app, sysfs_net)
 
 # Settings > System > Boot log reads the boot animation's configuration (ro.bootanim.*) for its switch.
 get_prop(system_app, bootanim_config_prop)
+
+# PcWayland's Linux bridge (linux-bridge) accepts only processes of a container: it reads their cgroup under
+# /sys/fs/cgroup/pc-containers (PcTerminal's pc-containerd makes them). Refused, every Linux app window was turned away
+# ("bridge: refused uid ..."). The Terminal's container page reads the same cgroups for memory and CPU.
+allow system_app cgroup_v2:dir r_dir_perms;
+allow system_app cgroup_v2:file r_file_perms;
+# Settings' SystemPropPoker after a developer option changes sends every listed service a transaction: netd, vold,
+# system_suspend and artd refuse system_app, and the poker skips them.
+dontaudit system_app { netd vold system_suspend artd }:binder call;

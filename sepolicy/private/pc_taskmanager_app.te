@@ -22,6 +22,7 @@ allow pc_taskmanager_app proc_net:file r_file_perms;
 typeattribute pc_taskmanager_app pc_hardware_sysfs_reader;
 r_dir_file(pc_taskmanager_app, { sysfs sysfs_gpu })
 
-# Other apps' /proc/<pid> carry their user's MLS categories (levelFrom=user), which the app's own do not dominate: the
-# stat reads above are refused for them unless the app is an MLS trusted subject, as system_app is.
-typeattribute pc_taskmanager_app mlstrustedsubject;
+# Other apps' /proc/<pid> carry MLS categories (their user's, and their own for untrusted apps) that this app's do not
+# dominate, so MLS refuses those stat reads. An MLS trusted subject would read them, but AOSP then takes away an app's
+# own app_data_file (app.te leaves mlstrustedsubject out of it) and the app could not start: not done (cycle 9). Apps of
+# other categories show without CPU and memory until a helper daemon serves the process table.
