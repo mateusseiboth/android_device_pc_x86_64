@@ -78,6 +78,12 @@ PRODUCT_VENDOR_PROPERTIES += vendor.mesa.nouveau.use.zink=false
 # and init restarts the PC with "netbpfload-missing" (#94, #118). 10 s only matters when the node is late.
 PRODUCT_VENDOR_PROPERTIES += apexd.config.dm_create.timeout=10000
 
+# lmkd's LOW_MEM rule kills every cached app while free memory is under the zone's high watermark. On a 4 GB PC
+# that watermark sits near 100 MB, so lmkd killed Chrome's renderers again and again with 1.3 GB of file cache still
+# reclaimable and swap 60% free; Chrome respawned them, the CPU stayed saturated and Chrome stopped responding
+# (#749, N3060). Above 1000 the rule is off (lmkd.cpp); the pressure, thrashing and direct reclaim kills stay.
+PRODUCT_VENDOR_PROPERTIES += ro.lmk.lowmem_min_oom_score=1001
+
 # Media codecs through the AIDL Codec2 HAL, the only one the media.swcodec APEX registers. The framework
 # picks HIDL unless told otherwise, finds no store, and is left with the in-process AAC decoder: no video
 # decoder at all (YouTube: "There was a problem while playing").
