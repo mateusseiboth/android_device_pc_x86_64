@@ -3,3 +3,6 @@ type_transition hal_audio_default tmpfs:file pc_hal_audio_tmpfs;
 allow hal_audio_default pc_hal_audio_tmpfs:file { read write getattr map };
 # audioserver's memfds it is handed back.
 allow hal_audio_default audioserver_tmpfs:file { read write getattr map };
+
+# Diagnostics' sound.txt (dumpsys of the audio HAL): the HAL writes its dump into the app's pipe.
+allow hal_audio_default pc_diagnostics_app:fifo_file write;
