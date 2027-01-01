@@ -302,3 +302,8 @@ on property:vendor.pc.gpu.driver=*
 # In a virtual machine (vendor.pc.guest, pc-hypervisor.sh) the screen stays on (pc-tablet.sh).
 on property:sys.boot_completed=1 && property:vendor.pc.guest=true
     exec_background - root root -- /system_ext/bin/pc-tablet.sh stay-on
+
+# The boot finished: pc-init's count of unfinished boots starts over (initrd/pc_init.c, recover_decompressed_apexes).
+# Here and not in init.pc.rc: vendor_init may not remove a file of /data, so under enforcing the count only grew.
+on property:sys.boot_completed=1
+    rm /data/.pc-boot-attempts

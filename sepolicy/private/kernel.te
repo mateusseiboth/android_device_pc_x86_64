@@ -92,8 +92,10 @@ userdebug_or_eng(`
   # folder, as no domain may create an unlabeled file; on tmpfs it stays tmpfs (a transition on tmpfs would also
   # catch the nodes pc-init made in the first /dev, /dev/kmsg became system_file and init died).
   allow kernel { unlabeled tmpfs }:dir { search getattr open read write add_name remove_name };
-  # On the live ISO the upper root is a tmpfs folder (the label set before the policy does not hold there).
+  # On the live ISO the upper root is a tmpfs folder (the label set before the policy does not hold there); on an
+  # install it carries the system root label (rootfs), and new top folders (a first change in /system) go in it.
   allow kernel tmpfs:dir setattr;
+  allow kernel rootfs:dir { setattr write add_name remove_name };
   type_transition kernel unlabeled:chr_file system_file;
   allow kernel tmpfs:chr_file { rename link unlink };
   # Copy up keeps the owner, mode and times of each file.
@@ -135,3 +137,7 @@ allow kernel { cache_file rootfs }:lnk_file { getattr read };
 # root credentials pc-init mounted with pass it through CAP_DAC_OVERRIDE and CAP_DAC_READ_SEARCH, as they would outside
 # SELinux (system/sepolicy kernel.te, the neverallow is lifted for this).
 allow kernel self:global_capability_class_set { dac_override dac_read_search };
+
+# pc-init's copy of the kernel log (start_kernel_log) writes a file it opened before the policy loaded: on an install
+# that file is unlabeled until pc-platform.rc's restorecon, and every line in between was refused.
+allow kernel unlabeled:file { getattr write append };

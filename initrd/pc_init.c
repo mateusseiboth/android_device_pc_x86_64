@@ -1380,9 +1380,22 @@ static int mount_slice(const char *file, const struct slice *part, const char *t
 	return -1;
 }
 
+/* A folder bound over a mount point of the image (/data, /metadata) shows its own SELinux label there: the installer's
+ * pc_install_file, where Android's domains expect the mount point's (system_data_root_file, metadata_file), and
+ * under enforcing vold and pc-crypto.sh could not even search /data. The folder takes the mount point's label on every
+ * start, set before the policy loads. */
+static void take_mount_point_label(const char *target, const char *dir)
+{
+	char label[256];
+	ssize_t n = lgetxattr(target, "security.selinux", label, sizeof label);
+	if (n > 0 && lsetxattr(dir, "security.selinux", label, (size_t)n, 0))
+		say("%s: cannot take the SELinux label of %s: %s", dir, target, strerror(errno));
+}
+
 static int mount_folder(const char *dir, const char *target, unsigned long flags)
 {
 	mkdir(dir, 0771);
+	take_mount_point_label(target, dir);
 	if (mount(dir, target, NULL, MS_BIND, NULL))
 		return -1;
 	return flags & MS_RDONLY ? mount(NULL, target, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL) : 0;
