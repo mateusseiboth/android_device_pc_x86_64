@@ -1,0 +1,39 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 02:30:00 -0400
+Subject: [PATCH] ASoC: max98927: drop the register cache after the probe reset
+
+max98927_probe() soft-resets the amplifier, which puts every register
+back to its default, but leaves the regmap cache as the previous bind of
+the card left it. When the machine driver is unbound and bound again
+while the i2c devices stay bound, writes of a value the stale cache
+already holds are skipped: max98927_dai_set_fmt() updates PCM_MODE_CFG
+to TDM mode 0, the cache already says so, and the chip stays in I2S.
+The amplifiers then decode the SSP's DSP_B frames as I2S and play a
+short burst of noise followed by silence.
+
+Drop the cache right after the reset so the probe and the DAI setup
+write the real registers, as the resume path already does with
+regcache_mark_dirty() and regcache_sync().
+
+Seen on the Google Pixelbook (Eve, avs_max98927), whose speaker card is
+rebound at boot, in issue #785 of android_device_pc_x86_64.
+---
+ sound/soc/codecs/max98927.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+--- a/sound/soc/codecs/max98927.c
++++ b/sound/soc/codecs/max98927.c
+@@ -655,6 +655,13 @@
+ 	regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
+ 		     MAX98927_SOFT_RESET);
+ 
++	/*
++	 * The reset puts every register back to its default, but the cache
++	 * keeps what an earlier bind of the card wrote. Drop it, or writes of
++	 * an unchanged value (the TDM format in set_fmt) never reach the chip.
++	 */
++	regcache_drop_region(max98927->regmap, 0, MAX98927_R01FF_REV_ID);
++
+ 	/* IV default slot configuration */
+ 	regmap_write(max98927->regmap, MAX98927_R001C_PCM_TX_HIZ_CTRL_A, 0xFF);
+ 	regmap_write(max98927->regmap, MAX98927_R001D_PCM_TX_HIZ_CTRL_B, 0xFF);
