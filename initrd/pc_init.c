@@ -1726,6 +1726,15 @@ static int mount_root(const struct options *o, struct plan *p)
 #define LEFT_OUT_PROP_KEY "ro.pc.addons.left_out"
 /* And the build folder of the writable layer (system_rw_name), unset when the system is read only. */
 #define SYSTEM_RW_PROP_KEY "ro.pc.system_rw"
+/* And Android's timeouts multiplied when the install folder is on a hard disk (install_disk_spins). There an app's
+ * first start reads for tens of seconds while the others read too: SystemUI, started again while the keyguard
+ * showed, took 17 s to take its shade's focus, the input dispatcher called it not responding after 5 s and, as no
+ * dialog shows over the keyguard, killed it, four times in a row before the person could sign in (#796).
+ * ro.hw_timeout_multiplier is Android's own setting for slow hardware: it multiplies the not responding timeouts
+ * (input, services, broadcasts, process start), the system server's watchdog and the other waits that count on a
+ * fast disk. Flash disks keep Android's values. */
+#define HW_TIMEOUT_PROP_KEY "ro.hw_timeout_multiplier"
+#define HARD_DISK_TIMEOUT_MULTIPLIER 5
 
 /* "pc-layers/<count>/<hash of each layer's path, size and time>", empty without layers. */
 static void describe_layers(const struct plan *p, char *out, size_t len)
@@ -1745,10 +1754,25 @@ static void describe_layers(const struct plan *p, char *out, size_t len)
 		snprintf(out, len, "pc-layers/%d/%016llx", p->addon_count, hash);
 }
 
-/* Run inside the Android root, after the first stage mounted /second_stage_resources. */
-static void write_ramdisk_props(const char *layers, int ksu)
+/* Whether the disk that holds the install folder spins: /sys/dev/block/MAJ:MIN is that disk or one of its partitions
+ * (whose queue/ is the disk's, one folder up), as in disk_block_size. */
+static int install_disk_spins(void)
 {
-	if (!layers[0] && !ksu && !left_out_addons[0] && !system_rw_name[0])
+	struct stat st;
+	if (stat(SRC_MOUNT, &st))
+		return 0;
+	char path[96];
+	snprintf(path, sizeof path, "/sys/dev/block/%u:%u/queue/rotational", major(st.st_dev), minor(st.st_dev));
+	if (read_number(path))
+		return 1;
+	snprintf(path, sizeof path, "/sys/dev/block/%u:%u/../queue/rotational", major(st.st_dev), minor(st.st_dev));
+	return read_number(path) != 0;
+}
+
+/* Run inside the Android root, after the first stage mounted /second_stage_resources. */
+static void write_ramdisk_props(const char *layers, int ksu, int hard_disk)
+{
+	if (!layers[0] && !ksu && !left_out_addons[0] && !system_rw_name[0] && !hard_disk)
 		return;
 	mkdir("/second_stage_resources/system", 0755);
 	mkdir("/second_stage_resources/system/etc", 0755);
@@ -1757,7 +1781,8 @@ static void write_ramdisk_props(const char *layers, int ksu)
 	if (fd < 0 || (layers[0] && dprintf(fd, "%s=%s\n", LAYERS_PROP_KEY, layers) < 0) ||
 	    (ksu && dprintf(fd, "%s=1\n", KSU_PROP_KEY) < 0) ||
 	    (left_out_addons[0] && dprintf(fd, "%s=%s\n", LEFT_OUT_PROP_KEY, left_out_addons) < 0) ||
-	    (system_rw_name[0] && dprintf(fd, "%s=%s\n", SYSTEM_RW_PROP_KEY, system_rw_name) < 0))
+	    (system_rw_name[0] && dprintf(fd, "%s=%s\n", SYSTEM_RW_PROP_KEY, system_rw_name) < 0) ||
+	    (hard_disk && dprintf(fd, "%s=%d\n", HW_TIMEOUT_PROP_KEY, HARD_DISK_TIMEOUT_MULTIPLIER) < 0))
 		say("cannot write %s/build.prop: %s", LAYERS_PROP_DIR, strerror(errno));
 	if (fd >= 0)
 		close(fd);
@@ -4266,6 +4291,9 @@ static int stage1(void)
 		find_stick_addons(&p);
 
 	use_bfq_on_hard_disks();
+	int hard_disk = install_disk_spins();
+	if (hard_disk)
+		say("install folder on a hard disk: Android's timeouts x%d", HARD_DISK_TIMEOUT_MULTIPLIER);
 	if (mount_root(&o, &p))
 		halt_with("cannot mount the system");
 	static char layers[64];
@@ -4302,7 +4330,7 @@ static int stage1(void)
 		if (FIRST_STAGE[i].run(&FIRST_STAGE[i]))
 			say("first stage: %s: %s", FIRST_STAGE[i].target, strerror(errno));
 	expose_misc(&misc);
-	write_ramdisk_props(layers, ksu);
+	write_ramdisk_props(layers, ksu, hard_disk);
 	gid_t groups[] = { AID_READPROC };
 	setgroups(1, groups);
 	clearenv();
