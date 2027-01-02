@@ -1,0 +1,61 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 02:30:00 -0400
+Subject: [PATCH] Bluetooth: btusb: the MediaTek MT7630E in Bluetooth mode is not a btmtk controller
+
+After btmt7630e has started its firmware, the Bluetooth side of the
+MediaTek MT7630E comes back as 0e8d:763f. btusb lists that id without
+flags, so it looks it up in quirks_table, where a Bluetooth class
+interface of vendor 0e8d matches BTUSB_MEDIATEK. btmtk_usb_setup() then
+asks for a chip id with the WMT vendor requests of the MT7663/MT7668/
+MT79xx, which this older firmware does not have, and the setup fails.
+
+Give 0e8d:763f an entry of its own ahead of the MediaTek one, with a
+flag that only sets HCI_QUIRK_BROKEN_LOCAL_COMMANDS. That quirk is what
+the users of MediaTek's loader (github.com/neurobin/MT7630E, its bpatch
+script) add to btusb for this id: its README says Bluetooth worked
+without it up to Linux 3.16 only, when the core started to send Read
+Local Supported Commands to every controller newer than 1.1.
+
+This goes on top of the Surface series because it adds BIT(30) and
+changes the lines around the flags.
+
+Reported in issue #804 of android_device_pc_x86_64 (HP Pavilion 15).
+---
+ drivers/bluetooth/btusb.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/drivers/bluetooth/btusb.c b/drivers/bluetooth/btusb.c
+index 4bd9ded..273ab3a 100644
+--- a/drivers/bluetooth/btusb.c
++++ b/drivers/bluetooth/btusb.c
+@@ -71,6 +71,7 @@ static struct usb_driver btusb_driver;
+ #define BTUSB_BARROT			BIT(28)
+ #define BTUSB_BROKEN_EXT_SCAN		BIT(29)
+ #define BTUSB_LOWER_LESCAN_INTERVAL	BIT(30)
++#define BTUSB_MT7630E			BIT(31)
+ 
+ static const struct usb_device_id btusb_table[] = {
+ 	/*
+@@ -647,6 +648,12 @@ static const struct usb_device_id quirks_table[] = {
+ 	{ USB_VENDOR_AND_INTERFACE_INFO(0x0bda, 0xe0, 0x01, 0x01),
+ 	  .driver_info = BTUSB_REALTEK },
+ 
++	/*
++	 * MediaTek MT7630E once btmt7630e has switched it to Bluetooth mode:
++	 * not a controller for btmtk, so it goes before the entry below.
++	 */
++	{ USB_DEVICE(0x0e8d, 0x763f), .driver_info = BTUSB_MT7630E },
++
+ 	/* MediaTek Bluetooth devices */
+ 	{ USB_VENDOR_AND_INTERFACE_INFO(0x0e8d, 0xe0, 0x01, 0x01),
+ 	  .driver_info = BTUSB_MEDIATEK |
+@@ -4481,6 +4488,9 @@ static int btusb_probe(struct usb_interface *intf,
+ 		hci_set_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_COMMANDS);
+ 	}
+ 
++	if (id->driver_info & BTUSB_MT7630E)
++		hci_set_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_COMMANDS);
++
+ 	if (id->driver_info & BTUSB_INTEL_BOOT) {
+ 		hdev->manufacturer = 2;
+ 		hci_set_quirk(hdev, HCI_QUIRK_RAW_DEVICE);

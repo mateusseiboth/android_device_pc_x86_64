@@ -5,17 +5,19 @@
 # itself, as pc-bt-firmware.sh and the FaceTime HD camera do, takes SileadTouch.fw out of it and converts it to the
 # format silead_ts loads. The Gateway GWTC116-2 (ACPI MSSL1680:00) has none either: its file, cut out of the Windows
 # driver SileadTouch.sys, is already in that format in the repository of the owner who made it
-# (andymenard/gwtc116-linux), pinned to a commit. The result stays in /metadata/pc-firmware/silead (the install folder,
-# kept by updates). The kernel only looks in /vendor/firmware, which is read-only, so the name has an empty placeholder
-# there (device.mk, PRODUCT_COPY_FILES) and the stored file is bound over it.
+# (andymenard/gwtc116-linux), pinned to a commit. The EXO WinArt WP13 (ACPI MSSL1680:00, #779) has none either: its
+# mssl1680.fw, from the tablet's Windows driver, is also in that format, in a zip the reporter attached to the issue.
+# The result stays in /metadata/pc-firmware/silead (the install folder, kept by updates). The kernel only looks in
+# /vendor/firmware, which is read-only, so the name has an empty placeholder there (device.mk, PRODUCT_COPY_FILES) and
+# the stored file is bound over it.
 #
 # Runs at post-fs (init.pc.rc: binds a file already stored, nothing else) and with "download" once the system is up
 # (service pc-touch-firmware, boot_completed). Does nothing on a PC that is not in the table (DMI vendor / product).
 # The download waits for an unmetered network, retries with a growing delay (30 s up to 10 min) and gives up until the
 # next boot. A file on raw.githubusercontent.com, which some countries block (China, #579), is fetched from jsDelivr's
-# mirror of the same commit when GitHub fails. persist.vendor.pc.touchfw.download=0 turns it off. The zip, the file
-# inside it and the converted file are checked against pinned SHA-256 sums. Every step goes to logcat (logcat -s
-# pc-touch-firmware).
+# mirror of the same commit when GitHub fails. persist.vendor.pc.touchfw.download=0 turns it off. The zip (when ZIP_SHA
+# is set), the file inside it and the converted file are checked against pinned SHA-256 sums. Every step goes to logcat
+# (logcat -s pc-touch-firmware).
 # After the file is bound, silead_ts is bound to its device again, once per boot (marker in /dev, a tmpfs).
 #
 # The Flex10A's conversion (what onitake/gsl-firmware tools/unscramble does): every byte of SileadTouch.fw XOR 0x88 is
@@ -28,7 +30,8 @@ TAG=pc-touch-firmware
 mode=${1:-apply}
 
 # NAME: the firmware-name of touchscreen_dmi (kernel/patches), FW_SHA: the sum of the file silead_ts loads, fetch: how
-# to get it.
+# to get it. For a zip (fetch_package): RAW_GLOB, the file in it (unzip takes a glob); RAW_SHA, its sum; ZIP_SHA, the
+# zip's sum (optional); convert, how that file becomes the one silead_ts loads.
 case "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)/$(cat /sys/class/dmi/id/product_name 2> /dev/null)" in
     MobileDemand/Flex10A)
         # The reporter's package on issue #294 and the sums of the file inside it and of the converted file.
@@ -37,7 +40,10 @@ case "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)/$(cat /sys/class/dmi/id/p
         ZIP_SHA=8db5939f663a16d1b7734f82f2ef7c298faed88b86b2ebcf43bfaead9ea8fc9f
         RAW_SHA=cb0512080633805056f0aeef398935f2ba8b5ada5f28eb499ff9d8865d1adef3
         FW_SHA=61562824a9533343000d7ff5b389bec9494bc64db3328e04382888267b9419af
+        # The glob also covers the Chinese folder name of the package.
+        RAW_GLOB='*/SileadTouch.fw'
         fetch=fetch_package
+        convert=unscramble
         TOOLS="unzip od awk xxd"
         ;;
     "GPU Company/GWTC116-2")
@@ -47,10 +53,20 @@ case "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)/$(cat /sys/class/dmi/id/p
         fetch=fetch_file
         TOOLS=
         ;;
+    "EXO S.A./WinArt_WP13")
+        # The reporter's zip on issue #779. Its mssl1680.fw needs no conversion.
+        NAME=mssl1680-exo-winart-wp13.fw
+        URL=https://github.com/user-attachments/files/37092615/Driver.pantalla.tactil.zip
+        ZIP_SHA=c96191f2e8c67cc8e7e3b2fb3f91089e404281e411e009ff1bd34b30c717dee1
+        RAW_GLOB='*mssl1680.fw'
+        RAW_SHA=8a16a3feafe4f439187f825d3f87995e1ff79cae8ff30a936ae4bfbad56d5bad
+        FW_SHA=$RAW_SHA
+        fetch=fetch_package
+        convert=keep
+        TOOLS=unzip
+        ;;
     *) exit 0 ;;
 esac
-# unzip takes a glob, which also covers the Chinese folder name of the package.
-RAW_GLOB='*/SileadTouch.fw'
 DEVICE=i2c-MSSL1680:00
 DRIVER=/sys/bus/i2c/drivers/silead_ts
 
@@ -127,16 +143,23 @@ fetch_file() {
     note "$NAME: downloaded and checked"
 }
 
-# URL is a zip with the maker's SileadTouch.fw in it.
+# convert: the file taken from the zip ($1) to the one silead_ts loads ($2).
+# The maker's SileadTouch.fw: scrambled C source with the pairs in it.
+unscramble() { pairs_from_raw "$1" | xxd -r -p > "$2"; }
+# A file already in the format of silead_ts.
+keep() { cp "$1" "$2"; }
+
+# URL is a zip with the file RAW_GLOB in it.
 fetch_package() {
     zip=$(mktemp "$store/zip.XXXXXX") || { note "cannot write $store"; return 1; }
     get_url "$zip" || return 1
-    is_valid "$zip" "$ZIP_SHA" || { note "the package's checksum does not match, not used"; rm -f "$zip"; return 1; }
+    [ -z "$ZIP_SHA" ] || is_valid "$zip" "$ZIP_SHA" ||
+        { note "the package's checksum does not match, not used"; rm -f "$zip"; return 1; }
     raw=$zip.raw
     unzip -p "$zip" "$RAW_GLOB" > "$raw" 2> /dev/null
     rm -f "$zip"
-    is_valid "$raw" "$RAW_SHA" || { note "SileadTouch.fw is not the expected file, not used"; rm -f "$raw"; return 1; }
-    pairs_from_raw "$raw" | xxd -r -p > "$raw.fw"
+    is_valid "$raw" "$RAW_SHA" || { note "$RAW_GLOB in the package is not the expected file, not used"; rm -f "$raw"; return 1; }
+    $convert "$raw" "$raw.fw"
     rm -f "$raw"
     is_valid "$raw.fw" "$FW_SHA" || { note "the converted firmware does not match, not installed"; rm -f "$raw.fw"; return 1; }
     chmod 0644 "$raw.fw" && mv "$raw.fw" "$store/$NAME" || { note "cannot store it"; rm -f "$raw.fw"; return 1; }

@@ -41,7 +41,8 @@ on post-fs
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-facetimehd.sh
     # Bluetooth patches downloaded on an earlier boot, bound where the kernel looks (pc-bt-firmware.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-bt-firmware.sh
-    # The touchscreen firmware of the Flex10A or the GWTC116-2, downloaded on an earlier boot (pc-touch-firmware.sh).
+    # The touchscreen firmware of the Flex10A, the GWTC116-2 or the WinArt WP13, downloaded on an earlier boot
+    # (pc-touch-firmware.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-touch-firmware.sh
     # The ISH firmware of ChromeOS laptops, downloaded on an earlier boot (pc-ish-firmware.sh).
     exec_background - root root -- /system/bin/sh /vendor/bin/pc-ish-firmware.sh
@@ -151,8 +152,9 @@ on property:sys.boot_completed=1
     start pc-ish-firmware
     start pc-b43-firmware
 
-# The touchscreen firmware of the Mobile Demand Flex10A (#294) and the Gateway GWTC116-2: downloaded (and converted),
-# once the system is up and the network is not metered (rootdir/pc-touch-firmware.sh). Does nothing on other PCs.
+# The touchscreen firmware of the Mobile Demand Flex10A (#294), the Gateway GWTC116-2 and the EXO WinArt WP13 (#779):
+# downloaded (and converted), once the system is up and the network is not metered (rootdir/pc-touch-firmware.sh). Does
+# nothing on other PCs.
 service pc-touch-firmware /system/bin/sh /vendor/bin/pc-touch-firmware.sh download
     user root
     group root inet
