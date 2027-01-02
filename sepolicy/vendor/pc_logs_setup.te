@@ -19,3 +19,9 @@ allow pc_logs_setup pstorefs:dir { rw_dir_perms setattr };
 # saved, and takes it back (the service runs with group log, init.pc.rc).
 allow pc_logs_setup pstorefs:file { r_file_perms unlink };
 typeattribute pc_logs_setup pc_acpi_tables_reader;
+
+# The live ISO's boot logs (pc-init, initrd/): the lineage-pc-logs folder of the partition holding the ISO (Ventoy's
+# exFAT) or of a second FAT32 or exFAT stick is bound on /metadata/pc-logs before the policy loads, so it keeps the
+# filesystem's label, vfat or exfat, instead of pc_logs_file (enforcing VM, cycle 23: rotation and logcat refused).
+allow pc_logs_setup { vfat exfat }:dir create_dir_perms;
+allow pc_logs_setup { vfat exfat }:file create_file_perms;

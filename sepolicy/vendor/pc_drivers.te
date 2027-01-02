@@ -20,6 +20,8 @@ allow pc_drivers { sysfs sysfs_gpu }:file w_file_perms;
 
 # /dev/rfkill (unblock every radio) and the list of modules the kernel may ask for by name (pc_modprobe reads it).
 allow pc_drivers pc_rfkill_device:chr_file rw_file_perms;
+# A radio's soft block in sysfs (/sys/class/rfkill/rfkill*/soft) is written only with CAP_NET_ADMIN (cycle 23).
+allow pc_drivers self:capability net_admin;
 type_transition pc_drivers device:file pc_modules_dev_file "pc-modules.byname";
 allow pc_drivers device:dir rw_dir_perms;
 allow pc_drivers pc_modules_dev_file:file create_file_perms;

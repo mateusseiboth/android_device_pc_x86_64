@@ -19,3 +19,6 @@ allow pc_wakeup pc_logs_file:dir rw_dir_perms;
 allow pc_wakeup pc_logs_file:file create_file_perms;
 allow pc_wakeup self:capability chown;
 get_prop(pc_wakeup, pc_sleep_settings_prop)
+# The live ISO's logs on a FAT32 or exFAT stick (pc_logs_setup.te).
+allow pc_wakeup { vfat exfat }:dir rw_dir_perms;
+allow pc_wakeup { vfat exfat }:file create_file_perms;

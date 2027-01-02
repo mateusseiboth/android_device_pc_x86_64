@@ -12,3 +12,6 @@ allow pc_rootd pc_nsfs:file { read getattr };
 allow pc_disksd pc_nsfs:file { open read getattr };
 # su opens its own /proc/self/ns/mnt in the domain of whoever runs it (PcRoot pc_rootd.te: apps and the shell).
 allow { appdomain -sdk_sandbox_all shell } pc_nsfs:file { open read getattr };
+# pc-platform.rc's restorecon_recursive /metadata/pc-logs meets the live ISO's FAT32 or exFAT logs there
+# (vendor/pc_logs_setup.te), which take no labels.
+dontaudit init { vfat exfat }:dir r_dir_perms;

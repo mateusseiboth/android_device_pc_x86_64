@@ -13,6 +13,8 @@ allow hal_light_pc pc_i2c_device:chr_file rw_file_perms;
 # /sys/class/backlight/* (brightness is written), /sys/class/drm/card*-* (status, the ddc link and the AUX
 # channel's i2c-N child): their folders sit under each GPU's PCI device, which genfscon cannot name one by one.
 r_dir_file(hal_light_pc, sysfs)
+# The GPUs' own drm folders (sysfs_gpu), walked again after a display hotplug (cycle 23).
+r_dir_file(hal_light_pc, sysfs_gpu)
 allow hal_light_pc sysfs:file w_file_perms;
 
 # Display hotplugs (DRM uevents): a monitor that did not answer over DDC/CI gets another try once plugged again.

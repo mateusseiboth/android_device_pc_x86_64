@@ -14,6 +14,9 @@ get_prop(pc_logcat, logd_prop)
 # tags added at run time, is logd's and a few AOSP domains' alone (logd.te neverallow).
 allow pc_logcat pc_logs_file:dir rw_dir_perms;
 allow pc_logcat pc_logs_file:file create_file_perms;
+# The live ISO's logs on a FAT32 or exFAT stick keep that filesystem's label (vendor/pc_logs_setup.te).
+allow pc_logcat { vfat exfat }:dir rw_dir_perms;
+allow pc_logcat { vfat exfat }:file create_file_perms;
 # init asks for noatsecure on every exec with a seclabel; refused on purpose (above), so not logged either.
 dontaudit init pc_logcat:process noatsecure;
 
