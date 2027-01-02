@@ -1,0 +1,240 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 18:00:00 -0400
+Subject: [PATCH] drm/nouveau/gsp: backlight of eDP panels through the RM control
+
+Under GSP-RM the outputs are made with r535_dp and r535_tmds, which have
+no .bl. nvkm_uoutp_mthd_bl_get() then returns -EINVAL without calling
+anything, nv50_backlight_init() gives up with -ENODEV, and nv_backlight
+is never registered on Turing to Blackwell. r535_sor_bl and the RM
+control behind it (rmapi->disp->bl_ctrl, NV0073_CTRL_CMD_SPECIFIC_
+{GET,SET}_BACKLIGHT_BRIGHTNESS, r535 and r570) exist but nothing reaches
+them: r535_sor_bl is only reached through nvkm_outp_bl_get/set, which
+the GSP outputs do not use.
+
+Give r535_dp a .bl that calls bl_ctrl with the output's display id (its
+index). The control addresses the panel by display id, so no SOR has to
+be acquired for it. On an RM error, bl_ctrl now also frees the reply.
+
+nv50_backlight_init() also stops requiring the display engine's control
+before it looks at the panel: an eDP panel with DPCD (AUX) backlight
+controls gets them even when BL_GET fails, as the RM control may on
+some panels. When BL_GET works, nothing changes: an AUX panel takes the
+AUX path and any other panel takes nv50_bl_ops, as before. When BL_GET
+fails and the panel has no AUX controls, it still returns -ENODEV and
+acpi_video registers instead.
+
+Seen on a MECHREVO JIAOLONG (Ryzen 9 8940HX + RTX 5060 Laptop GB206,
+GSP-RM 570.144) in discrete-GPU-only (MUX) mode, panel AUO B160QANAA.P
+on eDP-2 of nouveau. Every boot logged
+
+  nouveau 0000:01:00.0: drm: [DRM/00000008:kmsOutp] [BL_GET level:0] (ret:-22)
+
+and never a failed ctrl cmd 0x00730291, so RM never got the call. The
+only backlights were acpi_video0 (AMD iGPU, no panel in that mode) and
+acpi_video1, whose _BCM is an empty method, and the panel stayed dark
+after the boot splash.
+
+Reported in issue #682 of android_device_pc_x86_64.
+---
+diff --git a/drivers/gpu/drm/nouveau/nouveau_backlight.c b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+index 00df554..da61b6a 100644
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+@@ -223,6 +223,54 @@ static const struct backlight_ops nv50_bl_ops = {
+ 	.update_status = nv50_set_intensity,
+ };
+ 
++/*
++ * Sets up the DPCD (AUX) backlight controls of an eDP panel. Returns 0 when they are in use,
++ * 1 when the panel has none, or a negative error.
++ */
++static int
++nv50_edp_aux_backlight_init(struct nouveau_backlight *bl,
++			    struct nouveau_connector *nv_conn,
++			    struct backlight_properties *props,
++			    const struct backlight_ops **ops)
++{
++	struct nouveau_drm *drm = nouveau_drm(nv_conn->base.dev);
++	u32 current_level;
++	u8 edp_dpcd[EDP_DISPLAY_CTL_CAP_SIZE];
++	u8 current_mode;
++	int ret;
++
++	ret = drm_dp_dpcd_read(&nv_conn->aux, DP_EDP_DPCD_REV, edp_dpcd,
++			       EDP_DISPLAY_CTL_CAP_SIZE);
++	if (ret < 0)
++		return ret;
++
++	/* TODO: Add support for hybrid PWM/DPCD panels */
++	if (!drm_edp_backlight_supported(edp_dpcd) ||
++	    !(edp_dpcd[1] & DP_EDP_BACKLIGHT_AUX_ENABLE_CAP) ||
++	    !(edp_dpcd[2] & DP_EDP_BACKLIGHT_BRIGHTNESS_AUX_SET_CAP))
++		return 1;
++
++	NV_DEBUG(drm, "DPCD backlight controls supported on %s\n", nv_conn->base.name);
++
++	ret = drm_edp_backlight_init(&nv_conn->aux, &bl->edp_info, 0, 0, edp_dpcd,
++				     &current_level, &current_mode, false);
++	if (ret < 0)
++		return ret;
++
++	ret = drm_edp_backlight_enable(&nv_conn->aux, &bl->edp_info, current_level);
++	if (ret < 0) {
++		NV_ERROR(drm, "Failed to enable backlight on %s: %d\n",
++			 nv_conn->base.name, ret);
++		return ret;
++	}
++
++	*ops = &nv50_edp_bl_ops;
++	props->brightness = current_level;
++	props->max_brightness = bl->edp_info.max;
++	bl->uses_dpcd = true;
++	return 0;
++}
++
+ /* FIXME: perform backlight probing for eDP _before_ this, this only gets called after connector
+  * registration which happens after the initial modeset
+  */
+@@ -233,55 +281,32 @@ nv50_backlight_init(struct nouveau_backlight *bl,
+ 		    struct backlight_properties *props,
+ 		    const struct backlight_ops **ops)
+ {
+-	struct nouveau_drm *drm = nouveau_drm(nv_encoder->base.base.dev);
++	/*
++	 * Under GSP-RM the display engine's backlight control may be missing or refused while the
++	 * panel still takes its level over DPCD, so an eDP panel with AUX backlight controls gets
++	 * them either way.
++	 */
++	bool has_pwm = nvif_outp_bl_get(&nv_encoder->outp) >= 0;
++	int ret;
+ 
+ 	/*
+ 	 * Note when this runs the connectors have not been probed yet,
+ 	 * so nv_conn->base.status is not set yet.
+ 	 */
+-	if (nvif_outp_bl_get(&nv_encoder->outp) < 0 ||
+-	    drm_helper_probe_detect(&nv_conn->base, NULL, false) != connector_status_connected)
++	if (drm_helper_probe_detect(&nv_conn->base, NULL, false) != connector_status_connected)
+ 		return -ENODEV;
+ 
+ 	if (nv_conn->type == DCB_CONNECTOR_eDP) {
+-		int ret;
+-		u32 current_level;
+-		u8 edp_dpcd[EDP_DISPLAY_CTL_CAP_SIZE];
+-		u8 current_mode;
+-
+-		ret = drm_dp_dpcd_read(&nv_conn->aux, DP_EDP_DPCD_REV, edp_dpcd,
+-				       EDP_DISPLAY_CTL_CAP_SIZE);
+-		if (ret < 0)
+-			return ret;
+-
+-		/* TODO: Add support for hybrid PWM/DPCD panels */
+-		if (drm_edp_backlight_supported(edp_dpcd) &&
+-		    (edp_dpcd[1] & DP_EDP_BACKLIGHT_AUX_ENABLE_CAP) &&
+-		    (edp_dpcd[2] & DP_EDP_BACKLIGHT_BRIGHTNESS_AUX_SET_CAP)) {
+-			NV_DEBUG(drm, "DPCD backlight controls supported on %s\n",
+-				 nv_conn->base.name);
+-
+-			ret = drm_edp_backlight_init(&nv_conn->aux, &bl->edp_info,
+-						     0, 0, edp_dpcd,
+-						     &current_level, &current_mode, false);
+-			if (ret < 0)
+-				return ret;
+-
+-			ret = drm_edp_backlight_enable(&nv_conn->aux, &bl->edp_info, current_level);
+-			if (ret < 0) {
+-				NV_ERROR(drm, "Failed to enable backlight on %s: %d\n",
+-					 nv_conn->base.name, ret);
+-				return ret;
+-			}
+-
+-			*ops = &nv50_edp_bl_ops;
+-			props->brightness = current_level;
+-			props->max_brightness = bl->edp_info.max;
+-			bl->uses_dpcd = true;
++		ret = nv50_edp_aux_backlight_init(bl, nv_conn, props, ops);
++		if (ret == 0)
+ 			return 0;
+-		}
++		if (ret < 0 && has_pwm)
++			return ret;
+ 	}
+ 
++	if (!has_pwm)
++		return -ENODEV;
++
+ 	*ops = &nv50_bl_ops;
+ 	props->max_brightness = 100;
+ 	return 0;
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/disp.c b/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/disp.c
+index e8a3a86..4ddcecd 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/disp.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/disp.c
+@@ -277,8 +277,10 @@ r535_bl_ctrl(struct nvkm_disp *disp, unsigned display_id, bool set, int *pval)
+ 	ctrl->brightness = *pval;
+ 
+ 	ret = nvkm_gsp_rm_ctrl_push(&disp->rm.objcom, &ctrl, sizeof(*ctrl));
+-	if (ret)
++	if (ret) {
++		nvkm_gsp_rm_ctrl_done(&disp->rm.objcom, ctrl);
+ 		return ret;
++	}
+ 
+ 	*pval = ctrl->brightness;
+ 
+@@ -311,6 +313,30 @@ r535_sor_bl = {
+ 	.set = r535_sor_bl_set,
+ };
+ 
++/*
++ * The RM control addresses the panel by its display id, which is the output's index: no SOR
++ * has to be acquired for it. The generic nvkm_outp_bl_get/set acquire one first, and GSP
++ * outputs do not go through them.
++ */
++static int
++r535_outp_bl_set(struct nvkm_outp *outp, int lvl)
++{
++	struct nvkm_disp *disp = outp->disp;
++	const struct nvkm_rm_api *rmapi = disp->engine.subdev.device->gsp->rm->api;
++
++	return rmapi->disp->bl_ctrl(disp, outp->index, true, &lvl);
++}
++
++static int
++r535_outp_bl_get(struct nvkm_outp *outp)
++{
++	struct nvkm_disp *disp = outp->disp;
++	const struct nvkm_rm_api *rmapi = disp->engine.subdev.device->gsp->rm->api;
++	int lvl = 0, ret = rmapi->disp->bl_ctrl(disp, outp->index, false, &lvl);
++
++	return (ret == 0) ? lvl : ret;
++}
++
+ static void
+ r535_sor_hda_eld(struct nvkm_ior *sor, int head, u8 *data, u8 size)
+ {
+@@ -1159,6 +1185,8 @@ r535_dp = {
+ 	.inherit = r535_outp_inherit,
+ 	.acquire = r535_dp_acquire,
+ 	.release = r535_dp_release,
++	.bl.get = r535_outp_bl_get,
++	.bl.set = r535_outp_bl_set,
+ 	.dp.aux_pwr = r535_dp_aux_pwr,
+ 	.dp.aux_xfer = r535_dp_aux_xfer,
+ 	.dp.mst_id_get = r535_dp_mst_id_get,
+diff --git a/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/disp.c b/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/disp.c
+index 8a23837..4230de2 100644
+--- a/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/disp.c
++++ b/drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r570/disp.c
+@@ -217,8 +217,10 @@ r570_bl_ctrl(struct nvkm_disp *disp, unsigned display_id, bool set, int *pval)
+ 	ctrl->brightnessType = NV0073_CTRL_SPECIFIC_BACKLIGHT_BRIGHTNESS_TYPE_PERCENT100;
+ 
+ 	ret = nvkm_gsp_rm_ctrl_push(&disp->rm.objcom, &ctrl, sizeof(*ctrl));
+-	if (ret)
++	if (ret) {
++		nvkm_gsp_rm_ctrl_done(&disp->rm.objcom, ctrl);
+ 		return ret;
++	}
+ 
+ 	*pval = ctrl->brightness;
+ 
