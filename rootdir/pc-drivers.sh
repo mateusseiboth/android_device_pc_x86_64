@@ -17,6 +17,9 @@ grep -E '^alias (fs-|net-pf-|rtnl-link-|crypto-|nft-|nf-|ipt_|ip6t_|xt_|tcp-|bt-
 # vold only mounts a filesystem /proc/filesystems lists: UDF (DVDs and most burned discs, #707) is a module, so load it
 # before a disc goes in. ISO 9660 is built in.
 /system/bin/modprobe -d $modules udf
+# The kernel tells of a disc put in or taken out (the media change uevent vold scans on, and Files' audio CDs follow) only
+# while it polls the drives, which it does not by default. Every 2 s, as systemd sets it on Linux (#707).
+echo 2000 > /sys/module/block/parameters/events_dfl_poll_msecs
 
 # A PCI device whose driver ueventd could not load while it enumerated the devices (the module failed to
 # load that early, #322: a Broadcom BCM4356 with no wlan0, "LoadWithAliases was unable to load pci:...")
