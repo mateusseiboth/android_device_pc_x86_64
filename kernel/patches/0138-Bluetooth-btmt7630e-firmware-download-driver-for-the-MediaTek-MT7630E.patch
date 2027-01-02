@@ -1,0 +1,615 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 02:30:00 -0400
+Subject: [PATCH] Bluetooth: btmt7630e: firmware download driver for the MediaTek MT7630E
+
+The MediaTek MT7630E is a Wi-Fi and Bluetooth combo card: Wi-Fi on PCIe
+(14c3:7630, mt76x0e), Bluetooth on USB. Until its firmware runs, the
+Bluetooth side is 0e8d:763e with vendor specific interfaces (class
+ff/ff/ff) that no driver takes, so the card has no Bluetooth at all.
+
+Both sides share one MCU and one firmware, mediatek/mt7650e.bin from
+linux-firmware, the file mt76x0e already loads over PCIe. The Bluetooth
+loader MediaTek shipped for this card (btloader/mt76xx.c) asks for
+"mt76x0.bin", which is the same file byte for byte (sha256
+7eecb7cd7637aed35d8f0e6b898a06d6e0b901e3b4e1d8ef3dae537a832efed2).
+Once the firmware runs, a vendor HCI command (0xfcc3, sent as a normal
+HCI command over the control endpoint) makes it take the device off the
+bus and bring it back as 0e8d:763f, a Bluetooth controller that btusb
+already lists.
+
+Add a small driver for the 0e8d:763e interface, as ath3k is for the
+Atheros AR3011:
+
+ - it reads the chip id (0x7630xxxx or 0x7650xxxx) through the WLAN
+   register window;
+ - it waits up to 10 s for mt76x0e to start the firmware (COM_REG0
+   bit 0), polling from a work item so that probe returns at once;
+ - if mt76x0e does not, it takes the MCU semaphore mt76x0e also takes
+   (SEMAPHORE_00) and loads the firmware itself: ILM and DLM through the
+   bulk out endpoint into the U2M PDMA, then the interrupt vectors, which
+   start the MCU;
+ - then it sends the command that switches the device to Bluetooth mode.
+
+Waiting for mt76x0e first keeps the firmware from being loaded twice
+when both drivers are present: mt76x0e loads it on every probe without
+looking at COM_REG0, unlike MediaTek's own Wi-Fi driver for this card.
+
+The register windows, the semaphore, the download sequence and the
+switch command come from MediaTek's loader, written by Hugo Lee
+<hugo.lee@mediatek.com> (Copyright (C) 2013 MediaTek, GPL-2.0-or-later),
+as kept in https://github.com/neurobin/MT7630E (btloader/). This is a
+rewrite of it for the current USB API, not a copy: the same protocol,
+with synchronous transfers, explicit register windows, the firmware
+header checked and the semaphore given back on every path.
+
+Source: https://github.com/neurobin/MT7630E/blob/78ec32b9d1439a7d16ca14e1f45db027c65b8153/btloader/mt76xx.c
+(the protocol; the code here is new)
+
+Only 0e8d:763e is matched. MediaTek's table also had 0e8d:7630 and
+0e8d:7650, but those are the USB Wi-Fi MT7630U and MT7650U as well,
+whose firmware mt76x0u loads over the same device.
+
+btusb needs a quirk for 0e8d:763f in Bluetooth mode (separate patch,
+kernel/patches-on-surface, since the Surface series changes the same
+lines of btusb.c).
+
+Reported in issue #804 of android_device_pc_x86_64 (HP Pavilion 15).
+---
+ drivers/bluetooth/Kconfig     |  15 ++
+ drivers/bluetooth/Makefile    |   1 +
+ drivers/bluetooth/btmt7630e.c | 509 ++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 525 insertions(+)
+
+diff --git a/drivers/bluetooth/Kconfig b/drivers/bluetooth/Kconfig
+index 4e8c24d..f25efd9 100644
+--- a/drivers/bluetooth/Kconfig
++++ b/drivers/bluetooth/Kconfig
+@@ -385,6 +385,21 @@ config BT_ATH3K
+ 	  Say Y here to compile support for "Atheros firmware download driver"
+ 	  into the kernel or say M to compile it as module (ath3k).
+ 
++config BT_MT7630E
++	tristate "MediaTek MT7630E firmware download driver"
++	depends on BT_HCIBTUSB
++	select FW_LOADER
++	help
++	  Bluetooth firmware download driver for the MediaTek MT7630E
++	  Wi-Fi and Bluetooth combo card. Its Bluetooth part shares the
++	  firmware of the mt76x0e Wi-Fi driver. This driver starts that
++	  firmware when mt76x0e has not, then switches the device to its
++	  Bluetooth mode, which btusb drives.
++
++	  Say Y here to compile support for "MediaTek MT7630E firmware
++	  download driver" into the kernel or say M to compile it as
++	  module (btmt7630e).
++
+ config BT_MTKSDIO
+ 	tristate "MediaTek HCI SDIO driver"
+ 	depends on MMC
+diff --git a/drivers/bluetooth/Makefile b/drivers/bluetooth/Makefile
+index bafc262..6f0b2f7 100644
+--- a/drivers/bluetooth/Makefile
++++ b/drivers/bluetooth/Makefile
+@@ -16,6 +16,7 @@ obj-$(CONFIG_BT_HCIBTSDIO)	+= btsdio.o
+ obj-$(CONFIG_BT_INTEL)		+= btintel.o
+ obj-$(CONFIG_BT_INTEL_PCIE)	+= btintel_pcie.o btintel.o
+ obj-$(CONFIG_BT_ATH3K)		+= ath3k.o
++obj-$(CONFIG_BT_MT7630E)	+= btmt7630e.o
+ obj-$(CONFIG_BT_MRVL)		+= btmrvl.o
+ obj-$(CONFIG_BT_MRVL_SDIO)	+= btmrvl_sdio.o
+ obj-$(CONFIG_BT_MTKSDIO)	+= btmtksdio.o
+diff --git a/drivers/bluetooth/btmt7630e.c b/drivers/bluetooth/btmt7630e.c
+new file mode 100644
+index 0000000..3996eb7
+--- /dev/null
++++ b/drivers/bluetooth/btmt7630e.c
+@@ -0,0 +1,509 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * MediaTek MT7630E Bluetooth firmware download driver
++ *
++ * Copyright (C) 2013, MediaTek co. <hugo.lee@mediatek.com>
++ *
++ * The protocol (register windows, semaphore, firmware download over the
++ * bulk out endpoint and the vendor HCI command that switches the device to
++ * Bluetooth mode) comes from MediaTek's mt76xx Bluetooth firmware loader,
++ * btloader/mt76xx.c, as kept in https://github.com/neurobin/MT7630E
++ * (GPL-2.0-or-later).
++ *
++ * The MT7630E is a Wi-Fi and Bluetooth combo card: Wi-Fi on PCIe (mt76x0e),
++ * Bluetooth on USB. Both sides share one MCU and one firmware,
++ * mediatek/mt7650e.bin. Until that firmware runs and is told to, the
++ * Bluetooth side stays as 0e8d:763e with vendor specific interfaces. This
++ * driver waits for mt76x0e to start the firmware over PCIe, starts it over
++ * USB itself when mt76x0e does not, and then sends the command after which
++ * the device comes back as 0e8d:763f, a Bluetooth controller for btusb.
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/slab.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/usb.h>
++#include <linux/unaligned.h>
++#include <linux/workqueue.h>
++
++#define MT7630E_FIRMWARE	"mediatek/mt7650e.bin"
++
++#define MT7630E_CTRL_TIMEOUT	3000	/* ms */
++#define MT7630E_BULK_TIMEOUT	1000	/* ms */
++
++/* Register windows, each with its own write and read vendor request */
++struct btmt7630e_window {
++	u8 write;
++	u8 read;
++};
++
++static const struct btmt7630e_window btmt7630e_wlan = { 0x02, 0x07 };
++static const struct btmt7630e_window btmt7630e_sys = { 0x42, 0x47 };
++
++/* WLAN window: the registers mt76x0e sees over PCIe */
++#define MT_ASIC_VERSION		0x0000
++#define MT_FW_LOAD_CFG		0x0238
++#define  MT_FW_LOAD_MODE	BIT(28)
++#define MT_COM_REG0		0x0730
++#define  MT_COM_REG0_FW_RUNNING	BIT(0)
++#define MT_SEMAPHORE_00		0x07b0
++
++/* SYSCTL window: the DMA that takes the firmware from the bulk out endpoint */
++#define MT_PDMA_DESC_ADDR	0x0230
++#define MT_PDMA_DESC_LEN	0x0234
++#define  MT_PDMA_DDONE		BIT(31)
++#define MT_PDMA_CFG		0x0704
++#define MT_PDMA_RX_BASE		0x0790
++#define MT_PDMA_RX_MAX_CNT	0x0794
++#define MT_PDMA_CPU_IDX		0x0798
++
++/* Vendor requests outside the windows */
++#define MT_REQ_FW		0x01
++#define  MT_REQ_FW_RESET	0x01
++#define  MT_REQ_FW_IVB		0x12
++
++/* Firmware file: header, then ILM (starting with the IVB), then DLM */
++#define MT_FW_HDR_LEN		32
++#define MT_FW_IVB_LEN		64
++#define MT_FW_CHUNK		14336
++#define MT_FW_DLM_ADDR		0x80000
++
++/* How long mt76x0e gets to start the firmware before this driver does */
++#define MT7630E_POLL_MS		500
++#define MT7630E_WIFI_POLLS	20
++#define MT7630E_BUSY_RETRIES	3
++
++/* The vendor HCI command that switches the device to Bluetooth mode */
++struct btmt7630e_tci_cmd {
++	__le16 opcode;
++	u8 plen;
++	u8 subcode;
++	__le32 pc_time_stamp[2];
++	__le32 registry[10];
++} __packed;
++
++struct btmt7630e {
++	struct usb_device *udev;
++	struct usb_interface *intf;
++	u8 bulk_out;
++	u32 chip_id;
++	unsigned int polls_left;
++	unsigned int busy_retries;
++	struct delayed_work work;
++};
++
++static int btmt7630e_rr(struct btmt7630e *bt, const struct btmt7630e_window *win,
++			u16 reg, u32 *val)
++{
++	__le32 raw;
++	int err;
++
++	err = usb_control_msg_recv(bt->udev, 0, win->read,
++				   USB_DIR_IN | USB_TYPE_VENDOR, 0, reg,
++				   &raw, sizeof(raw), MT7630E_CTRL_TIMEOUT,
++				   GFP_KERNEL);
++	if (err)
++		return err;
++
++	*val = le32_to_cpu(raw);
++	return 0;
++}
++
++/* A register is written 16 bits at a time: the low half, then the high one. */
++static int btmt7630e_wr(struct btmt7630e *bt, const struct btmt7630e_window *win,
++			u16 reg, u32 val)
++{
++	int err;
++
++	err = usb_control_msg_send(bt->udev, 0, win->write,
++				   USB_DIR_OUT | USB_TYPE_VENDOR,
++				   lower_16_bits(val), reg, NULL, 0,
++				   MT7630E_CTRL_TIMEOUT, GFP_KERNEL);
++	if (err)
++		return err;
++
++	return usb_control_msg_send(bt->udev, 0, win->write,
++				    USB_DIR_OUT | USB_TYPE_VENDOR,
++				    upper_16_bits(val), reg + 2, NULL, 0,
++				    MT7630E_CTRL_TIMEOUT, GFP_KERNEL);
++}
++
++static int btmt7630e_fw_request(struct btmt7630e *bt, u16 value,
++				const void *data, u16 len)
++{
++	return usb_control_msg_send(bt->udev, 0, MT_REQ_FW,
++				    USB_DIR_OUT | USB_TYPE_VENDOR, value, 0,
++				    data, len, MT7630E_CTRL_TIMEOUT, GFP_KERNEL);
++}
++
++static bool btmt7630e_is_fw_running(struct btmt7630e *bt, int *err)
++{
++	u32 val;
++
++	*err = btmt7630e_rr(bt, &btmt7630e_wlan, MT_COM_REG0, &val);
++
++	return !*err && (val & MT_COM_REG0_FW_RUNNING);
++}
++
++/*
++ * Reading the semaphore takes it when its bit 0 reads back as 1. mt76x0e
++ * takes the same semaphore before it loads the firmware over PCIe.
++ */
++static bool btmt7630e_take_semaphore(struct btmt7630e *bt)
++{
++	int tries = 30;
++	u32 val;
++
++	do {
++		if (!btmt7630e_rr(bt, &btmt7630e_wlan, MT_SEMAPHORE_00, &val) &&
++		    (val & BIT(0)))
++			return true;
++		msleep(100);
++	} while (--tries);
++
++	return false;
++}
++
++static void btmt7630e_give_semaphore(struct btmt7630e *bt)
++{
++	btmt7630e_wr(bt, &btmt7630e_wlan, MT_SEMAPHORE_00, 0x1);
++}
++
++/*
++ * One piece of the firmware to the MCU memory at addr: a 4-byte header with
++ * the length, then the data, padded to 4 bytes, over the bulk out endpoint.
++ */
++static int btmt7630e_send_chunk(struct btmt7630e *bt, u8 *buf, u32 addr,
++				const u8 *src, u32 len, u32 keep_mask)
++{
++	u32 padded = ALIGN(len, 4);
++	int err, actual, tries;
++	u32 val;
++
++	put_unaligned_le32(len << 16, buf);
++	memcpy(buf + 4, src, len);
++	memset(buf + 4 + len, 0, padded - len);
++
++	err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_DESC_ADDR, addr);
++	if (err)
++		return err;
++
++	err = btmt7630e_rr(bt, &btmt7630e_sys, MT_PDMA_DESC_LEN, &val);
++	if (err)
++		return err;
++
++	err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_DESC_LEN,
++			   (val & keep_mask) | (padded << 16));
++	if (err)
++		return err;
++
++	err = usb_bulk_msg(bt->udev, usb_sndbulkpipe(bt->udev, bt->bulk_out),
++			   buf, padded + 4, &actual, MT7630E_BULK_TIMEOUT);
++	if (err)
++		return err;
++
++	for (tries = 0; tries < 250; tries++) {
++		err = btmt7630e_rr(bt, &btmt7630e_sys, MT_PDMA_DESC_LEN, &val);
++		if (err)
++			return err;
++		if (val & MT_PDMA_DDONE)
++			return 0;
++		usleep_range(2000, 3000);
++	}
++
++	/* MediaTek's loader goes on here: whether the MCU starts decides. */
++	dev_warn(&bt->intf->dev, "DMA of firmware at 0x%x not done\n", addr);
++	return 0;
++}
++
++static int btmt7630e_send_region(struct btmt7630e *bt, u8 *buf, u32 base,
++				 const u8 *src, u32 start, u32 end,
++				 u32 keep_mask)
++{
++	u32 cur, len;
++	int err;
++
++	for (cur = start; cur < end; cur += ALIGN(len, 4)) {
++		len = min_t(u32, end - cur, MT_FW_CHUNK);
++		err = btmt7630e_send_chunk(bt, buf, base + cur, src + cur, len,
++					   keep_mask);
++		if (err)
++			return err;
++	}
++
++	return 0;
++}
++
++static int btmt7630e_check_fw(struct btmt7630e *bt, const struct firmware *fw,
++			      u32 *ilm_len, u32 *dlm_len)
++{
++	u16 ver;
++
++	if (fw->size < MT_FW_HDR_LEN)
++		return -EINVAL;
++
++	*ilm_len = get_unaligned_le32(fw->data);
++	*dlm_len = get_unaligned_le32(fw->data + 4);
++	ver = get_unaligned_le16(fw->data + 10);
++
++	if (*ilm_len <= MT_FW_IVB_LEN ||
++	    fw->size != (size_t)MT_FW_HDR_LEN + *ilm_len + *dlm_len)
++		return -EINVAL;
++
++	dev_info(&bt->intf->dev, "loading firmware %d.%d.%02d over USB\n",
++		 (ver >> 12) & 0xf, (ver >> 8) & 0xf, ver & 0xf);
++	return 0;
++}
++
++static int btmt7630e_wait_fw_running(struct btmt7630e *bt)
++{
++	int tries, err = 0;
++
++	for (tries = 0; tries <= 100; tries++) {
++		if (btmt7630e_is_fw_running(bt, &err))
++			return 0;
++		usleep_range(10000, 20000);
++	}
++
++	return err ?: -ETIMEDOUT;
++}
++
++/* Called with the semaphore taken and the firmware not running. */
++static int btmt7630e_download(struct btmt7630e *bt, const struct firmware *fw)
++{
++	const u8 *payload = fw->data + MT_FW_HDR_LEN;
++	u32 ilm_len, dlm_len, val;
++	u8 *buf;
++	int err;
++
++	err = btmt7630e_check_fw(bt, fw, &ilm_len, &dlm_len);
++	if (err)
++		return err;
++
++	buf = kmalloc(MT_FW_CHUNK + 4, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++
++	/* The bulk out endpoint feeds the MCU memory from here on. */
++	err = btmt7630e_wr(bt, &btmt7630e_wlan, MT_FW_LOAD_CFG, 0x1c000000);
++	if (err)
++		goto out_free;
++
++	err = btmt7630e_fw_request(bt, MT_REQ_FW_RESET, NULL, 0);
++	if (err)
++		goto out_mode;
++	msleep(100);
++
++	err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_RX_BASE, 0x400230);
++	if (!err)
++		err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_RX_MAX_CNT, 0x1);
++	if (!err)
++		err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_CPU_IDX, 0x1);
++	if (!err)
++		err = btmt7630e_wr(bt, &btmt7630e_sys, MT_PDMA_CFG, 0x44);
++	if (err)
++		goto out_mode;
++
++	/* ILM without the IVB, which goes last, then DLM */
++	err = btmt7630e_send_region(bt, buf, 0, payload, MT_FW_IVB_LEN,
++				    ilm_len, 0xffff);
++	if (err)
++		goto out_mode;
++
++	err = btmt7630e_send_region(bt, buf, MT_FW_DLM_ADDR, payload + ilm_len,
++				    0, dlm_len, 0);
++	if (err)
++		goto out_mode;
++
++	/* The IVB starts the MCU. */
++	err = btmt7630e_fw_request(bt, MT_REQ_FW_IVB, payload, MT_FW_IVB_LEN);
++	if (err)
++		goto out_mode;
++	msleep(100);
++
++	err = btmt7630e_wait_fw_running(bt);
++
++out_mode:
++	if (!btmt7630e_rr(bt, &btmt7630e_wlan, MT_FW_LOAD_CFG, &val))
++		btmt7630e_wr(bt, &btmt7630e_wlan, MT_FW_LOAD_CFG,
++			     val & ~MT_FW_LOAD_MODE);
++out_free:
++	kfree(buf);
++	return err;
++}
++
++/* -EBUSY: mt76x0e holds the semaphore, so it is loading the firmware. */
++static int btmt7630e_load_fw(struct btmt7630e *bt)
++{
++	const struct firmware *fw;
++	int err;
++
++	err = request_firmware(&fw, MT7630E_FIRMWARE, &bt->intf->dev);
++	if (err)
++		return err;
++
++	if (!btmt7630e_take_semaphore(bt)) {
++		err = -EBUSY;
++		goto out;
++	}
++
++	if (!btmt7630e_is_fw_running(bt, &err) && !err)
++		err = btmt7630e_download(bt, fw);
++
++	btmt7630e_give_semaphore(bt);
++out:
++	release_firmware(fw);
++	return err;
++}
++
++/*
++ * The firmware takes the device off the bus and brings it back as
++ * 0e8d:763f, so the command may end with an error once it is sent.
++ */
++static void btmt7630e_switch_to_bluetooth(struct btmt7630e *bt)
++{
++	struct btmt7630e_tci_cmd cmd = {
++		.opcode = cpu_to_le16(0xfcc3),
++		.plen = sizeof(cmd) - 3,
++		.subcode = 0x01,
++		.registry = {
++			cpu_to_le32(0x0003fcff),
++			cpu_to_le32(0x80000000),
++			cpu_to_le32(0x763f0e8d),	/* the new VID:PID */
++			cpu_to_le32(0x0088b805),
++		},
++	};
++	int err;
++
++	dev_info(&bt->intf->dev, "firmware running, switching to Bluetooth mode\n");
++
++	err = usb_control_msg_send(bt->udev, 0, 0x00, USB_TYPE_CLASS, 0, 0,
++				   &cmd, sizeof(cmd), MT7630E_CTRL_TIMEOUT,
++				   GFP_KERNEL);
++	if (err)
++		dev_info(&bt->intf->dev, "switch command ended with %d\n", err);
++}
++
++static void btmt7630e_poll_later(struct btmt7630e *bt)
++{
++	schedule_delayed_work(&bt->work, msecs_to_jiffies(MT7630E_POLL_MS));
++}
++
++static void btmt7630e_work(struct work_struct *work)
++{
++	struct btmt7630e *bt = container_of(to_delayed_work(work),
++					    struct btmt7630e, work);
++	int err;
++
++	if (btmt7630e_is_fw_running(bt, &err)) {
++		btmt7630e_switch_to_bluetooth(bt);
++		return;
++	}
++
++	if (err) {
++		dev_err(&bt->intf->dev, "cannot read the firmware state (%d)\n", err);
++		btmt7630e_switch_to_bluetooth(bt);
++		return;
++	}
++
++	if (bt->polls_left) {
++		bt->polls_left--;
++		btmt7630e_poll_later(bt);
++		return;
++	}
++
++	err = btmt7630e_load_fw(bt);
++	if (err == -EBUSY && bt->busy_retries++ < MT7630E_BUSY_RETRIES) {
++		bt->polls_left = MT7630E_WIFI_POLLS;
++		btmt7630e_poll_later(bt);
++		return;
++	}
++
++	if (err) {
++		dev_err(&bt->intf->dev, "cannot start the firmware (%d)\n", err);
++		return;
++	}
++
++	btmt7630e_switch_to_bluetooth(bt);
++}
++
++static bool btmt7630e_is_supported(u32 chip_id)
++{
++	return (chip_id >> 16) == 0x7630 || (chip_id >> 16) == 0x7650;
++}
++
++static int btmt7630e_probe(struct usb_interface *intf,
++			   const struct usb_device_id *id)
++{
++	struct usb_endpoint_descriptor *ep;
++	struct btmt7630e *bt;
++	int err;
++
++	if (intf->cur_altsetting->desc.bInterfaceNumber != 0)
++		return -ENODEV;
++
++	if (usb_find_bulk_out_endpoint(intf->cur_altsetting, &ep))
++		return -ENODEV;
++
++	bt = devm_kzalloc(&intf->dev, sizeof(*bt), GFP_KERNEL);
++	if (!bt)
++		return -ENOMEM;
++
++	bt->udev = interface_to_usbdev(intf);
++	bt->intf = intf;
++	bt->bulk_out = usb_endpoint_num(ep);
++	bt->polls_left = MT7630E_WIFI_POLLS;
++	INIT_DELAYED_WORK(&bt->work, btmt7630e_work);
++
++	err = btmt7630e_rr(bt, &btmt7630e_wlan, MT_ASIC_VERSION, &bt->chip_id);
++	if (err) {
++		dev_err(&intf->dev, "cannot read the chip id (%d)\n", err);
++		return err;
++	}
++
++	if (!btmt7630e_is_supported(bt->chip_id)) {
++		dev_info(&intf->dev, "unsupported chip %08x\n", bt->chip_id);
++		return -ENODEV;
++	}
++
++	dev_info(&intf->dev, "chip %08x, waiting for the firmware\n", bt->chip_id);
++
++	usb_set_intfdata(intf, bt);
++	schedule_delayed_work(&bt->work, 0);
++
++	return 0;
++}
++
++static void btmt7630e_disconnect(struct usb_interface *intf)
++{
++	struct btmt7630e *bt = usb_get_intfdata(intf);
++
++	cancel_delayed_work_sync(&bt->work);
++	usb_set_intfdata(intf, NULL);
++}
++
++/*
++ * Only the MT7630E's: 0e8d:7630 and 0e8d:7650 are also the USB Wi-Fi
++ * MT7630U/MT7650U, whose firmware mt76x0u loads over the same device.
++ */
++static const struct usb_device_id btmt7630e_table[] = {
++	{ USB_DEVICE_AND_INTERFACE_INFO(0x0e8d, 0x763e, 0xff, 0xff, 0xff) },
++	{ }
++};
++MODULE_DEVICE_TABLE(usb, btmt7630e_table);
++
++static struct usb_driver btmt7630e_driver = {
++	.name		= "btmt7630e",
++	.probe		= btmt7630e_probe,
++	.disconnect	= btmt7630e_disconnect,
++	.id_table	= btmt7630e_table,
++};
++
++module_usb_driver(btmt7630e_driver);
++
++MODULE_AUTHOR("MediaTek co. <hugo.lee@mediatek.com>");
++MODULE_DESCRIPTION("MediaTek MT7630E Bluetooth firmware download driver");
++MODULE_LICENSE("GPL");
++MODULE_FIRMWARE(MT7630E_FIRMWARE);
