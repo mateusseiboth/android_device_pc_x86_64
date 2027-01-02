@@ -1,0 +1,243 @@
+From da09b948a90b2c1d8a6f2bb858f364702f0d8a28 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 05:03:42 -0400
+Subject: [PATCH] stack: Cap the LE inquiry scan at half duty cycle on the
+ legacy Intel ROM
+
+The December throttle (patches 0003, 0008, 0010) sits in the GD
+scanning manager's discovery path, which runs only when the
+migrate_btm_scan_to_gd flag is on. That flag is a fixed false in this
+release, so BTM_StartLeScan calls btm_ble_start_inquiry, which programs
+LE Set Scan Parameters straight to the controller with the low latency
+values, 160/160 (100%), and btm_ble_stop_inquiry then writes the idle
+18/18 filter policy parameters. That is exactly what the Inspiron 5280's
+HCI snoop shows: 160/160 during every inquiry, 18/18 between them, 24
+inquiries and no inquiry result, with an Intel 7265 that the legacy ROM
+check already matched.
+
+Give the LE half of a discovery its own parameters: the low latency
+values capped at a 50% duty cycle (100 ms every 200 ms) on the legacy
+Intel ROM, and compare against them when the inquiry stops so a running
+Java scan gets its own parameters back. While that inquiry runs, the GD
+scanning manager caps any scan it programs as well, so a Java scan
+started, reconfigured or resumed after an address rotation mid-inquiry
+cannot bring back 100%. The legacy Intel check and the cap move to one
+header used by both.
+
+Reported in issue #553 of android_device_pc_x86_64.
+
+Change-Id: I5ab030ca95118fe780d757d8b145bf3770c407b7
+---
+ system/gd/hci/le_scan_duty_cycle.h        | 62 +++++++++++++++++++++++
+ system/gd/hci/le_scanning_manager_impl.cc | 29 +++++++----
+ system/stack/btm/btm_ble_gap.cc           | 26 ++++++++--
+ 3 files changed, 104 insertions(+), 13 deletions(-)
+ create mode 100644 system/gd/hci/le_scan_duty_cycle.h
+
+diff --git a/system/gd/hci/le_scan_duty_cycle.h b/system/gd/hci/le_scan_duty_cycle.h
+new file mode 100644
+index 0000000..10d9c7b
+--- /dev/null
++++ b/system/gd/hci/le_scan_duty_cycle.h
+@@ -0,0 +1,62 @@
++/*
++ * Copyright (C) 2027 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
++
++#include "hci/controller.h"
++#include "stack/include/hcidefs.h"
++
++namespace bluetooth {
++namespace hci {
++
++// The legacy Intel ROM (Wireless 7260 and 7265, Bluetooth 4.x, no extended advertising)
++// schedules LE scanning and BR/EDR inquiry on one radio and never yields to the inquiry while
++// the scan runs at more than a 50% duty cycle: the inquiry then ends after its length with no
++// result. The 7265 supports LE data length extension, so only extended advertising (Bluetooth 5)
++// tells the newer chips apart.
++inline bool IsLegacyIntelRom(const Controller& controller) {
++  return controller.GetLocalVersionInformation().manufacturer_name_ == LMP_COMPID_INTEL &&
++         !controller.SupportsBleExtendedAdvertising();
++}
++
++// Set by the legacy BTM inquiry (btm_ble_start_inquiry, used while migrate_btm_scan_to_gd is
++// off) for as long as its LE scan runs, so that the GD scanning manager keeps any scan it programs
++// in the meantime (a Java scan started or resumed mid-inquiry) under the same duty cycle cap.
++inline std::atomic<bool>& LegacyBtmInquiryActive() {
++  static std::atomic<bool> active{false};
++  return active;
++}
++
++struct LeScanTiming {
++  uint32_t window;
++  uint32_t interval;
++};
++
++// Caps an LE scan at a 50% duty cycle, like Linux's simultaneous discovery: the interval grows to
++// twice the window (100 ms / 100 ms becomes 100 ms every 200 ms), and the window shrinks only when
++// the interval cannot grow past the legacy scan interval maximum.
++inline LeScanTiming CapLeScanDutyCycle(uint32_t window, uint32_t interval) {
++  constexpr uint32_t kLegacyScanIntervalMax = 0x4000;
++  uint32_t capped_interval = std::max(interval, std::min(2 * window, kLegacyScanIntervalMax));
++  return LeScanTiming{std::min(window, capped_interval / 2), capped_interval};
++}
++
++}  // namespace hci
++}  // namespace bluetooth
+diff --git a/system/gd/hci/le_scanning_manager_impl.cc b/system/gd/hci/le_scanning_manager_impl.cc
+index d7932b2..2d246b6 100644
+--- a/system/gd/hci/le_scanning_manager_impl.cc
++++ b/system/gd/hci/le_scanning_manager_impl.cc
+@@ -28,6 +28,7 @@
+ #include "hci/hci_layer.h"
+ #include "hci/hci_packets.h"
+ #include "hci/le_periodic_sync_manager.h"
++#include "hci/le_scan_duty_cycle.h"
+ #include "hci/le_scanning_interface.h"
+ #include "hci/le_scanning_reassembler.h"
+ #include "hci/msft.h"
+@@ -38,7 +39,6 @@
+ #include "os/system_properties.h"
+ #include "stack/include/ble_hci_link_interface.h"
+ #include "stack/include/btm_ble_addr.h"
+-#include "stack/include/hcidefs.h"
+ #include "stack/include/btm_client_interface.h"
+ 
+ namespace bluetooth {
+@@ -480,6 +480,12 @@ struct LeScanningManagerImpl::impl : public LeAddressManagerCallback {
+     // The Host shall not issue set scan parameter command when scanning is enabled
+     stop_scan(__func__);
+ 
++    if (is_scan_starving_inquiry()) {
++      LeScanTiming capped = CapLeScanDutyCycle(scan_win_1m, scan_int_1m);
++      scan_win_1m = static_cast<uint16_t>(capped.window);
++      scan_int_1m = capped.interval;
++    }
++
+     if (le_address_manager_->GetAddressPolicy() != LeAddressManager::USE_PUBLIC_ADDRESS) {
+       if (controller_->IsRpaGenerationSupported()) {
+         log::info("Support RPA offload, set own address type RESOLVABLE_OR_RANDOM_ADDRESS");
+@@ -583,16 +589,19 @@ struct LeScanningManagerImpl::impl : public LeAddressManagerCallback {
+            interval_ms_1m_ == kLeScanIntervalLowLatency && is_1m_phy_configured();
+   }
+ 
+-  // The legacy Intel ROM (Wireless 7260 and 7265, Bluetooth 4.x, no extended advertising)
+-  // schedules LE scanning and BR/EDR inquiry on one radio and never yields to the inquiry while
+-  // the scan runs at a 100% duty cycle. The inquiry then ends after its length with no result.
+-  // Like Linux's simultaneous discovery, halve the duty cycle on it. The 7265 supports LE data
+-  // length extension, so only extended advertising (Bluetooth 5) tells the newer chips apart.
++  // On the legacy Intel ROM (see IsLegacyIntelRom) the discovery scan runs at half duty cycle.
+   uint16_t discovery_scan_interval() {
+-    bool is_legacy_intel =
+-            controller_->GetLocalVersionInformation().manufacturer_name_ == LMP_COMPID_INTEL &&
+-            !controller_->SupportsBleExtendedAdvertising();
+-    return is_legacy_intel ? 2 * kLeScanIntervalLowLatency : kLeScanIntervalLowLatency;
++    return IsLegacyIntelRom(*controller_) ? 2 * kLeScanIntervalLowLatency
++                                          : kLeScanIntervalLowLatency;
++  }
++
++  // Whether a BR/EDR inquiry runs now on the legacy Intel ROM, so any LE scan programmed in the
++  // meantime must stay at half duty cycle: the discovery here, or the legacy BTM inquiry, during
++  // which a Java scan started, reconfigured or resumed after an address rotation would otherwise
++  // restore its own parameters (Settings' 100 ms / 100 ms low latency scan).
++  bool is_scan_starving_inquiry() {
++    return IsLegacyIntelRom(*controller_) &&
++           (is_scan_active(ScanCallerType::DISCOVERY) || LegacyBtmInquiryActive().load());
+   }
+ 
+   bool is_discovery_scan_throttled() {
+diff --git a/system/stack/btm/btm_ble_gap.cc b/system/stack/btm/btm_ble_gap.cc
+index cc07051..ccb4a65 100644
+--- a/system/stack/btm/btm_ble_gap.cc
++++ b/system/stack/btm/btm_ble_gap.cc
+@@ -43,6 +43,7 @@
+ #include "btif/include/stack_manager_t.h"
+ #include "common/time_util.h"
+ #include "hci/controller.h"
++#include "hci/le_scan_duty_cycle.h"
+ #include "main/shim/acl_api.h"
+ #include "main/shim/entry.h"
+ #include "main/shim/le_scanning_manager.h"
+@@ -321,6 +322,19 @@ static std::pair<uint16_t /* interval */, uint16_t /* window */> get_low_latency
+   return std::make_pair(scan_interval, scan_window);
+ }
+ 
++// The LE half of a discovery: low latency, but at most a 50% duty cycle on the legacy Intel ROM,
++// which otherwise lets no BR/EDR inquiry result through while the LE scan runs.
++static std::pair<uint16_t /* interval */, uint16_t /* window */> get_inquiry_scan_params() {
++  auto [scan_interval, scan_window] = get_low_latency_scan_params();
++  if (!bluetooth::hci::IsLegacyIntelRom(*bluetooth::shim::GetController())) {
++    return std::make_pair(scan_interval, scan_window);
++  }
++  bluetooth::hci::LeScanTiming capped =
++          bluetooth::hci::CapLeScanDutyCycle(scan_window, scan_interval);
++  return std::make_pair(static_cast<uint16_t>(capped.interval),
++                        static_cast<uint16_t>(capped.window));
++}
++
+ /*******************************************************************************
+  *
+  * Function         BTM_BleObserve
+@@ -759,9 +773,13 @@ tBTM_STATUS btm_ble_start_inquiry(uint8_t duration) {
+ 
+   uint16_t scan_interval, scan_window;
+ 
+-  std::tie(scan_interval, scan_window) = get_low_latency_scan_params();
++  std::tie(scan_interval, scan_window) = get_inquiry_scan_params();
+   uint8_t scan_phy = BTM_BLE_DEFAULT_PHYS;
+ 
++  // Set before the scan is programmed, so a Java scan the GD scanning manager starts or resumes
++  // during the inquiry keeps the same duty cycle cap.
++  bluetooth::hci::LegacyBtmInquiryActive() = true;
++
+   if (!btm_cb.ble_ctr_cb.is_ble_scan_active()) {
+     cache.ClearAll();
+     btm_send_hci_set_scan_params(BTM_BLE_SCAN_MODE_ACTI, scan_interval, scan_window, 0, 0, scan_phy,
+@@ -1545,6 +1563,7 @@ void btm_ble_stop_inquiry(void) {
+           std::format("duration_s:{:6.3f} results:{:<3}", (double)duration_timestamp / 1000.0,
+                       btm_cb.neighbor.le_inquiry.results));
+   btm_cb.ble_ctr_cb.reset_ble_inquiry();
++  bluetooth::hci::LegacyBtmInquiryActive() = false;
+ 
+   /* Cleanup anything remaining on index 0 */
+   BTM_BleAdvFilterParamSetup(BTM_BLE_SCAN_COND_DELETE, static_cast<tBTM_BLE_PF_FILT_INDEX>(0),
+@@ -1554,8 +1573,8 @@ void btm_ble_stop_inquiry(void) {
+   if (!btm_cb.ble_ctr_cb.is_ble_scan_active()) {
+     btm_ble_stop_scan();
+   } else if (!btm_cb.ble_ctr_cb.inq_var.is_1m_phy_configured() ||
+-             get_low_latency_scan_params() != std::pair(btm_cb.ble_ctr_cb.inq_var.scan_interval_1m,
+-                                                        btm_cb.ble_ctr_cb.inq_var.scan_window_1m)) {
++             get_inquiry_scan_params() != std::pair(btm_cb.ble_ctr_cb.inq_var.scan_interval_1m,
++                                                    btm_cb.ble_ctr_cb.inq_var.scan_window_1m)) {
+     log::verbose("Setting scan parameters to values requested previously from ongoing observer");
+     btm_ble_stop_scan();
+     uint8_t scan_filter_policy = use_msft_filtering() ? SP_ACCEPT_LIST_ONLY : SP_ADV_ALL;
+@@ -1698,6 +1717,7 @@ void btm_ble_init(void) {
+ 
+   alarm_free(btm_cb.ble_ctr_cb.observer_timer);
+   memset(&btm_cb.ble_ctr_cb, 0, sizeof(tBTM_BLE_CB));
++  bluetooth::hci::LegacyBtmInquiryActive() = false;
+   memset(&(btm_cb.cmn_ble_vsc_cb), 0, sizeof(tBTM_BLE_VSC_CB));
+   btm_cb.cmn_ble_vsc_cb.values_read = false;
+ 
+-- 
+2.56.1
+
