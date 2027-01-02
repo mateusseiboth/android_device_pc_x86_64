@@ -54,10 +54,10 @@ case "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)/$(cat /sys/class/dmi/id/p
         TOOLS=
         ;;
     "EXO S.A./WinArt_WP13")
-        # The reporter's zip on issue #779; only the file inside it is pinned. Its mssl1680.fw needs no conversion.
+        # The reporter's zip on issue #779. Its mssl1680.fw needs no conversion.
         NAME=mssl1680-exo-winart-wp13.fw
-        # PLACEHOLDER (#779): the link of the zip attached to the issue goes here.
-        URL=https://github.com/user-attachments/files/PLACEHOLDER-779/exo-winart-wp13-touch.zip
+        URL=https://github.com/user-attachments/files/37092615/Driver.pantalla.tactil.zip
+        ZIP_SHA=c96191f2e8c67cc8e7e3b2fb3f91089e404281e411e009ff1bd34b30c717dee1
         RAW_GLOB='*mssl1680.fw'
         RAW_SHA=8a16a3feafe4f439187f825d3f87995e1ff79cae8ff30a936ae4bfbad56d5bad
         FW_SHA=$RAW_SHA
