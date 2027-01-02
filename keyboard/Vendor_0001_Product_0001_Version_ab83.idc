@@ -5,5 +5,6 @@ keyboard.orientationAware = 0
 # Its backlight is the LED the Wilco EC driver registers (wilco_ec), which sits under the ACPI device of the EC and not
 # under the keyboard, so the input reader does not find it by itself (as applesmc's, touch/idc/apple-kbd-backlight.idc).
 # Pointing the keyboard at it lets Android's keyboard backlight keys change the brightness. A PC with this keyboard
-# and no such LED has a path that does not exist, so there is no brightness file to write.
-device.additionalSysfsLedsNode = /sys/class/leds/platform::kbd_backlight
+# and no such LED has a path that does not exist, so there is no brightness file to write. The Pixelbook (Eve, #785)
+# has the same keyboard, and its backlight is the ChromeOS EC's chromeos::kbd_backlight (cros_kbd_led_backlight).
+device.additionalSysfsLedsNode = /sys/class/leds/platform::kbd_backlight,/sys/class/leds/chromeos::kbd_backlight
