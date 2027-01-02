@@ -18,20 +18,29 @@ REVID is read only: they stay uncached, so the sync never writes them.
 The sync is done one register per transfer, as all other accesses are,
 instead of relying on address auto-increment.
 
+The PMIC ignores CLKCFG1 while its PLL runs, and a plain sync writes
+PLLCTL (0x0d) before CLKCFG1 (0x0f), so the clock outputs stayed off
+and both sensors still failed their first I2C write. Stop the PLL,
+write back every other register, then start the PLL last and wait for
+it to lock, in the order tps68470_clk_prepare() uses.
+
 The parent is resumed before its children (the regulator devices) and
 the regulator core links consumers to those, so the registers are back
 before a sensor can power up.
 
 Reported in issue #783 of android_device_pc_x86_64.
 ---
- drivers/platform/x86/intel/int3472/tps68470.c | 38 +++++++++++++++++++
- 1 file changed, 38 insertions(+)
-
-diff --git a/drivers/platform/x86/intel/int3472/tps68470.c b/drivers/platform/x86/intel/int3472/tps68470.c
-index a4daac7..1e2e0b1 100644
 --- a/drivers/platform/x86/intel/int3472/tps68470.c
 +++ b/drivers/platform/x86/intel/int3472/tps68470.c
-@@ -24,10 +24,31 @@ static const struct mfd_cell tps68470_cros[] = {
+@@ -2,6 +2,7 @@
+ /* Author: Dan Scally <djrscally@gmail.com> */
+ 
+ #include <linux/acpi.h>
++#include <linux/delay.h>
+ #include <linux/i2c.h>
+ #include <linux/kernel.h>
+ #include <linux/mfd/core.h>
+@@ -24,10 +25,31 @@
  	{ .name = "tps68470_pmic_opregion" },
  };
  
@@ -63,17 +72,59 @@ index a4daac7..1e2e0b1 100644
  };
  
  static int tps68470_chip_init(struct device *dev, struct regmap *regmap)
-@@ -265,6 +286,22 @@ static void skl_int3472_tps68470_remove(struct i2c_client *client)
+@@ -272,6 +294,64 @@
  	}
  }
  
++/*
++ * The PMIC ignores CLKCFG1 while its PLL runs, and a plain regcache_sync()
++ * writes PLLCTL (0x0d) before CLKCFG1 (0x0f), so the clock outputs stayed
++ * off. Stop the PLL, write back every other register, then start the PLL
++ * last and let it lock, in the order tps68470_clk_prepare() uses.
++ */
++static int skl_int3472_tps68470_restore(struct regmap *regmap)
++{
++	unsigned int pllctl;
++	int ret;
++
++	ret = regmap_read(regmap, TPS68470_REG_PLLCTL, &pllctl);
++	if (ret)
++		return ret;
++
++	regcache_cache_bypass(regmap, true);
++	ret = regmap_write(regmap, TPS68470_REG_PLLCTL,
++			   pllctl & ~TPS68470_PLL_EN_MASK);
++	regcache_cache_bypass(regmap, false);
++	if (ret)
++		return ret;
++
++	regcache_mark_dirty(regmap);
++	ret = regcache_sync_region(regmap, 0, TPS68470_REG_PLLCTL - 1);
++	if (ret)
++		return ret;
++
++	ret = regcache_sync_region(regmap, TPS68470_REG_PLLCTL + 1,
++				   TPS68470_REG_MAX);
++	if (ret)
++		return ret;
++
++	ret = regcache_sync_region(regmap, TPS68470_REG_PLLCTL,
++				   TPS68470_REG_PLLCTL);
++	if (ret)
++		return ret;
++
++	if (pllctl & TPS68470_PLL_EN_MASK)
++		usleep_range(4000, 5000);
++
++	return 0;
++}
++
 +static int skl_int3472_tps68470_resume(struct device *dev)
 +{
 +	struct regmap *regmap = dev_get_drvdata(dev);
 +	int ret;
 +
-+	regcache_mark_dirty(regmap);
-+	ret = regcache_sync(regmap);
++	ret = skl_int3472_tps68470_restore(regmap);
 +	if (ret)
 +		dev_err(dev, "Failed to restore the register state: %d\n", ret);
 +
@@ -86,7 +137,7 @@ index a4daac7..1e2e0b1 100644
  static const struct acpi_device_id int3472_device_id[] = {
  	{ "INT3472", 0 },
  	{ }
-@@ -275,6 +312,7 @@ static struct i2c_driver int3472_tps68470 = {
+@@ -282,6 +362,7 @@
  	.driver = {
  		.name = "int3472-tps68470",
  		.acpi_match_table = int3472_device_id,
