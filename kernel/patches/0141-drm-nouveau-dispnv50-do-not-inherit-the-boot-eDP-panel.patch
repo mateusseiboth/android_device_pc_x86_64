@@ -1,0 +1,57 @@
+From: Dave Airlie <airlied@redhat.com>
+Date: Tue, 2 Dec 2025 06:25:02 +1000
+Subject: [PATCH] nouveau: don't inherit boot eDP
+
+At the moment when eDP gets inherited at startup, the first atomic
+comment, turns off the CRTC then turns it back on. This for some
+reasons end in a black screen and no display.
+
+I've tried to investigate this and it might be link training,
+but it also might be a problem with starting the stream.
+
+For now just don't inherit eDP at all.
+
+Cc: stable@vger.kernel.org
+Signed-off-by: Dave Airlie <airlied@redhat.com>
+
+Source: https://lore.freedesktop.org/nouveau/20251201202502.1591252-1-airlied@gmail.com/
+
+[LineageOS for PCs: taken as posted to dri-devel and nouveau; not merged
+ upstream as of 7.2.15.
+
+ Under GSP-RM, r535_outp_inherit() takes the eDP output the firmware lit
+ and nv50_display_read_hw_or_state() marks its head active with no mode
+ (no timing readback). The first commit from the composer sets a mode, so
+ it is a full modeset: the inherited SOR is released with a zero-lane
+ train target (r535_dp_release() with no lt.bw of its own), acquired
+ again through DFP_ASSIGN_SOR and trained. The commit succeeds, yet the
+ panel stays black with its backlight on, while a monitor on HDMI of the
+ same GPU, which the firmware did not light, shows the desktop.
+
+ Not inheriting leaves the head off in the atomic state: the first
+ commit enables it on the SOR the inherit already acquired, with no
+ release in between.
+
+ Seen on a MECHREVO JIAOLONG (Ryzen 9 8940HX + RTX 5060 Laptop GB206,
+ GSP-RM 570.144) in discrete-GPU-only (MUX) mode, panel AUO B160QANAA.P
+ on eDP-2 of nouveau: still black with nv_backlight registered and set
+ (0140). Reported in issue #682 of android_device_pc_x86_64.]
+---
+diff --git a/drivers/gpu/drm/nouveau/dispnv50/disp.c b/drivers/gpu/drm/nouveau/dispnv50/disp.c
+index 364227f..66e9bf6 100644
+--- a/drivers/gpu/drm/nouveau/dispnv50/disp.c
++++ b/drivers/gpu/drm/nouveau/dispnv50/disp.c
+@@ -2748,6 +2748,13 @@ nv50_display_read_hw_or_state(struct drm_device *dev, struct nv50_disp *disp,
+ 	if (drm_WARN_ON(dev, !found_conn))
+ 		return;
+ 
++	/*
++	 * Don't inherit eDP connections as it breaks the panel on
++	 * a bunch of laptops. It seems link training related,
++	 * but not inheriting just makes it work.
++	 */
++	if (nouveau_connector(conn)->type == DCB_CONNECTOR_eDP)
++		return;
+ 	armh->state.encoder_mask = encoder_mask;
+ 	armh->state.connector_mask = drm_connector_mask(conn);
+ 	armh->state.active = true;
