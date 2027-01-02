@@ -1,0 +1,49 @@
+From b8ae41d5eee048c1aab8ca83aef02f6c9eccac88 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 01:47:49 -0400
+Subject: [PATCH] gd: Treat every Intel controller without extended advertising
+ as the legacy ROM
+
+The Dell Inspiron 5280's Intel Wireless 7265 (Legacy ROM 2.5,
+ibt-hw-37.8) supports LE data length extension, so the legacy ROM check
+missed it and Settings' pairing screen kept the LE scan at a 100% duty
+cycle: 33 inquiries, 0 inquiry results, AirPods never listed. Drop the
+data length condition; Bluetooth 5 chips have extended advertising and
+keep the full duty cycle.
+
+Reported in issue #553 of android_device_pc_x86_64.
+
+Change-Id: I48fc71c6a25af5d9313c3f7481b6354578c5caf2
+---
+ system/gd/hci/le_scanning_manager_impl.cc | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/system/gd/hci/le_scanning_manager_impl.cc b/system/gd/hci/le_scanning_manager_impl.cc
+index 9e115b3..d7932b2 100644
+--- a/system/gd/hci/le_scanning_manager_impl.cc
++++ b/system/gd/hci/le_scanning_manager_impl.cc
+@@ -583,15 +583,15 @@ struct LeScanningManagerImpl::impl : public LeAddressManagerCallback {
+            interval_ms_1m_ == kLeScanIntervalLowLatency && is_1m_phy_configured();
+   }
+ 
+-  // The legacy Intel ROM (Wireless 7260, Bluetooth 4.0, no LE data length or extended
+-  // advertising) schedules LE scanning and BR/EDR inquiry on one radio and never yields to the
+-  // inquiry while the scan runs at a 100% duty cycle. The inquiry then ends after its length
+-  // with no result. Like Linux's simultaneous discovery, halve the duty cycle on it.
++  // The legacy Intel ROM (Wireless 7260 and 7265, Bluetooth 4.x, no extended advertising)
++  // schedules LE scanning and BR/EDR inquiry on one radio and never yields to the inquiry while
++  // the scan runs at a 100% duty cycle. The inquiry then ends after its length with no result.
++  // Like Linux's simultaneous discovery, halve the duty cycle on it. The 7265 supports LE data
++  // length extension, so only extended advertising (Bluetooth 5) tells the newer chips apart.
+   uint16_t discovery_scan_interval() {
+     bool is_legacy_intel =
+             controller_->GetLocalVersionInformation().manufacturer_name_ == LMP_COMPID_INTEL &&
+-            !controller_->SupportsBleExtendedAdvertising() &&
+-            !controller_->SupportsBleDataPacketLengthExtension();
++            !controller_->SupportsBleExtendedAdvertising();
+     return is_legacy_intel ? 2 * kLeScanIntervalLowLatency : kLeScanIntervalLowLatency;
+   }
+ 
+-- 
+2.56.1
+
