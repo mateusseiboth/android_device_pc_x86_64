@@ -1,0 +1,366 @@
+From b91463f23f785836ad9e76ac7ae84df1d8260a57 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 1 Jan 2027 13:09:35 -0400
+Subject: [PATCH] AIDL: P2P on the station interface of a radio without a P2P
+ device
+
+A radio whose driver has no P2P device interface type (rtw89, ath9k and
+other mac80211 drivers) cannot make p2p-dev-wlan0, and many of them
+allow only one station beside a P2P group, so a second station for P2P
+(p2p0) cannot come up either. wpa_supplicant runs P2P device management
+on the station interface itself on such radios, with groups on
+p2p-wlan0-N, but the AIDL control filed an interface as either STA or
+P2P, so P2P on wlan0 broke the station.
+
+addP2pInterface on an interface the framework already added as the
+station (wifi.direct.interface=wlan0) now reads the P2P overlay onto its
+configuration, starts P2P on it and registers a P2P object beside the
+STA one. Its saved P2P groups are P2P networks and its other networks
+stay STA networks, each side lists only its own, removeInterface for P2P
+stops Wi-Fi Direct without removing the station, and an interface leaves
+both maps when it goes. addP2pInterface for the station interface before
+the station exists is refused, as it would file the interface as P2P
+only. Nothing changes while wifi.direct.interface names another
+interface.
+
+Change-Id: Ifadcd1d9962e4155c79c776f866ba09b58889460
+---
+ wpa_supplicant/aidl/aidl_manager.cpp | 111 +++++++++++++++++++++++++--
+ wpa_supplicant/aidl/aidl_manager.h   |   7 ++
+ wpa_supplicant/aidl/p2p_iface.cpp    |   5 ++
+ wpa_supplicant/aidl/sta_iface.cpp    |   6 ++
+ wpa_supplicant/aidl/supplicant.cpp   |  69 +++++++++++++++++
+ wpa_supplicant/aidl/supplicant.h     |   2 +
+ 6 files changed, 193 insertions(+), 7 deletions(-)
+
+diff --git a/wpa_supplicant/aidl/aidl_manager.cpp b/wpa_supplicant/aidl/aidl_manager.cpp
+index 2053648..41cb958 100644
+--- a/wpa_supplicant/aidl/aidl_manager.cpp
++++ b/wpa_supplicant/aidl/aidl_manager.cpp
+@@ -773,20 +773,28 @@ int AidlManager::unregisterInterface(struct wpa_supplicant *wpa_s)
+ 	// Note: We can't use isP2pIface() here because interface
+ 	// pointers (wpa_s->global->p2p_init_wpa_s == wpa_s) used by the helper
+ 	// function is cleared by the core before notifying the AIDL interface.
+-	success = !removeAidlObjectFromMap(wpa_s->ifname, p2p_iface_object_map_);
+-	if (success) {  // assumed to be P2P
++	// P2P on a station interface (registerP2pOnStaIface) is in the P2P and
++	// the STA maps: it leaves both.
++	bool found = false;
++	success = true;
++	if (!removeAidlObjectFromMap(wpa_s->ifname, p2p_iface_object_map_)) {
++		found = true;
+ 		success = !removeAllIfaceCallbackAidlObjectsFromMap(
+ 			death_notifier_, wpa_s->ifname, p2p_iface_callbacks_map_);
+-	} else if ((success = !removeAidlObjectFromMap(wpa_s->ifname, sta_iface_object_map_))) {
++	}
++	if (!removeAidlObjectFromMap(wpa_s->ifname, sta_iface_object_map_)) {
++		found = true;
+ 		success = !removeAllIfaceCallbackAidlObjectsFromMap(
+-			death_notifier_, wpa_s->ifname, sta_iface_callbacks_map_);
++			death_notifier_, wpa_s->ifname, sta_iface_callbacks_map_) && success;
+ 	}
+ #ifdef MAINLINE_SUPPLICANT
+-	else if ((success = !removeAidlObjectFromMap(wpa_s->ifname, nan_iface_object_map_))) {
++	if (!found && !removeAidlObjectFromMap(wpa_s->ifname, nan_iface_object_map_)) {
++		found = true;
+ 		success = !removeAllIfaceCallbackAidlObjectsFromMap(
+ 			death_notifier_, wpa_s->ifname, nan_iface_callbacks_map_);
+ 	}
+ #endif
++	success = found && success;
+ 	// Failed to remove from callback map or also object map
+ 	if (!success) {
+ 		wpa_printf(
+@@ -823,7 +831,7 @@ int AidlManager::registerNetwork(
+ 	const std::string network_key =
+ 		getNetworkObjectMapKey(wpa_s->ifname, ssid->id);
+ 
+-	if (isP2pIface(wpa_s)) {
++	if (isP2pNetwork(wpa_s, ssid)) {
+ 		if (addAidlObjectToMap<P2pNetwork>(
+ 			network_key,
+ 			ndk::SharedRefBase::make<P2pNetwork>(wpa_s->global, wpa_s->ifname, ssid->id),
+@@ -879,7 +887,14 @@ int AidlManager::unregisterNetwork(
+ 	const std::string network_key =
+ 		getNetworkObjectMapKey(wpa_s->ifname, ssid->id);
+ 
+-	if (isP2pIface(wpa_s)) {
++	bool p2p_network = isP2pNetwork(wpa_s, ssid);
++	// P2P on a station interface: a network filed in one map only is taken
++	// from that map, as the interface may have lost P2P before its networks.
++	if (p2p_network_object_map_.count(network_key) !=
++	    sta_network_object_map_.count(network_key))
++		p2p_network = p2p_network_object_map_.count(network_key) > 0;
++
++	if (p2p_network) {
+ 		if (removeAidlObjectFromMap(
+ 			network_key, p2p_network_object_map_)) {
+ 			wpa_printf(
+@@ -915,6 +930,88 @@ int AidlManager::unregisterNetwork(
+ 	return 0;
+ }
+ 
++/**
++ * Check if P2P runs on this station interface: a radio without a P2P device
++ * (no WPA_DRIVER_FLAGS_DEDICATED_P2P_DEVICE) got P2P on the framework's
++ * station interface through Supplicant::addP2pInterface.
++ */
++bool AidlManager::isP2pOnStaIface(struct wpa_supplicant *wpa_s)
++{
++	return wpa_s && isP2pIface(wpa_s) && !wpa_s->p2p_mgmt &&
++		sta_iface_object_map_.find(wpa_s->ifname) !=
++		sta_iface_object_map_.end();
++}
++
++/**
++ * Networks of a P2P interface are P2P networks, except on a station
++ * interface that also runs P2P: there only the saved (persistent) groups are,
++ * and the station's own networks stay STA networks.
++ */
++bool AidlManager::isP2pNetwork(
++	struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid)
++{
++	if (!isP2pIface(wpa_s))
++		return false;
++	return !isP2pOnStaIface(wpa_s) || ssid->p2p_persistent_group;
++}
++
++/**
++ * Register the P2P object of a station interface that now runs P2P. The
++ * saved groups in its configuration were filed as STA networks when the
++ * interface came up; they move to the P2P networks.
++ *
++ * @return 0 on success, 1 on failure.
++ */
++int AidlManager::registerP2pOnStaIface(struct wpa_supplicant *wpa_s)
++{
++	if (!isP2pOnStaIface(wpa_s))
++		return 1;
++	if (addAidlObjectToMap<P2pIface>(
++		wpa_s->ifname,
++		ndk::SharedRefBase::make<P2pIface>(wpa_s->global, wpa_s->ifname),
++		p2p_iface_object_map_)) {
++		wpa_printf(
++			MSG_ERROR,
++			"Failed to register P2P on station interface with AIDL "
++			"control: %s",
++			wpa_s->ifname);
++		return 1;
++	}
++	p2p_iface_callbacks_map_[wpa_s->ifname] =
++		std::vector<std::shared_ptr<ISupplicantP2pIfaceCallback>>();
++	for (struct wpa_ssid *ssid = wpa_s->conf->ssid; ssid; ssid = ssid->next) {
++		if (!ssid->p2p_persistent_group)
++			continue;
++		const std::string network_key =
++			getNetworkObjectMapKey(wpa_s->ifname, ssid->id);
++		if (!removeAidlObjectFromMap(network_key, sta_network_object_map_))
++			removeAllNetworkCallbackAidlObjectsFromMap(
++				death_notifier_, network_key, sta_network_callbacks_map_);
++		addAidlObjectToMap<P2pNetwork>(
++			network_key,
++			ndk::SharedRefBase::make<P2pNetwork>(
++				wpa_s->global, wpa_s->ifname, ssid->id),
++			p2p_network_object_map_);
++	}
++	return 0;
++}
++
++/**
++ * Unregister the P2P object of a station interface when the framework
++ * removes its P2P interface: the station keeps the interface, and P2P stays
++ * initialized on it for the next addP2pInterface.
++ *
++ * @return 0 on success, 1 on failure.
++ */
++int AidlManager::unregisterP2pOnStaIface(struct wpa_supplicant *wpa_s)
++{
++	if (!wpa_s ||
++	    removeAidlObjectFromMap(wpa_s->ifname, p2p_iface_object_map_))
++		return 1;
++	return removeAllIfaceCallbackAidlObjectsFromMap(
++		death_notifier_, wpa_s->ifname, p2p_iface_callbacks_map_);
++}
++
+ // Some of the undefined AKMs in AIDL (Mostly extension AKMs like FT AKMs)
+ // are mapped to the main AKM. This is for the framework to map the AKM to
+ // correct security type.
+diff --git a/wpa_supplicant/aidl/aidl_manager.h b/wpa_supplicant/aidl/aidl_manager.h
+index af52440..860f824 100644
+--- a/wpa_supplicant/aidl/aidl_manager.h
++++ b/wpa_supplicant/aidl/aidl_manager.h
+@@ -70,6 +70,12 @@ public:
+ 		struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid);
+ 	int unregisterNetwork(
+ 		struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid);
++	// P2P on a station interface: a radio without a P2P device runs P2P
++	// device management on the station interface, which is then both a
++	// STA and a P2P interface (Supplicant::addP2pInterface).
++	bool isP2pOnStaIface(struct wpa_supplicant *wpa_s);
++	int registerP2pOnStaIface(struct wpa_supplicant *wpa_s);
++	int unregisterP2pOnStaIface(struct wpa_supplicant *wpa_s);
+ 	int notifyStateChange(struct wpa_supplicant *wpa_s);
+ 	int notifyNetworkRequest(
+ 		struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid, int type,
+@@ -347,6 +353,7 @@ private:
+ 
+ 	struct wpa_supplicant *getTargetP2pIfaceForGroup(
+ 		struct wpa_supplicant *wpa_s);
++	bool isP2pNetwork(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid);
+ 	void removeSupplicantCallbackAidlObject(
+ 		const std::shared_ptr<ISupplicantCallback> &callback);
+ 	void removeP2pIfaceCallbackAidlObject(
+diff --git a/wpa_supplicant/aidl/p2p_iface.cpp b/wpa_supplicant/aidl/p2p_iface.cpp
+index c705895..6b2a8a4 100644
+--- a/wpa_supplicant/aidl/p2p_iface.cpp
++++ b/wpa_supplicant/aidl/p2p_iface.cpp
+@@ -1018,8 +1018,13 @@ P2pIface::listNetworksInternal()
+ {
+ 	std::vector<int32_t> network_ids;
+ 	struct wpa_supplicant* wpa_s = retrieveIfacePtr();
++	// P2P on a station interface: only the saved P2P groups are P2P networks.
++	AidlManager* aidl_manager = AidlManager::getInstance();
++	bool p2p_on_sta = aidl_manager && aidl_manager->isP2pOnStaIface(wpa_s);
+ 	for (struct wpa_ssid* wpa_ssid = wpa_s->conf->ssid; wpa_ssid;
+ 		 wpa_ssid = wpa_ssid->next) {
++		if (p2p_on_sta && !wpa_ssid->p2p_persistent_group)
++			continue;
+ 		network_ids.emplace_back(wpa_ssid->id);
+ 	}
+ 	return {std::move(network_ids), ndk::ScopedAStatus::ok()};
+diff --git a/wpa_supplicant/aidl/sta_iface.cpp b/wpa_supplicant/aidl/sta_iface.cpp
+index 3627bbe..36f45d8 100644
+--- a/wpa_supplicant/aidl/sta_iface.cpp
++++ b/wpa_supplicant/aidl/sta_iface.cpp
+@@ -1157,8 +1157,14 @@ StaIface::listNetworksInternal()
+ {
+ 	std::vector<int32_t> network_ids;
+ 	struct wpa_supplicant *wpa_s = retrieveIfacePtr();
++	// P2P on this station interface: its saved P2P groups are not the
++	// station's networks (and the framework removes all of those).
++	AidlManager *aidl_manager = AidlManager::getInstance();
++	bool p2p_on_sta = aidl_manager && aidl_manager->isP2pOnStaIface(wpa_s);
+ 	for (struct wpa_ssid *wpa_ssid = wpa_s->conf->ssid; wpa_ssid;
+ 		 wpa_ssid = wpa_ssid->next) {
++		if (p2p_on_sta && wpa_ssid->p2p_persistent_group)
++			continue;
+ 		network_ids.emplace_back(wpa_ssid->id);
+ 	}
+ 	return {std::move(network_ids), ndk::ScopedAStatus::ok()};
+diff --git a/wpa_supplicant/aidl/supplicant.cpp b/wpa_supplicant/aidl/supplicant.cpp
+index 4565aee..bb42cad 100644
+--- a/wpa_supplicant/aidl/supplicant.cpp
++++ b/wpa_supplicant/aidl/supplicant.cpp
+@@ -13,6 +13,7 @@
+ #include "p2p_iface.h"
+ 
+ #include <android-base/file.h>
++#include <android-base/properties.h>
+ #include <fcntl.h>
+ #include <sys/stat.h>
+ 
+@@ -433,6 +434,22 @@ Supplicant::addP2pInterfaceInternal(const std::string& name)
+ 		wpa_printf(MSG_INFO, "Iface already exists, return existing");
+ 		return {iface, ndk::ScopedAStatus::ok()};
+ 	}
++	// A radio without a P2P device cannot make p2p-dev-<ifname>: P2P then runs
++	// on the framework's station interface, which wifi.direct.interface names.
++	struct wpa_supplicant* sta_wpa_s =
++		wpa_supplicant_get_iface(wpa_global_, name.c_str());
++	AidlManager* aidl_manager = AidlManager::getInstance();
++	std::shared_ptr<ISupplicantStaIface> sta_iface;
++	if (sta_wpa_s && aidl_manager &&
++		!aidl_manager->getStaIfaceAidlObjectByIfname(sta_wpa_s->ifname, &sta_iface)) {
++		return addP2pOnStaInterface(sta_wpa_s);
++	}
++	// Added here before the framework adds it as the station, the station
++	// interface would be filed as P2P only and the station's add would fail.
++	if (!sta_wpa_s && name == ::android::base::GetProperty("wifi.interface", "wlan0")) {
++		wpa_printf(MSG_INFO, "P2P on %s waits for its station interface", name.c_str());
++		return {nullptr, createStatus(SupplicantStatusCode::FAILURE_IFACE_UNKNOWN)};
++	}
+ 
+ 	struct wpa_interface iface_params = {};
+ 	iface_params.driver = kIfaceDriverName;
+@@ -485,6 +502,46 @@ Supplicant::addP2pInterfaceInternal(const std::string& name)
+ 	return getP2pInterfaceInternal(name);
+ }
+ 
++std::pair<std::shared_ptr<ISupplicantP2pIface>, ndk::ScopedAStatus>
++Supplicant::addP2pOnStaInterface(struct wpa_supplicant* wpa_s)
++{
++	if (wpa_global_->p2p && wpa_global_->p2p_init_wpa_s != wpa_s) {
++		wpa_printf(MSG_ERROR, "P2P already runs on another interface");
++		return {nullptr, createStatus(SupplicantStatusCode::FAILURE_UNKNOWN)};
++	}
++	// P2P stays initialized on the interface after the framework removed its
++	// P2P interface (removeInterfaceInternal): only the AIDL object comes back.
++	if (!wpa_global_->p2p) {
++#ifdef MAINLINE_SUPPLICANT
++		std::string overlay_path = kP2pIfaceConfOverlayPath;
++#else
++		std::string overlay_path = resolveVendorConfPath(kP2pIfaceConfOverlayPath);
++#endif
++		// The P2P settings (device type, a group interface of its own so the
++		// station stays connected) come from the P2P overlay.
++		if (access(overlay_path.c_str(), R_OK) == 0 &&
++			!wpa_config_read(overlay_path.c_str(), wpa_s->conf, true,
++				wpa_global_->params.show_details)) {
++			wpa_printf(MSG_ERROR, "Failed to read %s", overlay_path.c_str());
++		}
++		// The station overlay turns P2P off while the framework adds the
++		// station interface, so that the interface is filed as STA.
++		wpa_s->conf->p2p_disabled = 0;
++		if (wpas_p2p_init(wpa_global_, wpa_s) < 0 ||
++			wpa_global_->p2p_init_wpa_s != wpa_s) {
++			wpa_printf(MSG_ERROR, "Failed to init P2P on %s", wpa_s->ifname);
++			wpa_s->conf->p2p_disabled = 1;
++			return {nullptr, createStatus(SupplicantStatusCode::FAILURE_UNKNOWN)};
++		}
++	}
++	AidlManager* aidl_manager = AidlManager::getInstance();
++	if (!aidl_manager || aidl_manager->registerP2pOnStaIface(wpa_s)) {
++		return {nullptr, createStatus(SupplicantStatusCode::FAILURE_UNKNOWN)};
++	}
++	wpa_printf(MSG_INFO, "P2P runs on station interface %s", wpa_s->ifname);
++	return getP2pInterfaceInternal(wpa_s->ifname);
++}
++
+ std::pair<std::shared_ptr<ISupplicantStaIface>, ndk::ScopedAStatus>
+ Supplicant::addStaInterfaceInternal(const std::string& name)
+ {
+@@ -562,6 +619,18 @@ ndk::ScopedAStatus Supplicant::removeInterfaceInternal(
+ 	if (!wpa_s) {
+ 		return createStatus(SupplicantStatusCode::FAILURE_IFACE_UNKNOWN);
+ 	}
++	// P2P on a station interface: the station keeps the interface, only
++	// Wi-Fi Direct stops.
++	AidlManager* aidl_manager = AidlManager::getInstance();
++	if (iface_info.type == IfaceType::P2P && aidl_manager &&
++		aidl_manager->isP2pOnStaIface(wpa_s)) {
++		wpas_p2p_stop_find(wpa_s);
++		wpas_p2p_group_remove(wpa_s, "*");
++		if (aidl_manager->unregisterP2pOnStaIface(wpa_s)) {
++			return createStatus(SupplicantStatusCode::FAILURE_UNKNOWN);
++		}
++		return ndk::ScopedAStatus::ok();
++	}
+ 	if (wpa_supplicant_remove_iface(wpa_global_, wpa_s, 0)) {
+ 		return createStatus(SupplicantStatusCode::FAILURE_UNKNOWN);
+ 	}
+diff --git a/wpa_supplicant/aidl/supplicant.h b/wpa_supplicant/aidl/supplicant.h
+index e893471..97ec88b 100644
+--- a/wpa_supplicant/aidl/supplicant.h
++++ b/wpa_supplicant/aidl/supplicant.h
+@@ -99,6 +99,8 @@ private:
+ 		DebugLevel level, bool show_timestamp, bool show_keys);
+ 	ndk::ScopedAStatus setConcurrencyPriorityInternal(IfaceType type);
+ 	ndk::ScopedAStatus addP2pDevInterface(struct wpa_interface iface_params);
++	std::pair<std::shared_ptr<ISupplicantP2pIface>, ndk::ScopedAStatus>
++		addP2pOnStaInterface(struct wpa_supplicant* wpa_s);
+ 	ndk::ScopedAStatus setCurrentUserIdentityInternal(uint32_t userId);
+ 	std::pair<std::shared_ptr<ISupplicantWifiRttController>, ndk::ScopedAStatus>
+ 		createRttControllerInternal(const std::string& name);
+-- 
+2.56.1
+

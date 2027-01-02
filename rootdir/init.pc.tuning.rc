@@ -55,21 +55,46 @@ on property:persist.vendor.pc.tcp_bbr=1
 on property:persist.vendor.pc.tcp_bbr=0
     write /proc/sys/net/ipv4/tcp_congestion_control cubic
 
-# Googlebook's SurfaceFlinger savings, each opt-in and applied at the next start: the persist properties load in
-# post-fs-data, before SurfaceFlinger starts with class core at boot, and it reads these once. Off by default
-# because our display HAL runs without overlay planes and several GPUs have not been tried (README, Power).
+# The NMI watchdog wakes every CPU out of its idle state to check that none is stuck: nothing here reads
+# its report. 0 on the AMD test PC: about 0.05 W together with the next two, inside the noise.
+on boot
+    write /proc/sys/kernel/nmi_watchdog 0
+
+# Per-task scheduler statistics (Fedora turns them on) that nothing on the device reads: perfetto and
+# uid_sys_stats do not need them.
+on boot
+    write /proc/sys/kernel/sched_schedstats 0
+
+# Autogroup groups tasks by terminal session, for desktop Linux; Android groups apps with its own
+# cgroups (top-app, foreground, background), and a second grouping on top only gets in the way.
+on boot
+    write /proc/sys/kernel/sched_autogroup_enabled 0
+
+# Memory maps per process: the kernel's default of 65530 is too few for games that map memory in many small
+# pieces. Where Winds Meet (Mesa, Scudo) aborted with "internal map failure" at 65530 maps (#465, #479).
+# 1048576 as Fedora (SteamOS sets even more); it is only a limit and costs nothing until a process uses it.
+on boot
+    write /proc/sys/vm/max_map_count 1048576
+
+# Googlebook's SurfaceFlinger savings, each opt-in and applied at the next boot. Off by default because our display
+# HAL runs without overlay planes and several GPUs have not been tried (README, Power).
+# SurfaceFlinger reads these debug properties once, when it starts with class core in the boot action, so they are
+# set at early-boot. A plain "on property:persist..." trigger is too late: load_persist_props sets the values in
+# post-fs-data, but the triggers they raise are queued after the boot action that late-init had already queued,
+# so they ran after SurfaceFlinger had started and the options never applied (lineage-pc-updates #37). An action
+# on early-boot checks its property condition when early-boot is dequeued, after post-fs-data has loaded them.
 #   Layer caching: layers unchanged for 150 ms are merged once into one buffer, so a still screen costs the GPU
 #   one layer instead of all of them.
-on property:persist.sys.pc.display.layer_caching=true
+on early-boot && property:persist.sys.pc.display.layer_caching=true
     setprop debug.sf.enable_layer_caching 1
 
 #   Idle timer: after 1 s without updates the screen drops to the lowest refresh rate of its current group (only
 #   screens with more than one rate in a group).
-on property:persist.sys.pc.display.idle_timer=true
+on early-boot && property:persist.sys.pc.display.idle_timer=true
     setprop debug.sf.set_idle_timer_ms 1000
 
 #   ADPF: SurfaceFlinger and app render threads report each frame's work to the Power HAL's hint sessions, which
-#   boost the CPU when a frame runs late.
-on property:persist.sys.pc.power.adpf=true
+#   boost the CPU when a frame runs late. HWUI reads its property in each app's render thread, after this.
+on early-boot && property:persist.sys.pc.power.adpf=true
     setprop debug.sf.enable_adpf_cpu_hint true
     setprop debug.hwui.use_hint_manager true

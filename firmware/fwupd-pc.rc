@@ -5,6 +5,9 @@
 service vendor.fwupd /vendor/bin/fwupd-binder
     user root
     group root system
+    # fwupd's prefix is /vendor, so its state (the LVFS metadata, the history database, remotes and local config)
+    # would go under /vendor/var, which is read-only: it lives in /data/vendor/fwupd (#797).
+    setenv FWUPD_LOCALSTATEDIR /data/vendor/fwupd
     setenv CACHE_DIRECTORY /data/vendor/fwupd/cache
     setenv FWUPD_LOCKDIR /data/vendor/fwupd/run
     setenv FWUPD_UEFI_ESP_PATH /mnt/vendor/pc-esp

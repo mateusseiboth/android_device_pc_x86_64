@@ -1,5 +1,5 @@
-# pc-wifi-p2p0.sh (wifi/, started by init.pc.rc): adds p2p0, the Wi-Fi Direct interface of an adapter without a P2P
-# device, to wlan0's radio with iw_vendor (nl80211).
+# pc-wifi-p2p0.sh (wifi/): adds p2p0, the Wi-Fi Direct interface of an adapter without a P2P device, to wlan0's radio
+# with /vendor/bin/iw (nl80211).
 type pc_wifi_p2p0, domain;
 type pc_wifi_p2p0_exec, exec_type, vendor_file_type, file_type;
 # The shell, toybox, /dev/kmsg (its log lines) and plain sysfs, as every boot script of ours (pc_boot_script.te).
@@ -8,7 +8,7 @@ typeattribute pc_wifi_p2p0 pc_boot_script;
 init_daemon_domain(pc_wifi_p2p0)
 
 allow pc_wifi_p2p0 pc_wifi_p2p0_exec:file rx_file_perms;
-# iw_vendor.
+# /vendor/bin/iw (module iw_vendor, stem iw).
 allow pc_wifi_p2p0 vendor_file:file rx_file_perms;
 
 # /sys/class/net/{p2p0,wlan0} (links to plain sysfs: wlan0's phy80211/name and macaddress) and

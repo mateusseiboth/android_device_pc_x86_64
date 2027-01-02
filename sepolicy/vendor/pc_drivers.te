@@ -45,7 +45,7 @@ set_prop(pc_drivers, vendor_pc_gpu_prop)
 set_prop(pc_drivers, vendor_mesa_prop)
 set_prop(pc_drivers, vendor_pc_power_prop)
 set_prop(pc_drivers, vendor_pc_wifi_prop)
-# pc-wifi-features.sh asks the Wi-Fi adapter what it can do (iw_vendor phy info, nl80211).
+# pc-wifi-features.sh asks the Wi-Fi adapter what it can do (/vendor/bin/iw phy info, nl80211).
 allow pc_drivers self:netlink_generic_socket create_socket_perms_no_ioctl;
 # and finds wlan0's radio (/sys/class/net/wlan0/phy80211/name) for Wi-Fi Direct on p2p0.
 r_dir_file(pc_drivers, sysfs_net)

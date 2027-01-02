@@ -171,6 +171,11 @@ on property:vendor.pc.wifi.p2p_iface=p2p0
     setprop wifi.direct.interface p2p0
     start pc-wifi-p2p0
 
+# Wi-Fi Direct on an adapter that allows one station beside a P2P group and no second station (rtw89): the supplicant
+# runs P2P on wlan0 itself, each group on its own p2p-wlan0-N (patches/external/wpa_supplicant_8).
+on property:vendor.pc.wifi.p2p_iface=wlan0
+    setprop wifi.direct.interface wlan0
+
 on property:init.svc.wpa_supplicant=running && property:vendor.pc.wifi.p2p_iface=p2p0
     start pc-wifi-p2p0
 

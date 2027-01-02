@@ -236,23 +236,6 @@ PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/audio/firmware/sof-adl-rt1019-rt5682.tplg:$(TARGET_COPY_OUT_VENDOR)/firmware/intel/sof-tplg/sof-rpl-rt1019-rt5682.tplg \
     device/pc/pc_x86_64/audio/firmware/LICENSE.chromebook-linux-audio:$(TARGET_COPY_OUT_VENDOR)/etc/licenses/chromebook-linux-audio/LICENSE
 PRODUCT_PACKAGES += $(if $(PC_FIRMWARE_LINKS_BP),pc_firmware_links)
-# The ISH of an HP Lunar Lake laptop runs only a firmware image HP signed: the HP OmniBook 7 Flip 16-au0xxx (BIOS F.20)
-# refuses Intel's generic ish_lnlm.bin ("ISH loader: cmd 2 failed 10", the START command), so it has no accelerometer
-# and no auto-rotate (#774). linux-firmware has one HP image for Lunar Lake, under the name of the HP EliteBook X Flip
-# G1i ("HP EliteBook X Flip G1i 14 inch Notebook Next Gen AI PC", CRC32 f9751b71). HP had it under the vendor-only
-# name (ish_lnlm_<CRC32 of "HP">.bin) "to cover a wide range of HP Lunar Lake system" (linux-firmware 05105d24) and
-# then moved it back to the EliteBook's name (49cf4975). Here it goes in under the vendor-only name again, which the
-# ISH loader tries only on an HP PC with a Lunar Lake ISH that has no file of its own, before the generic image. An
-# ISH that refuses it is left as it is now: the loader tries the file three times and stops.
-# It is a file in the image, not bound by pc-ish-firmware.sh at post-fs: the ISH takes its firmware when ueventd loads
-# intel-ish-ipc, before post-fs, and a second start after post-fs would come after the sensors HAL has its list (the
-# laptop's camera has a HID presence sensor, so the HAL waits only for that one).
-# Only while the linux-firmware tree has the HP image and no file of that name (HP may bring it back).
-PC_HP_LNL_ISH_FW := $(PC_FIRMWARE_DIR)/HP/ish/ish_lnlm_12128606_f9751b71.bin.xz
-PC_HP_LNL_ISH_FW_VENDOR := $(wildcard $(foreach suffix,.bin .bin.xz .bin.zst, \
-    $(PC_FIRMWARE_DIR)/intel/ish/ish_lnlm_12128606$(suffix)))
-PRODUCT_COPY_FILES += $(if $(PC_HP_LNL_ISH_FW_VENDOR),,$(if $(wildcard $(PC_HP_LNL_ISH_FW)), \
-    $(PC_HP_LNL_ISH_FW):$(TARGET_COPY_OUT_VENDOR)/firmware/intel/ish/ish_lnlm_12128606.bin.xz))
 
 # Bluetooth patches that are not ours to ship (Broadcom's WIDCOMM license forbids redistribution): pc-bt-firmware.sh
 # downloads them on the PC and binds each over an empty placeholder here, where the kernel looks. One placeholder per
@@ -512,8 +495,10 @@ PRODUCT_VENDOR_PROPERTIES += \
 # interface combinations) and lays pc-no-wifi-<feature>.xml over the others. Wi-Fi Direct runs on the supplicant's
 # p2p-dev-wlan0 with p2p_supplicant_overlay.conf on a radio with a P2P device; on one with only P2P-client and P2P-GO it
 # runs on p2p0 (wifi/pc-wifi-p2p0.sh adds it, init.pc.rc sets wifi.direct.interface) with
-# p2p_supplicant_p2p0_overlay.conf laid over the first. PcTetheringOverlay lets a device joined to the PC's group get an
-# address.
+# p2p_supplicant_p2p0_overlay.conf laid over the first, or, when the radio allows one station beside a P2P group and no
+# second station (rtw89), on wlan0 itself with each group on p2p-wlan0-N (init.pc.rc sets wifi.direct.interface=wlan0;
+# the supplicant side is patches/external/wpa_supplicant_8). PcTetheringOverlay lets a device joined to the PC's group
+# get an address.
 PRODUCT_PACKAGES += \
     iw_vendor \
     pc-wifi-p2p0.sh \
