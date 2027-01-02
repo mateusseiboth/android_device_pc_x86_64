@@ -1,0 +1,58 @@
+From: LineageOS for PCs (issue #779)
+Subject: [PATCH] platform/x86: touchscreen_dmi: add the EXO WinArt WP13
+
+The EXO WinArt WP13 (Gemini Lake 2-in-1 detachable) has a Silead GSL3680
+touchscreen at ACPI MSSL1680:00 with no entry in touchscreen_dmi, so silead_ts
+asked for the generic silead/mssl1680.fw, which is not there, and failed with
+error -2 at every boot. Name its own firmware,
+silead/mssl1680-exo-winart-wp13.fw, and give the 10 fingers and the
+1200x1920 range of the controller.
+
+The range is the one of the firmware's configuration (page 6, registers 0x24
+and 0x28) and of the Windows driver's HID descriptor, whose X (1200) runs along
+the short side of the 800x1280 portrait panel and Y (1920) along the long one,
+as the panel's own x and y do: nothing is swapped. Nothing is inverted
+either, as in the Windows driver's frame; this is to be confirmed on the
+machine.
+
+The entry matches the DMI strings read on the machine.
+
+---
+diff --git a/drivers/platform/x86/touchscreen_dmi.c b/drivers/platform/x86/touchscreen_dmi.c
+--- a/drivers/platform/x86/touchscreen_dmi.c
++++ b/drivers/platform/x86/touchscreen_dmi.c
+@@ -393,6 +393,19 @@ static const struct ts_dmi_data estar_beauty_hd_data = {
+ 	.properties	= estar_beauty_hd_props,
+ };
+ 
++static const struct property_entry exo_winart_wp13_props[] = {
++	PROPERTY_ENTRY_U32("touchscreen-size-x", 1200),
++	PROPERTY_ENTRY_U32("touchscreen-size-y", 1920),
++	PROPERTY_ENTRY_STRING("firmware-name", "mssl1680-exo-winart-wp13.fw"),
++	PROPERTY_ENTRY_U32("silead,max-fingers", 10),
++	{ }
++};
++
++static const struct ts_dmi_data exo_winart_wp13_data = {
++	.acpi_name	= "MSSL1680:00",
++	.properties	= exo_winart_wp13_props,
++};
++
+ static const struct property_entry gateway_gwtc116_2_props[] = {
+ 	PROPERTY_ENTRY_U32("touchscreen-min-y", 11),
+ 	PROPERTY_ENTRY_U32("touchscreen-size-x", 2043),
+@@ -1353,6 +1366,14 @@ const struct dmi_system_id touchscreen_dmi_table[] = {
+ 			DMI_MATCH(DMI_PRODUCT_NAME, "eSTAR BEAUTY HD Intel Quad core"),
+ 		},
+ 	},
++	{
++		/* EXO WinArt WP13 */
++		.driver_data = (void *)&exo_winart_wp13_data,
++		.matches = {
++			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "EXO S.A."),
++			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "WinArt_WP13"),
++		},
++	},
+ 	{
+ 		/* Gateway GWTC116-2 */
+ 		.driver_data = (void *)&gateway_gwtc116_2_data,

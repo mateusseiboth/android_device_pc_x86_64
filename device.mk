@@ -263,12 +263,14 @@ PC_MT6639_BT_FW_TREE := $(wildcard $(foreach suffix,.bin .bin.xz .bin.zst, \
 PRODUCT_COPY_FILES += $(if $(PC_MT6639_BT_FW_TREE),, \
     device/pc/pc_x86_64/bluetooth/firmware/placeholder/BT_RAM_CODE_MT6639_2_1_hdr.bin:$(TARGET_COPY_OUT_VENDOR)/firmware/$(PC_MT6639_BT_FW))
 
-# The touchscreen firmware of the Mobile Demand Flex10A (#294) and of the Gateway GWTC116-2 comes from the makers' own
-# drivers, so it is not shipped: pc-touch-firmware.sh downloads it on that PC and binds it over its empty placeholder here.
+# The touchscreen firmware of the Mobile Demand Flex10A (#294), of the Gateway GWTC116-2 and of the EXO WinArt WP13 (#779)
+# comes from the makers' own drivers, so it is not shipped: pc-touch-firmware.sh downloads it on that PC and binds it over
+# its empty placeholder here.
 PRODUCT_COPY_FILES += \
     device/pc/pc_x86_64/rootdir/pc-touch-firmware.sh:$(TARGET_COPY_OUT_VENDOR)/bin/pc-touch-firmware.sh \
     device/pc/pc_x86_64/touch/firmware/placeholder/gsl3680-mobiledemand-flex10a.fw:$(TARGET_COPY_OUT_VENDOR)/firmware/silead/gsl3680-mobiledemand-flex10a.fw \
-    device/pc/pc_x86_64/touch/firmware/placeholder/mssl1680-gateway-gwtc116-2.fw:$(TARGET_COPY_OUT_VENDOR)/firmware/silead/mssl1680-gateway-gwtc116-2.fw
+    device/pc/pc_x86_64/touch/firmware/placeholder/mssl1680-gateway-gwtc116-2.fw:$(TARGET_COPY_OUT_VENDOR)/firmware/silead/mssl1680-gateway-gwtc116-2.fw \
+    device/pc/pc_x86_64/touch/firmware/placeholder/mssl1680-exo-winart-wp13.fw:$(TARGET_COPY_OUT_VENDOR)/firmware/silead/mssl1680-exo-winart-wp13.fw
 
 # The firmware of a ChromeOS laptop's Integrated Sensor Hub (#448) comes with ChromeOS: pc-ish-firmware.sh downloads the file
 # the ISH asks for (intel/<board>_ish.bin) and binds it over an empty placeholder here, one per line of the script's table.
