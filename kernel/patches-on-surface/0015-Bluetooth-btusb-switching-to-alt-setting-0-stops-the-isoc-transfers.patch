@@ -1,0 +1,63 @@
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 12:00:00 -0400
+Subject: [PATCH] Bluetooth: btusb: switching to alt setting 0 stops the isoc transfers
+
+The HCI Drv command that switches the isochronous alt setting calls
+btusb_switch_alt_setting() for any value, 0 included. That function
+selects the alt setting and then submits the isoc RX URBs again. Alt
+setting 0 is the one without isochronous bandwidth: its endpoints have a
+max packet size of 0, so each submission fails with -EMSGSIZE and the
+log shows "urb ... submission failed (90)" every time the Bluetooth HAL
+ends a SCO link.
+
+btusb_work() never submits URBs for 0. When the last SCO link goes
+away it kills the isoc URBs, clears BTUSB_ISOC_RUNNING and selects alt
+setting 0. Do the same when the HCI Drv command asks for 0, and skip
+the interface change when alt setting 0 is already selected.
+
+Reported in issue #796 of android_device_pc_x86_64.
+---
+ drivers/bluetooth/btusb.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/drivers/bluetooth/btusb.c b/drivers/bluetooth/btusb.c
+index 273ab3a..a6f89f0 100644
+--- a/drivers/bluetooth/btusb.c
++++ b/drivers/bluetooth/btusb.c
+@@ -4220,6 +4220,24 @@ done:
+ 	return err;
+ }
+ 
++/* Alt setting 0 has no isochronous bandwidth: its endpoints have a max
++ * packet size of 0, so an isoc URB submitted there fails. Stop the isoc
++ * transfers and select alt 0 the way btusb_work() does once the last SCO
++ * link is gone.
++ */
++static int btusb_stop_isoc(struct hci_dev *hdev)
++{
++	struct btusb_data *data = hci_get_drvdata(hdev);
++
++	clear_bit(BTUSB_ISOC_RUNNING, &data->flags);
++	usb_kill_anchored_urbs(&data->isoc_anchor);
++
++	if (!data->isoc_altsetting)
++		return 0;
++
++	return __set_isoc_interface(hdev, 0);
++}
++
+ static int btusb_hci_drv_switch_altsetting(struct hci_dev *hdev, void *data,
+ 					   u16 data_len)
+ {
+@@ -4228,6 +4246,11 @@ static int btusb_hci_drv_switch_altsetting(struct hci_dev *hdev, void *data,
+ 
+ 	if (cmd->altsetting > 6) {
+ 		status = HCI_DRV_STATUS_INVALID_PARAMETERS;
++	} else if (!cmd->altsetting) {
++		if (btusb_stop_isoc(hdev))
++			status = HCI_DRV_STATUS_UNSPECIFIED_ERROR;
++		else
++			status = HCI_DRV_STATUS_SUCCESS;
+ 	} else {
+ 		if (btusb_switch_alt_setting(hdev, cmd->altsetting))
+ 			status = HCI_DRV_STATUS_UNSPECIFIED_ERROR;

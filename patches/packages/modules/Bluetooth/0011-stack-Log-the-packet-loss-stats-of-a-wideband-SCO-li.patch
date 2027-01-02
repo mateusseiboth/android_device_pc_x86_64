@@ -1,0 +1,35 @@
+From 88033ce90423aefdc93acec7c6688c20c69aa209 Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Sat, 2 Jan 2027 04:16:00 -0400
+Subject: [PATCH] stack: Log the packet loss stats of a wideband SCO link at
+ info level
+
+When an mSBC or LC3 SCO link stops, the stack logs how many frames it
+decoded and the packet loss ratio, but at debug level, which the
+release builds drop. A headset microphone that records silence then
+leaves no trace of whether the SCO audio reached the stack at all. Log
+that line at info level; it is one line per call.
+
+Reported in issue #796 of android_device_pc_x86_64.
+
+Change-Id: I51b3acf238d469c4d1c3151bfa7e18b4351d9f28
+---
+ system/stack/btm/btm_sco.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/system/stack/btm/btm_sco.cc b/system/stack/btm/btm_sco.cc
+index d91d386..d7d2f2e 100644
+--- a/system/stack/btm/btm_sco.cc
++++ b/system/stack/btm/btm_sco.cc
+@@ -1291,7 +1291,7 @@ static void btm_sco_on_disconnected(uint16_t hci_handle, tHCI_REASON reason) {
+         const std::string codec = sco_codec_type_text(codec_type);
+         bluetooth::metrics::LogMetricHfpPacketLossStats(bd_addr, num_decoded_frames,
+                                                         packet_loss_ratio, codec_id);
+-        log::debug(
++        log::info(
+                 "Stopped SCO codec:{}, num_decoded_frames:{}, "
+                 "packet_loss_ratio:{:f}",
+                 codec, num_decoded_frames, packet_loss_ratio);
+-- 
+2.56.1
+
