@@ -3352,7 +3352,9 @@ static int run_steps(const struct step *steps, size_t count)
 }
 
 /* The ISO is read-only: its logs go to a FAT32 or exFAT stick plugged in next to it. A stick plugged
- * in a moment after power-on still shows up while the scan waits for USB. */
+ * in a moment after power-on still shows up while the scan waits for USB. It stays mounted for the
+ * whole boot, so vold leaves its disk alone (patches/system/vold/0004): a public volume on it would
+ * run fsck on the mounted file system and mount it a second time. */
 static void keep_logs_on_second_stick(void)
 {
 	char source_disk[64] = "";

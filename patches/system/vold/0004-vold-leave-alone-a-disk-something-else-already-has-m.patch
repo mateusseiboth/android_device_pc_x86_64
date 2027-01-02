@@ -1,0 +1,118 @@
+From 206147bb7a299f6fdfad8ab76763866a8bcf37cd Mon Sep 17 00:00:00 2001
+From: Mateus Seiboth <mateusseiboth@gmail.com>
+Date: Fri, 1 Jan 2027 22:40:33 -0400
+Subject: [PATCH] vold: leave alone a disk something else already has mounted
+
+The live ISO's boot logs go to a second FAT32 or exFAT stick when the
+ISO stick cannot hold them (written with dd). pc-init mounts that stick
+before Android starts and keeps it bound on /metadata/pc-logs for the
+whole boot. vold then took the same stick as a public volume, ran
+fsck_msdos -p -f -y on it while it was mounted and tried to mount it a
+second time: FAT errors in the kernel log, and the stick was shown as
+unmountable. A check that writes to a mounted FAT can damage the stick.
+
+When a disk is added, vold now also ignores it when one of its
+partitions (or the disk itself) is the device of a mount in
+/proc/self/mountinfo. Nothing else mounts a removable disk on Android,
+so this only skips disks mounted before vold, such as the log stick.
+
+Change-Id: I5776caa38c80c16dd8959cb491e2dd9a69e634a4
+---
+ VolumeManager.cpp | 52 ++++++++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 45 insertions(+), 7 deletions(-)
+
+diff --git a/VolumeManager.cpp b/VolumeManager.cpp
+index 4620705..c27cc08 100644
+--- a/VolumeManager.cpp
++++ b/VolumeManager.cpp
+@@ -32,6 +32,8 @@
+ #include <sys/wait.h>
+ #include <unistd.h>
+ #include <array>
++#include <utility>
++#include <vector>
+ 
+ #include <linux/kdev_t.h>
+ 
+@@ -135,12 +137,10 @@ static bool isRemovableMmc(const std::string& eventPath) {
+     return StartsWith(readSysfsText(kPathSysfs + eventPath + "/device/type"), "SD");
+ }
+ 
+-// The sysfs path (/devices/...) of the whole disk behind a file system path, or "" when it has none.
+-static std::string readDiskEventPath(const char* path) {
+-    struct stat st;
+-    if (stat(path, &st) != 0) return "";
++// The sysfs path (/devices/...) of the whole disk behind a block device, or "" when it has none.
++static std::string readDiskEventPathOfDevice(unsigned int majorNumber, unsigned int minorNumber) {
+     char resolved[PATH_MAX];
+-    std::string link = StringPrintf("%s/dev/block/%u:%u", kPathSysfs, major(st.st_dev), minor(st.st_dev));
++    std::string link = StringPrintf("%s/dev/block/%u:%u", kPathSysfs, majorNumber, minorNumber);
+     if (realpath(link.c_str(), resolved) == nullptr) return "";
+     std::string real(resolved);
+     bool isPartition = access((real + "/partition").c_str(), F_OK) == 0;
+@@ -148,6 +148,44 @@ static std::string readDiskEventPath(const char* path) {
+     return disk.substr(strlen(kPathSysfs));
+ }
+ 
++// The sysfs path (/devices/...) of the whole disk behind a file system path, or "" when it has none.
++static std::string readDiskEventPath(const char* path) {
++    struct stat st;
++    if (stat(path, &st) != 0) return "";
++    return readDiskEventPathOfDevice(major(st.st_dev), minor(st.st_dev));
++}
++
++// The block devices (major, minor) of the mounts in a /proc/self/mountinfo text, in order; the
++// file systems without a device (major 0: tmpfs, proc, fuse) are left out.
++static std::vector<std::pair<unsigned int, unsigned int>> parseMountedDevices(const std::string& mountinfo) {
++    std::vector<std::pair<unsigned int, unsigned int>> devices;
++    for (const auto& line : android::base::Split(mountinfo, "\n")) {
++        std::vector<std::string> fields = android::base::Split(line, " ");
++        if (fields.size() < 3) continue;
++        std::vector<std::string> numbers = android::base::Split(fields[2], ":");
++        unsigned int majorNumber = 0, minorNumber = 0;
++        if (numbers.size() != 2 || !android::base::ParseUint(numbers[0], &majorNumber) ||
++            !android::base::ParseUint(numbers[1], &minorNumber) || majorNumber == 0) {
++            continue;
++        }
++        devices.emplace_back(majorNumber, minorNumber);
++    }
++    return devices;
++}
++
++// A disk something else has already mounted is not vold's to check or mount. The live ISO's boot
++// logs are on a second FAT32 or exFAT stick that pc-init mounts before Android starts and keeps
++// bound on /metadata/pc-logs for the whole boot; vold ran fsck_msdos -p -f -y on it while it was
++// mounted, and mounted it a second time: FAT errors, and the stick ended up unmountable.
++static bool isMountedDisk(const std::string& eventPath) {
++    std::string mountinfo;
++    if (!android::base::ReadFileToString("/proc/self/mountinfo", &mountinfo)) return false;
++    for (const auto& [majorNumber, minorNumber] : parseMountedDevices(mountinfo)) {
++        if (readDiskEventPathOfDevice(majorNumber, minorNumber) == eventPath) return true;
++    }
++    return false;
++}
++
+ // The disk that holds the running install must never become a public volume (vold would partition it).
+ static bool isRunningInstallDisk(const std::string& eventPath) {
+     for (const char* path : kPathRunningInstall) {
+@@ -158,7 +196,7 @@ static bool isRunningInstallDisk(const std::string& eventPath) {
+ 
+ static bool isDiskAllowed(const std::string& eventPath, unsigned int majorNumber) {
+     if (majorNumber == kMajorBlockMmc && !isRemovableMmc(eventPath)) return false;
+-    return !isRunningInstallDisk(eventPath);
++    return !isRunningInstallDisk(eventPath) && !isMountedDisk(eventPath);
+ }
+ 
+ using ScanProcCallback = bool(*)(uid_t uid, pid_t pid, int nsFd, const char* name, void* params);
+@@ -275,7 +313,7 @@ void VolumeManager::handleBlockEvent(NetlinkEvent* evt) {
+             for (const auto& source : mDiskSources) {
+                 if (source->matches(eventPath)) {
+                     if (!isDiskAllowed(eventPath, major)) {
+-                        LOG(INFO) << "Ignoring internal disk at " << eventPath;
++                        LOG(INFO) << "Ignoring internal or already mounted disk at " << eventPath;
+                         break;
+                     }
+                     // For now, assume that MMC and virtio-blk (the latter is
+-- 
+2.56.1
+
